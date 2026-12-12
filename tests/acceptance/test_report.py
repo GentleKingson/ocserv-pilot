@@ -38,11 +38,34 @@ class Diagnostics(unittest.TestCase):
             root = Path(tmp)
             (root / "stage").write_text("boot")
             (root / "boot-step").write_text("qemu\n")
-            (root / "qemu.err").write_text("private: Permission denied: token=private")
-            result = {}
-            self.assertEqual(report.execute(root, root, result), "BLOCKED")
-            self.assertEqual(result["boot"], {"step": "qemu", "reason": "permission denied"})
-            self.assertNotIn("private", json.dumps(result))
+            for message, source, reason in [
+                ("qemu-system-x86_64: Permission denied: token=private", "qemu", "permission denied"),
+                ("sudo: unknown group private", "sudo", "unknown group"),
+                ("private", "unknown", "unknown"),
+            ]:
+                (root / "qemu.err").write_text(message)
+                result = {}
+                self.assertEqual(report.execute(root, root, result), "BLOCKED")
+                self.assertEqual(result["boot"], {"step": "qemu", "source": source, "reason": reason})
+                self.assertNotIn("private", json.dumps(result))
+
+    def test_fresh_connection_times(self):
+        row = {"State": "connected", "Username": "test", "Device": "vpns0", "ID": 42,
+               "Remote IP": "192.0.2.2", "IPv4": "10.77.0.2"}
+        commands = ["", "dev tun0", '[{"addr_info":[{"local":"10.77.0.2"}]}]']
+        for connected, session in [(100, 102), (102, 100), (99, 101), (101, 103)]:
+            row.update(raw_connected_at=connected, raw_session_started_at=session)
+            with (
+                patch.object(guest, "user", "test", create=True),
+                patch.object(guest, "occtl", side_effect=[[], [row]]),
+                patch.object(guest, "run", side_effect=commands),
+                patch.object(guest.time, "time", side_effect=[100.8, 102.1]),
+            ):
+                if connected == 99 or session == 103:
+                    with self.assertRaises(AssertionError):
+                        guest.connect(False)
+                else:
+                    guest.connect(False)
 
 
 class Gate(unittest.TestCase):

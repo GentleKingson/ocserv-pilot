@@ -14,10 +14,12 @@ apt-get install -y --no-remove --no-install-recommends ./package.deb sudo openco
 [[ $(dpkg-query -W -f='${Version}' ocserv) == "$3" ]]
 for src in old new; do mkdir "$src"; tar xzf "$src.tgz" -C "$src"; done
 umask 077
-openssl req -new -x509 -nodes -newkey rsa:2048 -days 2 -subj /CN=Pilot-CA -keyout ca.key -out ca.crt
+openssl req -new -x509 -nodes -newkey rsa:2048 -days 2 -subj /CN=Pilot-CA -keyout ca.key -out ca.crt \
+    -addext 'basicConstraints=critical,CA:TRUE' -addext 'keyUsage=critical,keyCertSign,cRLSign'
 openssl req -new -nodes -newkey rsa:2048 -subj /CN=localhost -keyout tls.key -out tls.csr
 echo 'subjectAltName=DNS:localhost,IP:192.0.2.1' >ext
 openssl x509 -req -in tls.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 1 -extfile ext -out tls.crt
+openssl verify -x509_strict -purpose sslserver -verify_hostname localhost -CAfile ca.crt tls.crt
 install -m644 ca.crt /usr/local/share/ca-certificates/pilot.crt
 update-ca-certificates
 install -m600 tls.key /etc/ocserv/

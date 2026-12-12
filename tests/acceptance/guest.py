@@ -118,6 +118,9 @@ def login():
             last = f"HTTP {exc.code}"
         except urllib.error.URLError as exc:
             last = type(exc.reason).__name__
+            code = getattr(exc.reason, "verify_code", None)
+            if isinstance(code, int):
+                last += f" ({code})"
         return False
 
     try:
@@ -396,6 +399,7 @@ def occtl(*query):
 
 def connect(compressed):
     assert not occtl("users")
+    started = int(time.time())
     run(
         "systemd-run",
         "--collect",
@@ -417,7 +421,10 @@ def connect(compressed):
     )
     assert all(type(row[k]) is int and row[k] > 0 for k in ("ID", "raw_connected_at", "raw_session_started_at"))
     assert row["Device"].startswith("vpns") and "IPv6" not in row
-    assert row["raw_session_started_at"] <= row["raw_connected_at"] <= time.time()
+    # Each client starts fresh. Worker creation and authentication have independent timestamps.
+    observed = int(time.time())
+    assert started <= row["raw_connected_at"] <= observed
+    assert started <= row["raw_session_started_at"] <= observed
     if compressed and row.get("CSTP compression") not in ("oc-lz4", "lzs"):
         raise Missing
     if not compressed:
@@ -692,6 +699,7 @@ def exercise():
     wait(synced, 150)
     lifecycle("reinstall")
     hook_failure()
+    stage("permissions-connect")
     diagnostic = connect(False)
     permissions()
     service("stop", "client")

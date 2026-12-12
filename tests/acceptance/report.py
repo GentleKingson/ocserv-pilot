@@ -196,9 +196,15 @@ def execute(work, out, r):
         r["boot"] = {"step": step if step in steps else "unknown"}
         if step == "qemu" and (work / "qemu.err").exists():
             error = (work / "qemu.err").read_bytes().lower()
-            reasons = ("permission denied", "no such file", "address already in use", "failed to initialize kvm",
-                       "could not set up host forwarding rule", "could not load", "command not found")
-            r["boot"]["reason"] = next((s for s in reasons if s.encode() in error), "unknown")
+            reasons = (
+                "permission denied", "no such file", "address already in use", "failed to initialize kvm",
+                "could not set up host forwarding rule", "could not load", "command not found",
+                "unknown group", "a password is required", "a terminal is required", "not allowed to execute",
+                "operation not permitted", "kvm: entry failed", "invalid accelerator", "cannot allocate memory",
+            )
+            r["boot"]["reason"] = next((s for s in reasons if s.encode() in error), "unknown" if error else "empty")
+            sources = {b"sudo:": "sudo", b"qemu-system-": "qemu", b"kvm:": "kvm"}
+            r["boot"]["source"] = next((name for prefix, name in sources.items() if error.startswith(prefix)), "unknown")
     if (work / "tests.jsonl").exists():
         r["controlled"] = controlled((work / "tests.jsonl").read_text().splitlines())
     for name, path in [("vm", "vm.json"), ("guest", "guest.json"), ("browser", "browser/report.json")]:
