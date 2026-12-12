@@ -29,6 +29,8 @@ func (c Clock) Warning() bool { return math.Abs(c.Offset)-c.RTT/2 > 30 }
 
 type Heartbeat struct {
 	Identity
+	Ready    bool     `json:",omitempty"`
+	Results  []Result `json:",omitempty"`
 	NodeTime int64
 	Version  string
 	Clock    *Clock
@@ -73,7 +75,27 @@ type Batch struct {
 
 type Receipt struct {
 	Identity
+	Commands   []Command `json:",omitempty"`
+	Confirmed  []string  `json:",omitempty"`
 	ServerTime int64
 	Hours      []HourKey
 	Audits     []AuditKey
+}
+
+type Command struct {
+	Identity
+	ID        string
+	Action    ocserv.Action
+	ExpiresAt int64 `json:"-"`
+	TTL       int   `json:"ttl_seconds"`
+}
+
+type Result struct{ ID, Code string }
+
+func (r Result) Valid() bool {
+	switch r.Code {
+	case "success", "failed", "unknown", "expired", "rejected", "changed", "query_failed":
+		return true
+	}
+	return false
 }

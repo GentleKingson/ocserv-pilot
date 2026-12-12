@@ -40,7 +40,7 @@ func units(v float64) string {
 
 var forbidden = errors.New("表单已失效，请刷新页面")
 var badInput = errors.New("请检查节点、时间范围和查询条件")
-var titles = map[string]string{"/": "总览", "/nodes": "节点管理", "/online": "在线连接", "/traffic": "流量统计", "/audits": "会话审计"}
+var titles = map[string]string{"/": "总览", "/nodes": "节点管理", "/online": "在线连接", "/traffic": "流量统计", "/audits": "会话审计", "/operations": "运维管理"}
 
 func (n *Nodes) web(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'")
@@ -78,13 +78,23 @@ func (n *Nodes) admin(w http.ResponseWriter, r *http.Request) error {
 	if path == "/login" {
 		return n.login(w, r)
 	}
-	if r.Method == "GET" && titles[path] == "" || r.Method == "POST" && path != "/nodes" && path != "/logout" {
+	if r.Method == "GET" && titles[path] == "" || r.Method == "POST" && path != "/nodes" && path != "/logout" && path != "/operations" {
 		http.NotFound(w, r)
 		return nil
 	}
 	csrf, err := n.session(w, r)
 	if err != nil {
 		return err
+	}
+	if r.Method == "POST" && path == "/operations" {
+		if err = n.enqueue(r.PostForm); err == badInput {
+			http.Error(w, "目标或快照已失效，请返回并刷新后重新确认。", 400)
+			return nil
+		} else if err != nil {
+			return err
+		}
+		http.Redirect(w, r, "/operations", 303)
+		return nil
 	}
 	if r.Method == "POST" && path == "/nodes" {
 		form := r.PostForm
@@ -123,6 +133,8 @@ func (n *Nodes) admin(w http.ResponseWriter, r *http.Request) error {
 	switch path {
 	case "/":
 		err = p.overview(n.db)
+	case "/operations":
+		err = p.operations(n.db, r.URL.Query())
 	case "/traffic", "/audits":
 		err = p.history(n.db, r.URL.Query())
 	}
@@ -139,6 +151,8 @@ type nodeView struct {
 	Last                        *int64
 	Clock                       *protocol.Clock
 	Pending                     []string
+	BanList                     []ban
+	BansFresh                   bool
 	Snapshot
 }
 
@@ -155,6 +169,7 @@ type page struct {
 	User, From, To, Group, Next, Prev      string
 	Periods, Ranking                       []volume
 	Audits                                 []auditView
+	Commands                               []commandView
 }
 
 func (p *page) TrendJSON() (string, error) {

@@ -52,14 +52,23 @@ func (n *Nodes) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var err error
 	if body == &h {
 		ack.Identity = h.Identity
-		err = n.heartbeat(r.Context(), auth, h)
+		err = n.heartbeat(r.Context(), auth, h, &ack)
 	} else {
 		ack.Identity = b.Identity
 		err = n.history(r.Context(), auth, b, &ack)
 	}
 	switch err {
 	case nil:
-		ack.ServerTime = time.Now().Unix()
+		now := time.Now()
+		ack.ServerTime = now.Unix()
+		live := ack.Commands[:0]
+		for _, cmd := range ack.Commands {
+			cmd.TTL = int(time.Unix(cmd.ExpiresAt, 0).Sub(now) / time.Second)
+			if cmd.TTL >= 1 && cmd.TTL <= 60 {
+				live = append(live, cmd)
+			}
+		}
+		ack.Commands = live
 		w.Header().Set("Content-Type", "application/json")
 		if err := json.NewEncoder(w).Encode(ack); err != nil {
 			slog.Error("写入节点确认失败", "error", err)
@@ -78,21 +87,26 @@ func (n *Nodes) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (n *Nodes) heartbeat(ctx context.Context, auth string, h protocol.Heartbeat) error {
+func (n *Nodes) heartbeat(ctx context.Context, auth string, h protocol.Heartbeat, ack *protocol.Receipt) error {
 	if !validID(h.EpochID) || h.NodeTime <= 0 || h.Version == "" || h.Clock != nil && h.Clock.RTT < 0 ||
 		len(h.Status) > 0 && h.Status[0] != '{' || len(h.Bans) > 0 && h.Bans[0] != '[' {
 		return invalid
 	}
+	if _, err := (Snapshot{Heartbeat: h}).bans(); err != nil {
+		return err
+	}
 	seen := make(map[int]bool)
+	sessions := make(map[string]bool)
 	for _, u := range h.Online {
 		if (u.CountedUp == nil) != (u.CountedDown == nil) || u.CountedUp != nil && (*u.CountedUp < 0 || *u.CountedDown < 0) {
 			return invalid
 		}
-		if !validID(u.SessionID) || u.PID <= 0 || seen[u.PID] || u.State != "connected" ||
+		if !validID(u.SessionID) || sessions[u.SessionID] || u.PID <= 0 || seen[u.PID] || u.State != "connected" ||
 			u.Username == "" || u.Device == "" || u.ConnectedAt <= 0 || u.UpRate < 0 || u.DownRate < 0 {
 			return invalid
 		}
 		seen[u.PID] = true
+		sessions[u.SessionID] = true
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -118,9 +132,13 @@ func (n *Nodes) heartbeat(ctx context.Context, auth string, h protocol.Heartbeat
 	if err != nil {
 		return err
 	}
+	if err = exchange(tx, h, ack); err != nil {
+		return err
+	}
 	if err = tx.Commit(); err != nil {
 		return err
 	}
+	h.Results = nil
 	s := n.latest[h.NodeID]
 	s.CollectionFailed = h.Online == nil
 	if h.Online == nil {
@@ -245,6 +263,9 @@ func Run(ctx context.Context, db *sql.DB) error {
 	daily := time.NewTicker(24 * time.Hour)
 	defer daily.Stop()
 	for {
+		if _, err := db.Exec(`DELETE FROM commands WHERE created_at<=unixepoch()-90*86400`); err != nil {
+			slog.Error("清理命令失败", "error", err)
+		}
 		if _, err := db.Exec(`DELETE FROM web_sessions WHERE expires_at<=unixepoch()`); err != nil {
 			slog.Error("登录会话清理失败", "error", err)
 		}

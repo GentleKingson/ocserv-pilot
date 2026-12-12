@@ -36,6 +36,11 @@ func Run(ctx context.Context, db *sql.DB, cfg *Config) error {
 	if err != nil {
 		return err
 	}
+	if err = client.recoverCommands(); err != nil {
+		return err
+	}
+	daily := time.NewTicker(24 * time.Hour)
+	defer daily.Stop()
 	var spoolLog, sampleLog errorWindow
 	spool := time.NewTicker(2 * time.Second)
 	defer spool.Stop()
@@ -79,6 +84,10 @@ func Run(ctx context.Context, db *sql.DB, cfg *Config) error {
 			return nil
 		case <-spool.C:
 			spoolLog.report("断线消费异常", l.drain(ocserv.Spool, 0))
+		case <-daily.C:
+			if _, err := db.Exec(`DELETE FROM commands WHERE confirmed=1 AND started_at<=unixepoch()-86400`); err != nil {
+				slog.Error("命令清理失败", "error", err)
+			}
 		case <-samples.C:
 			sample()
 		}

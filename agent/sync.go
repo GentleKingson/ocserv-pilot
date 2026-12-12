@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"runtime/debug"
@@ -122,26 +123,56 @@ func (c *reporter) heartbeats(ctx context.Context, beats, extra <-chan protocol.
 		version = info.Main.Version
 	}
 	var clock *protocol.Clock
-	var log errorWindow
+	var log, resultLog errorWindow
+	var done chan struct{}
+	defer func() {
+		if done != nil {
+			<-done
+		}
+	}()
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case <-done:
+			done = nil
 		case h := <-beats:
 			select {
 			case e := <-extra:
 				h.Status, h.Bans = e.Status, e.Bans
 			default:
 			}
+			if err := c.results(&h); err != nil {
+				log.report("读取命令结果失败", err)
+				continue
+			}
+			h.Ready = done == nil
 			start := time.Now()
 			h.Identity, h.Version, h.NodeTime, h.Clock = c.id, version, start.Unix(), clock
 			ack, err := c.post(ctx, "/agent/heartbeat", h)
 			end := time.Now()
-			log.report("心跳失败", err)
 			if err == nil {
 				midpoint := start.UnixMilli() + (end.UnixMilli()-start.UnixMilli())/2
 				clock = &protocol.Clock{Offset: float64(midpoint)/1000 - float64(ack.ServerTime), RTT: end.Sub(start).Seconds()}
+				err = c.confirmResults(h.Results, ack.Confirmed)
+				if len(ack.Confirmed) < len(h.Results) {
+					resultLog.report("命令结果待核对", errors.New("中心未确认部分命令结果，请核对保留期和节点数据库"))
+				} else {
+					resultLog.report("命令结果待核对", nil)
+				}
+				if err == nil && h.Ready && len(ack.Commands) > 0 {
+					done = make(chan struct{})
+					go func(finished chan struct{}) {
+						defer close(finished)
+						for _, cmd := range ack.Commands {
+							if err := c.execute(ctx, start, cmd); err != nil {
+								slog.Error("处理命令失败", "error", err)
+							}
+						}
+					}(done)
+				}
 			}
+			log.report("心跳失败", err)
 		}
 	}
 }

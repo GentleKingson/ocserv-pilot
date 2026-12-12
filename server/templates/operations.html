@@ -1,0 +1,15 @@
+{{define "target"}}<input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="epoch" value="{{.Epoch}}">{{end}}
+{{define "operations"}}
+{{range .Nodes}}<section><div class="row"><h2>{{.Name}}　{{template "state" .}}</h2>
+{{if not (.Offline $.Now)}}<form action="/operations" method="post">{{template "csrf" $.CSRF}}{{template "target" .}}<button name="action" value="reload" data-confirm="请求 ocserv 重载配置">重载配置</button></form>{{end}}</div>
+{{if .BansAt.IsZero}}<p class="empty">等待 IP 封禁快照</p>{{else}}
+<small>IP 封禁快照 · {{stamp .BansAt.Unix}} UTC{{if not .BansFresh}} · 已陈旧{{end}}</small>
+<div class="scroll"><table><thead><tr><th>封禁 IP</th><th>分值</th><th>操作</th></tr></thead><tbody>
+{{$node:=.}}{{range .BanList}}<tr><td>{{.IP}}</td><td>{{.Score}}</td><td>{{if $node.BansFresh}}<form action="/operations" method="post">{{template "csrf" $.CSRF}}{{template "target" $node}}<input type="hidden" name="ip" value="{{.IP}}"><button class="plain" name="action" value="unban" data-confirm="解除 {{.IP}} 的封禁">解除封禁</button></form>{{else}}—{{end}}</td></tr>
+{{else}}<tr><td class="empty" colspan="3">暂无封禁 IP</td></tr>{{end}}</tbody></table></div>{{end}}</section>
+{{else}}<section>尚未注册节点。<a href="/nodes">前往节点管理 →</a></section>{{end}}
+<section><div class="row"><h2>命令记录</h2><small>有效期 60 秒 · 保留 90 天</small></div>
+<div class="scroll"><table><thead><tr><th>创建时间 · UTC</th><th>节点</th><th>动作与目标</th><th>状态</th><th>命令 ID</th></tr></thead><tbody>
+{{range .Commands}}<tr><td>{{stamp .Created}}</td><td>{{.Name}}</td><td>{{if eq .Kind "disconnect"}}踢出 {{.Username}} #{{.PID}}<br><small>连接于 {{stamp .ConnectedAt}}</small>{{else if eq .Kind "unban"}}解封 {{.IP}}{{else}}请求重载配置{{end}}</td><td>{{.Status}}</td><td><small>{{.ID}}</small></td></tr>
+{{else}}<tr><td class="empty" colspan="5">暂无命令记录</td></tr>{{end}}</tbody></table></div>
+{{if .Prev}}<a href="{{.Prev}}">上一页</a>{{end}} {{if .Next}}<a href="{{.Next}}">下一页</a>{{end}}</section>{{end}}

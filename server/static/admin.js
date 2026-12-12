@@ -93,6 +93,12 @@ dialog?.addEventListener("close", () => {
 });
 document.addEventListener("submit", async (event) => {
   const form = event.target;
+  if (form.matches('form[action="/operations"]')) {
+    const action = event.submitter?.dataset.confirm;
+    if (!action || !confirm(`节点 #${form.elements.id.value}：确认${action}？`))
+      event.preventDefault();
+    return;
+  }
   if (!form.matches(".action")) return;
   event.preventDefault();
   const data = new URLSearchParams(new FormData(form, event.submitter));

@@ -82,12 +82,7 @@ func Collect() error {
 	default:
 		return errors.New("采集动作无效")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "/usr/bin/occtl", args...)
-	cmd.Dir = "/"
-	cmd.Env = []string{"PATH=/usr/bin:/bin", "LC_ALL=C", "HOME=/root"}
-	data, err := cmd.Output()
+	data, err := occtl(context.Background(), args...)
 	if err != nil {
 		return err
 	}
@@ -104,4 +99,13 @@ func Collect() error {
 	}
 	_, err = os.Stdout.Write(data)
 	return err
+}
+
+func occtl(parent context.Context, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "/usr/bin/occtl", args...)
+	cmd.Dir = "/"
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "LC_ALL=C", "HOME=/root"}
+	return cmd.Output()
 }

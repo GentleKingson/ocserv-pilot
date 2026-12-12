@@ -1,3 +1,4 @@
 Cmnd_Alias OCP_COLLECT = /usr/local/bin/ocservpilot privileged collect
+Cmnd_Alias OCP_EXECUTE = /usr/local/bin/ocservpilot privileged execute
 Defaults!OCP_COLLECT !log_allowed, !pam_session
-ocservpilot ALL=(root) NOPASSWD: OCP_COLLECT
+ocservpilot ALL=(root) NOPASSWD: OCP_COLLECT, OCP_EXECUTE

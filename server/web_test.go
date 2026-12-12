@@ -1,6 +1,8 @@
 package server
 
 import (
+	"bytes"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -9,6 +11,10 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"uuid"
+
+	"github.com/GentleKingson/ocserv-pilot/ocserv"
+	"github.com/GentleKingson/ocserv-pilot/protocol"
 )
 
 func TestAdmin(t *testing.T) {
@@ -67,6 +73,50 @@ func TestAdmin(t *testing.T) {
 		if strings.Contains(body, token) || !strings.Contains(body, "</html>") {
 			t.Fatalf("invalid page %s", path)
 		}
+	}
+	h := protocol.Heartbeat{Identity: protocol.Identity{NodeID: 1, EpochID: uuid.NewV4().String()}, Ready: true, Version: "test", NodeTime: 1}
+	beat := func() protocol.Receipt {
+		data, e := json.Marshal(h)
+		if e != nil {
+			t.Fatal(e)
+		}
+		r := httptest.NewRequest("POST", "/agent/heartbeat", bytes.NewReader(data))
+		r.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		n.ServeHTTP(w, r)
+		var ack protocol.Receipt
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &ack) != nil {
+			t.Fatal(w.Code, w.Body.String())
+		}
+		return ack
+	}
+	for i, user := range []string{"A", "a", "A"} {
+		h.Online = append(h.Online, protocol.OnlineUser{SessionID: uuid.NewV4().String(), User: ocserv.User{PID: 10 + i, Username: user, State: "connected", Device: "tun0", ConnectedAt: 10}})
+	}
+	beat()
+	f := url.Values{"id": {"1"}, "action": {"user"}, "epoch": {h.EpochID}, "session": {h.Online[0].SessionID}, "group": {n.Latest(1).GroupKey("A")}}
+	request("/operations", f, 403)
+	f.Set("csrf", csrf[1])
+	request("/operations", f, 303)
+	h.Online = h.Online[:2]
+	ack := beat()
+	request("/operations", f, 400)
+	if len(ack.Commands) != 2 {
+		t.Fatal(ack)
+	}
+	for _, cmd := range ack.Commands {
+		if cmd.Identity != h.Identity || cmd.Action.Username != "A" || cmd.TTL < 1 || cmd.TTL > 59 {
+			t.Fatal(cmd)
+		}
+		h.Results = append(h.Results, protocol.Result{ID: cmd.ID, Code: "changed"})
+	}
+	for range 2 {
+		if got := beat(); len(got.Commands) != 0 || len(got.Confirmed) != 2 {
+			t.Fatal(got)
+		}
+	}
+	if strings.Count(request("/operations", nil, 200).Body.String(), "连接已变化") != 2 {
+		t.Fatal("missing per-target results")
 	}
 	if err = setPassword(db, []byte("new password")); err != nil {
 		t.Fatal(err)

@@ -13,7 +13,7 @@
 {{define "layout"}}{{template "head" .}}
 {{if eq .Path "/"}}<script defer src="/static/chart.umd.min.js"></script>{{end}}<script defer src="/static/admin.js"></script>
 <body><header><div>{{template "brand"}}
-<nav><a href="/">总览</a><a href="/nodes">节点管理</a><a href="/online">在线连接</a><a href="/traffic">流量统计</a><a href="/audits">会话审计</a></nav>
+<nav><a href="/">总览</a><a href="/nodes">节点管理</a><a href="/online">在线连接</a><a href="/traffic">流量统计</a><a href="/audits">会话审计</a><a href="/operations">运维管理</a></nav>
 <form method="post" action="/logout">{{template "csrf" .CSRF}}<button class="plain">退出登录</button></form></div></header>
 <main><div class="row"><h1>{{.Title}}</h1><small id="time">{{if not .From}}每 10 秒刷新 · {{end}}{{.Now.Format "2006-01-02 15:04:05"}} UTC</small></div>
 <p role="alert" id="error"></p>
@@ -22,7 +22,7 @@
 {{if .From}}{{template "history" .}}{{else}}
 <div id="live">
 {{if eq .Path "/"}}{{template "overview" .}}{{end}}
-{{if eq .Path "/online"}}{{template "online" .}}{{else}}{{template "nodes" .}}{{end}}
+{{if eq .Path "/online"}}{{template "online" .}}{{else if eq .Path "/operations"}}{{template "operations" .}}{{else}}{{template "nodes" .}}{{end}}
 </div>{{end}}</main></body></html>{{end}}
 
 {{define "overview"}}
@@ -50,9 +50,13 @@
 {{define "state"}}<span class="tag {{if .Fresh}}fresh{{end}}">{{.State}}</span>{{end}}
 
 {{define "online"}}{{range .Nodes}}<section><div class="row"><h2>{{.Name}}　{{template "state" .}}</h2>{{if .OnlineAt.Unix | lt 0}}<small>快照 {{.OnlineAt.UTC.Format "15:04:05"}} UTC</small>{{end}}</div>
-<div class="scroll"><table><thead><tr><th>用户名</th><th>来源 IP</th><th>VPN IP</th><th>连接时长</th><th>累计上传</th><th>累计下载</th><th>上传速率</th><th>下载速率</th></tr></thead><tbody>
+<div class="scroll"><table><thead><tr><th>用户名</th><th>来源 IP</th><th>VPN IP</th><th>连接时长</th><th>累计上传</th><th>累计下载</th><th>上传速率</th><th>下载速率</th><th>操作</th></tr></thead><tbody>
 {{$node:=.}}{{range .Online}}<tr><td><a href="/traffic?node={{$node.ID}}&user={{.Username}}">{{.Username}}</a> <small>#{{.PID}}</small></td><td>{{or .RemoteIP "—"}}</td><td>{{.IPv4}} {{.IPv6}}</td><td>{{if $node.Fresh}}{{duration $node.NodeTime .ConnectedAt}}{{else}}—{{end}}</td>
 {{if and $node.Fresh .CountedUp}}<td title="{{.CountedUp}} B">{{size .CountedUp}}</td><td title="{{.CountedDown}} B">{{size .CountedDown}}</td>{{else}}<td>—</td><td>—</td>{{end}}
-{{if and $node.Fresh .RateValid}}<td class="up">{{rate .UpRate}}/s</td><td class="down">{{rate .DownRate}}/s</td>{{else}}<td>—</td><td>—</td>{{end}}</tr>
-{{else}}<tr><td colspan="8" class="empty">{{if $node.Fresh}}暂无在线连接{{else}}暂无有效快照{{end}}</td></tr>{{end}}</tbody></table></div></section>
+{{if and $node.Fresh .RateValid}}<td class="up">{{rate .UpRate}}/s</td><td class="down">{{rate .DownRate}}/s</td>{{else}}<td>—</td><td>—</td>{{end}}
+<td>{{if $node.Fresh}}<form action="/operations" method="post">{{template "csrf" $.CSRF}}{{template "target" $node}}
+<input type="hidden" name="session" value="{{.SessionID}}"><input type="hidden" name="group" value="{{$node.GroupKey .Username}}">
+<button class="plain warn" name="action" value="disconnect" data-confirm="断开 {{.Username}} 的连接 #{{.PID}}">踢出连接</button>
+<button class="plain warn" name="action" value="user" data-confirm="断开 {{.Username}} 在此节点的所有当前连接">踢出用户</button></form>{{else}}—{{end}}</td></tr>
+{{else}}<tr><td colspan="9" class="empty">{{if $node.Fresh}}暂无在线连接{{else}}暂无有效快照{{end}}</td></tr>{{end}}</tbody></table></div></section>
 {{else}}<section>尚未注册节点。<a href="/nodes">前往节点管理 →</a></section>{{end}}{{end}}

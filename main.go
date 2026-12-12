@@ -19,7 +19,7 @@ import (
 	"github.com/GentleKingson/ocserv-pilot/server"
 )
 
-const usage = "用法: ocservpilot {server|agent|admin reset-password} [-config /path/to/config.json] | hook disconnect | privileged collect"
+const usage = "用法: ocservpilot {server|agent|admin reset-password} [-config /path/to/config.json] | hook disconnect | privileged {collect|execute}"
 
 func main() {
 	if err := run(context.Background(), os.Args[1:]); err != nil {
@@ -53,6 +53,9 @@ func run(ctx context.Context, args []string) error {
 		ocserv.Hook()
 		return nil
 	case "privileged":
+		if len(args) == 2 && args[1] == "execute" {
+			return ocserv.Execute()
+		}
 		if len(args) != 2 || args[1] != "collect" {
 			return errors.New(usage)
 		}
