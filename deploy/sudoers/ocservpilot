@@ -1,0 +1,3 @@
+Cmnd_Alias OCP_COLLECT = /usr/local/bin/ocservpilot privileged collect
+Defaults!OCP_COLLECT !log_allowed, !pam_session
+ocservpilot ALL=(root) NOPASSWD: OCP_COLLECT

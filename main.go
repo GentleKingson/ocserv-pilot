@@ -13,10 +13,11 @@ import (
 	"path/filepath"
 
 	"github.com/GentleKingson/ocserv-pilot/agent"
+	"github.com/GentleKingson/ocserv-pilot/ocserv"
 	"github.com/GentleKingson/ocserv-pilot/server"
 )
 
-const usage = "用法: ocservpilot {server|agent} [-config /path/to/config.json]"
+const usage = "用法: ocservpilot {server|agent} [-config /path/to/config.json] | hook disconnect | privileged collect"
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
@@ -32,6 +33,18 @@ func run(args []string) error {
 	role := args[0]
 	var open func(string) (*sql.DB, error)
 	switch role {
+	case "hook":
+		if len(args) != 2 || args[1] != "disconnect" {
+			slog.Error("断线 Hook 参数无效")
+			return nil
+		}
+		ocserv.Hook()
+		return nil
+	case "privileged":
+		if len(args) != 2 || args[1] != "collect" {
+			return errors.New(usage)
+		}
+		return ocserv.Collect()
 	case "server":
 		open = server.OpenDB
 	case "agent":
