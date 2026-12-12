@@ -1,0 +1,8 @@
+bookworm amd64 deb12 3ebd0e1856e8d80d3faf76209ea0ca41c75aa2b0d8f2ce2e7932ceb9c6df9788 https://cloud.debian.org/images/cloud/bookworm/20261209-2687/debian-12-generic-amd64-20261209-2687.qcow2
+bookworm arm64 deb12 e7ad8ae7d1ffe9ea81cb84ca34cc94a469e532479521dee51ee8deb96de140da https://cloud.debian.org/images/cloud/bookworm/20261209-2687/debian-12-generic-arm64-20261209-2687.qcow2
+trixie amd64 deb13 3db3aaee83a82db1f4988b7f486d3768318dd75af1a20af13a507196364b499e https://cloud.debian.org/images/cloud/trixie/20261209-2687/debian-13-generic-amd64-20261209-2687.qcow2
+trixie arm64 deb13 3debe85f49f39ee713dffd3aa55cfd19080abd1d254a13a7601b6469c5592530 https://cloud.debian.org/images/cloud/trixie/20261209-2687/debian-13-generic-arm64-20261209-2687.qcow2
+jammy amd64 ubuntu22.04 77d19e53656f87c95f1f6c6be59c789083b3f77fa08f9d88011ee04085c61f87 https://cloud-images.ubuntu.com/jammy/20261109/jammy-server-cloudimg-amd64.img
+jammy arm64 ubuntu22.04 e429865ad84a083a84fdbd51bf6fd6e4174bbb1610ba0d72ca01014c656d45bc https://cloud-images.ubuntu.com/jammy/20261109/jammy-server-cloudimg-arm64.img
+noble amd64 ubuntu24.04 04e8f2461a16a44e78a370284471f29616cdd9baf1893df25807b71f985b6c94 https://cloud-images.ubuntu.com/noble/20261017/noble-server-cloudimg-amd64.img
+noble arm64 ubuntu24.04 50e24e1fb79e89116e939d90aa7738f7af48c442fa1bc2510131e0b39c50348e https://cloud-images.ubuntu.com/noble/20261017/noble-server-cloudimg-arm64.img

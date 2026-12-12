@@ -1,0 +1,106 @@
+name: OcservPilot 隔离验收
+on:
+  workflow_dispatch:
+    inputs:
+      ocserv_version:
+        description: ocserv-pkg 正式版标签（留空取最新正式版）
+        required: false
+        type: string
+permissions:
+  contents: read
+jobs:
+  lock:
+    runs-on: ubuntu-24.04
+    outputs:
+      lock: ${{ steps.resolve.outputs.lock }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.ocserv_version }}
+        run: python3 tests/acceptance/report.py lock >> "$GITHUB_OUTPUT"
+  first:
+    needs: lock
+    strategy:
+      fail-fast: false
+      matrix:
+        dist: [bookworm, trixie, jammy, noble]
+        arch: [amd64, arm64]
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 145
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./tests/acceptance
+        env:
+          LOCK: ${{ needs.lock.outputs.lock }}
+          DIST: ${{ matrix.dist }}
+          ARCH: ${{ matrix.arch }}
+          ATTEMPT: '1'
+  select:
+    if: always() && needs.lock.result == 'success'
+    needs: [first, lock]
+    runs-on: ubuntu-24.04
+    outputs:
+      retry: ${{ steps.select.outputs.retry }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: vm-*-1
+          path: evidence
+      - id: select
+        env:
+          LOCK: ${{ needs.lock.outputs.lock }}
+        run: python3 tests/acceptance/report.py select >> "$GITHUB_OUTPUT"
+  retry:
+    needs: [lock, select]
+    if: always() && needs.select.result == 'success' && needs.select.outputs.retry != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.select.outputs.retry) }}
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 145
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./tests/acceptance
+        env:
+          LOCK: ${{ needs.lock.outputs.lock }}
+          DIST: ${{ matrix.dist }}
+          ARCH: ${{ matrix.arch }}
+          ATTEMPT: '2'
+  gate:
+    needs: [lock, first, select, retry]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: vm-*
+          path: evidence
+      - if: always()
+        env:
+          LOCK: ${{ needs.lock.outputs.lock }}
+        run: python3 tests/acceptance/report.py gate
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: summary
+          path: |
+            summary.json
+            junit.xml
+          retention-days: 30
+          if-no-files-found: error

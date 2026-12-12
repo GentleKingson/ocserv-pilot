@@ -1,0 +1,26 @@
+name: 隔离验收单元
+description: 在一台新 Runner 上完成单环境验收
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ fromJSON(env.LOCK).baseline }}
+        path: baseline
+        persist-credentials: false
+    - uses: actions/setup-go@v5
+      with:
+        go-version-file: go.mod
+        cache: false
+    - uses: actions/setup-node@v4
+      with:
+        node-version: '22.x'
+    - shell: bash
+      run: python3 tests/acceptance/report.py run
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: vm-${{ env.DIST }}-${{ env.ARCH }}-${{ env.ATTEMPT }}
+        path: results
+        retention-days: 30
+        if-no-files-found: error

@@ -47,6 +47,14 @@ doctor 以服务身份实际执行 users、status、bans，另用 `sudo -n /usr/
 
 ## 隔离验收
 
+[隔离验收工作流](../.github/workflows/acceptance.yml) 进入默认分支后，在 Actions 手动选择待测提交所在分支或标签。`ocserv_version` 填 `ocserv-pkg` 正式版标签（如 `1.6.1`），留空统一解析最新正式版。优先从此前正式版升级，尚无正式版时使用 `65f14dd`。无可安装基线时仅做同版演练，跨版验收记 `UNVERIFIED`。
+
+八台独立 Runner 各启动一台虚拟机，amd64 使用 KVM，arm64 使用 TCG。[镜像清单](../tests/acceptance/images) 沿用 [ocserv-pkg 的固定版本与摘要](https://github.com/GentleKingson/ocserv-pkg/blob/4fcd137c018889ea7e7072831c66587c4ae0cb89/tests/acceptance/images) 中四个目标系统。更新时需核对官方镜像摘要。`setup.sh`、`guest.py` 会改变测试机网络、证书、配置和服务，仅供该虚拟机使用。
+
+以 `gate` 为准。每轮 `vm-系统-架构-次数` 保存脱敏的 `report.json` 和六页截图，`summary` 保存 `summary.json` 与 `junit.xml`，保留 30 天。`guest` 记录真实链路；`controlled` 在目标机运行静态 Go 测试，特权调用由 chroot 内的记录器计数；浏览器跨日数据通过历史同步接口构造。流量数组按上传、下载排列，`ratio` 为有符号差除以已计值，未采样时为 `null`。压缩下载和重连用相同可压缩内容复核差异。
+
+仅明确的下载连接故障或缺少 KVM 设备换新 Runner 重试一次。校验失败、产品错误、证据缺失均不重试。缺任一环境或最终有 `FAIL`、`BLOCKED`、`UNVERIFIED` 时整体验收失败。
+
 `CGO_ENABLED=0 go test -count=1 -timeout=50s ./server -run '^TestAdmin$'` 通过 HTTP 处理器覆盖登录、六页渲染、节点创建、命令及结果确认。四个目标系统分别在隔离机演练安装、同机隔离、升级、保留卸载和重装，执行两端 doctor，再按 [M2 验收](m2-validation.md) 记录版本、真实字段、压缩差、容差、授权与 PAM 证据。
 
 用真实浏览器经 HTTPS 检查总览趋势和 10 秒刷新、节点时钟与 Token 轮换、在线累计与速率、流量跨日聚合和排行、断线审计差额、运维列表与结果。仅用可丢弃的测试连接和封禁，逐项复核按连接及用户名踢出、解除指定 IP、`occtl reload` 的实际效果与日志。按 [MVP 核心样本](mvp-plan.md#7-实施顺序与验收) 复核断网补传、迟到断线、过期、重放和目标变化。仅保存脱敏记录。
