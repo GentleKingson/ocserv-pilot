@@ -93,18 +93,47 @@ def request(path, form=None):
         return resp.read().decode()
 
 
+class MissingCSRF(ValueError):
+    pass
+
+
 def csrf(page):
-    return re.search('name="csrf" value="([a-f0-9]+)"', page)[1]
+    match = re.search(r'<input type="hidden" name="csrf" value="([A-Za-z0-9_-]+)"', page)
+    if not match:
+        raise MissingCSRF
+    return match[1]
 
 
 def login():
-    def ready():
-        try:
-            return request("/login")
-        except urllib.error.URLError:
-            return False
+    last = "empty-response"
 
-    request("/login", {"csrf": csrf(wait(ready)), "password": Path("password").read_text().strip()})
+    def ready():
+        nonlocal last
+        last = "TimeoutError"
+        try:
+            page = request("/login")
+            last = "empty-response"
+            return page
+        except urllib.error.HTTPError as exc:
+            last = f"HTTP {exc.code}"
+        except urllib.error.URLError as exc:
+            last = type(exc.reason).__name__
+        return False
+
+    try:
+        page = wait(ready)
+    except TimeoutError:
+        report["login"] = {"reason": last}
+        states = ("active", "inactive", "failed", "activating", "deactivating", "reloading")
+        for unit in (SERVER, "nginx"):
+            try:
+                result = sp.run(["systemctl", "is-active", unit], capture_output=True, text=True, timeout=5)
+                state = result.stdout.strip()
+            except (OSError, sp.TimeoutExpired):
+                state = "unknown"
+            report["login"][unit] = state if state in states else "unknown"
+        raise
+    request("/login", {"csrf": csrf(page), "password": Path("password").read_text().strip()})
     page = request("/nodes")
     assert "注册节点" in page
     return csrf(page)

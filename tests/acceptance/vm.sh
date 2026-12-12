@@ -82,28 +82,37 @@ users:
 EOF
 cloud-localds seed user-data
 stage boot
+echo qemu >boot-step
 "${qemu[@]}" -accel "$accel" -m 2560 -smp 2 -display none -daemonize -pidfile pid -serial file:serial \
     -drive file=disk,if=virtio,format=qcow2 -drive file=seed,if=virtio,format=raw \
     -netdev user,id=m,hostfwd=tcp:127.0.0.1:2222-:22,hostfwd=tcp:127.0.0.1:8443-:8443 \
-    -device virtio-net-pci,romfile=,netdev=m -qmp unix:qmp,server=on,wait=off
+    -device virtio-net-pci,romfile=,netdev=m -qmp unix:qmp,server=on,wait=off 2>qemu.err
+echo qmp-connect >boot-step
 python3 - "$ARCH" <<'PY'
 import socket,json,sys
+from pathlib import Path
 with socket.socket(socket.AF_UNIX) as s:
     s.settimeout(10)
     s.connect('qmp')
     f=s.makefile()
     json.loads(f.readline())['QMP']
     for cmd in ['qmp_capabilities','query-kvm']:
+        Path('boot-step').write_text(cmd)
         s.sendall(json.dumps({'execute':cmd}).encode()+b'\n')
         while 'return' not in (reply:=json.loads(f.readline())):
             if 'error' in reply: sys.exit(1)
-    if reply['return']['enabled'] != (sys.argv[1]=='amd64'): sys.exit(1)
+    if reply['return']['enabled'] != (sys.argv[1]=='amd64'):
+        Path('boot-step').write_text('kvm-mismatch')
+        sys.exit(1)
 PY
+echo metadata >boot-step
 jq -n --arg package "$version" --arg sha256 "$hash" --arg image "$digest" --arg url "$url" --arg accel "$accel" \
     '{package:$package,sha256:$sha256,image:$image,url:$url,accel:$accel}' >vm.json
 remote() { ssh -i key -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=hosts -p 2222 root@127.0.0.1 "$@"; }
+echo ssh >boot-step
 deadline=$((SECONDS+900))
 until remote true; do (( SECONDS < deadline )) || exit 2; sleep 5; done
+echo cloud-init >boot-step
 remote cloud-init status --wait
 stage setup
 tar cf - new.tgz old.tgz package.deb ./*.test -C "$here" guest.py setup.sh tunnel.sh | remote tar xf -

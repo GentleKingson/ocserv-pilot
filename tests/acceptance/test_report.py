@@ -5,8 +5,44 @@ import tempfile
 import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from unittest.mock import patch
 
+import guest
 import report
+
+
+class Diagnostics(unittest.TestCase):
+    def test_csrf(self):
+        template = (report.HERE.parent.parent / "server/templates/admin.html").read_text()
+        field = template.split('{{define "csrf"}}')[1].split("{{end}}")[0]
+        for value in ("Z-_" + "x" * 40, "ab09" * 16):
+            self.assertEqual(guest.csrf(field.replace("{{.}}", value)), value)
+        for page in ("<form>private</form>", field.replace("{{.}}", "")):
+            with self.assertRaises(guest.MissingCSRF) as error:
+                guest.csrf(page)
+            self.assertEqual(str(error.exception), "")
+
+    def test_login_timeout_diagnostics(self):
+        errors = [guest.urllib.error.URLError(ConnectionRefusedError("private")),
+                  guest.urllib.error.HTTPError("private", 502, "private", {}, None)]
+        states = [subprocess.CompletedProcess([], 3, "failed\n"), subprocess.CompletedProcess([], 0, "private")]
+        with patch.object(guest, "report", {}), patch.object(guest, "request", side_effect=errors), \
+                patch.object(guest.time, "monotonic", side_effect=[0, 1, 2, 101]), patch.object(guest.time, "sleep"), \
+                patch.object(subprocess, "run", side_effect=states):
+            with self.assertRaises(TimeoutError):
+                guest.login()
+            self.assertEqual(guest.report, {"login": {"reason": "HTTP 502", guest.SERVER: "failed", "nginx": "unknown"}})
+
+    def test_boot_diagnostics(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(subprocess, "call", return_value=1):
+            root = Path(tmp)
+            (root / "stage").write_text("boot")
+            (root / "boot-step").write_text("qemu\n")
+            (root / "qemu.err").write_text("private: Permission denied: token=private")
+            result = {}
+            self.assertEqual(report.execute(root, root, result), "BLOCKED")
+            self.assertEqual(result["boot"], {"step": "qemu", "reason": "permission denied"})
+            self.assertNotIn("private", json.dumps(result))
 
 
 class Gate(unittest.TestCase):

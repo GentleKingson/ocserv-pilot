@@ -190,6 +190,15 @@ def execute(work, out, r):
     )
     stage = r["stage"] = (work / "stage").read_text().strip()
     r["exit"] = rc
+    if stage == "boot" and (work / "boot-step").exists():
+        step = (work / "boot-step").read_text().strip()
+        steps = ("qemu", "qmp-connect", "qmp_capabilities", "query-kvm", "kvm-mismatch", "metadata", "ssh", "cloud-init")
+        r["boot"] = {"step": step if step in steps else "unknown"}
+        if step == "qemu" and (work / "qemu.err").exists():
+            error = (work / "qemu.err").read_bytes().lower()
+            reasons = ("permission denied", "no such file", "address already in use", "failed to initialize kvm",
+                       "could not set up host forwarding rule", "could not load", "command not found")
+            r["boot"]["reason"] = next((s for s in reasons if s.encode() in error), "unknown")
     if (work / "tests.jsonl").exists():
         r["controlled"] = controlled((work / "tests.jsonl").read_text().splitlines())
     for name, path in [("vm", "vm.json"), ("guest", "guest.json"), ("browser", "browser/report.json")]:
