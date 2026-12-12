@@ -1,1 +1,1 @@
-{"database":"/var/lib/ocservpilot/agent.db","server":"https://pilot.example.com","node_id":1,"token":""}
+{"database":"/var/lib/ocservpilot/agent/agent.db","server":"https://pilot.example.com","node_id":1,"token":""}

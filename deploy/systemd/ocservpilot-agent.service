@@ -1,0 +1,13 @@
+[Unit]
+Description=OcservPilot Agent
+After=network.target ocserv.service
+
+[Service]
+User=ocservpilot
+UMask=0077
+ExecStart=/usr/local/bin/ocservpilot agent
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

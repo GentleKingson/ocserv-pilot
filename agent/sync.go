@@ -53,6 +53,25 @@ func newReporter(db *sql.DB, cfg *Config) (*reporter, error) {
 	return c, nil
 }
 
+// CheckCenter 用空历史批次核验当前世代，不刷新在线状态或领取命令。
+func CheckCenter(ctx context.Context, db *sql.DB, cfg *Config) (*protocol.Clock, error) {
+	c, err := newReporter(db, cfg)
+	if err != nil {
+		return nil, err
+	}
+	start := time.Now()
+	ack, err := c.post(ctx, "/agent/history", protocol.Batch{Identity: c.id})
+	if err != nil {
+		return nil, err
+	}
+	return estimateClock(start, time.Now(), ack.ServerTime), nil
+}
+
+func estimateClock(start, end time.Time, serverTime int64) *protocol.Clock {
+	midpoint := start.UnixMilli() + (end.UnixMilli()-start.UnixMilli())/2
+	return &protocol.Clock{Offset: float64(midpoint)/1000 - float64(serverTime), RTT: end.Sub(start).Seconds()}
+}
+
 func (c *reporter) post(ctx context.Context, path string, body any) (protocol.Receipt, error) {
 	var ack protocol.Receipt
 	data, err := json.Marshal(body)
@@ -152,8 +171,7 @@ func (c *reporter) heartbeats(ctx context.Context, beats, extra <-chan protocol.
 			ack, err := c.post(ctx, "/agent/heartbeat", h)
 			end := time.Now()
 			if err == nil {
-				midpoint := start.UnixMilli() + (end.UnixMilli()-start.UnixMilli())/2
-				clock = &protocol.Clock{Offset: float64(midpoint)/1000 - float64(ack.ServerTime), RTT: end.Sub(start).Seconds()}
+				clock = estimateClock(start, end, ack.ServerTime)
 				err = c.confirmResults(h.Results, ack.Confirmed)
 				if len(ack.Confirmed) < len(h.Results) {
 					resultLog.report("命令结果待核对", errors.New("中心未确认部分命令结果，请核对保留期和节点数据库"))

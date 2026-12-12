@@ -19,7 +19,7 @@ import (
 	"github.com/GentleKingson/ocserv-pilot/server"
 )
 
-const usage = "用法: ocservpilot {server|agent|admin reset-password} [-config /path/to/config.json] | hook disconnect | privileged {collect|execute}"
+const usage = "用法: ocservpilot {server|agent|admin reset-password} [-config /path/to/config.json] | hook disconnect | privileged {collect|execute} | doctor {server|agent}"
 
 func main() {
 	if err := run(context.Background(), os.Args[1:]); err != nil {
@@ -33,6 +33,19 @@ func run(ctx context.Context, args []string) error {
 		return errors.New(usage)
 	}
 	role := args[0]
+	diagnose := role == "doctor"
+	if diagnose {
+		if len(args) != 2 || args[1] != "agent" && args[1] != "server" {
+			return errors.New(usage)
+		}
+		role, args = args[1], args[1:]
+		if os.Geteuid() == 0 {
+			return doctor(ctx, role)
+		}
+		if os.Getenv("OCP_DOCTOR_CHILD") != "1" {
+			return errors.New("请由本机管理员以 root 运行 doctor，权限和日志静默未验证")
+		}
+	}
 	reset := role == "admin"
 	if reset {
 		if len(args) < 2 || args[1] != "reset-password" {
@@ -100,6 +113,9 @@ func run(ctx context.Context, args []string) error {
 	}
 	if role == "server" && cfg.Config != nil {
 		return errors.New("中心配置含节点字段")
+	}
+	if diagnose {
+		return serviceChecks(ctx, role, cfg.Database, cfg.Config)
 	}
 	db, err := open(cfg.Database)
 	if err != nil {

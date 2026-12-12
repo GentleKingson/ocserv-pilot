@@ -10,17 +10,28 @@ import (
 )
 
 func Open(path, role string, migrations embed.FS) (*sql.DB, error) {
+	db, err := connect(path, "rwc")
+	if err != nil {
+		return nil, err
+	}
+	if err := migrate(db, role, migrations); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return db, nil
+}
+
+// OpenExisting 供服务账户诊断，禁止创建数据库或执行迁移。
+func OpenExisting(path string) (*sql.DB, error) { return connect(path, "rw") }
+
+func connect(path, mode string) (*sql.DB, error) {
 	u := url.URL{Scheme: "file", Path: path}
-	u.RawQuery = "_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(ON)"
+	u.RawQuery = "mode=" + mode + "&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(ON)"
 	db, err := sql.Open("sqlite", u.String())
 	if err != nil {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	if err := migrate(db, role, migrations); err != nil {
-		db.Close()
-		return nil, err
-	}
 	return db, nil
 }
 

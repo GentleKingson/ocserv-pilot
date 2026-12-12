@@ -1,0 +1,14 @@
+[Unit]
+Description=OcservPilot Server
+After=network.target
+
+[Service]
+User=ocservpilot-server
+UMask=0077
+ExecStart=/usr/local/bin/ocservpilot server
+NoNewPrivileges=yes
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

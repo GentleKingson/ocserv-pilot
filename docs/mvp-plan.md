@@ -100,10 +100,10 @@ docs/           mvp-plan.md
 双方各自使用本地文件，统一经 modernc.org/sqlite DSN 为每条物理连接应用设置。建议默认等待锁 5 秒。
 
 ```text
-file:/var/lib/ocservpilot/agent.db?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(ON)
+file:/var/lib/ocservpilot/agent/agent.db?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(ON)
 ```
 
-中心替换为 server.db。WAL 是数据库持久模式，其余设置需要逐连接生效。写句柄在首次使用前设置 `SetMaxOpenConns(1)`，默认共用此句柄。事务内只通过 tx 查询和更新，及时关闭 Rows，不持锁做网络或进程调用。外部锁仍可能导致 SQLITE_BUSY，失败要回滚并保留待处理状态。迁移失败停止启动。
+中心替换为 server/server.db。WAL 是数据库持久模式，其余设置需要逐连接生效。写句柄在首次使用前设置 `SetMaxOpenConns(1)`，默认共用此句柄。事务内只通过 tx 查询和更新，及时关闭 Rows，不持锁做网络或进程调用。外部锁仍可能导致 SQLITE_BUSY，失败要回滚并保留待处理状态。迁移失败停止启动。
 
 | 中心表 | 数据和约束 |
 | --- | --- |
@@ -196,12 +196,12 @@ Hook 仅提取白名单环境变量，在本地 Spool 内以唯一名写临时�
 | /usr/local/bin/ocservpilot | root 管理的单二进制 |
 | /etc/ocservpilot/server.json、agent.json | 按角色生成配置，root 所有、对应服务组只读 |
 | /etc/ocservpilot/disconnect-hook | root 所有的断线入口 |
-| /var/lib/ocservpilot/server.db、agent.db | 对应服务用户维护，含各自 WAL 和 SHM 文件 |
+| /var/lib/ocservpilot/server/server.db、/var/lib/ocservpilot/agent/agent.db | 对应服务用户维护，含各自 WAL 和 SHM 文件 |
 | /var/spool/ocservpilot/disconnect/ | Hook 与 Agent 交换断线事件 |
 | /etc/systemd/system/ocservpilot-server.service、ocservpilot-agent.service | 按角色安装 |
 | /etc/sudoers.d/ocservpilot | Agent 固定权限 |
 
-Shell 脚本按 server 或 agent 安装预编译包、用户、目录、模板和 unit。服务分账户，中心账户不授予 sudo。若同机部署，数据库目录按角色隔离，避免互写。Agent 的 systemd 限制不得阻断固定 sudo 提权路径。
+Shell 脚本按 server 或 agent 安装预编译包、用户、目录、模板和 unit。服务分账户，中心账户不授予 sudo。若同机部署，数据库目录按角色隔离，避免互写。Agent 的 systemd 限制不得阻断固定 sudo 提权路径。操作步骤见[部署和验收](deploy.md)。
 
 - 中心先初始化管理员，接入反向代理和 TLS，然后注册节点。
 - 节点配置中心地址、节点身份与 Token。检查 ocserv 控制接口、原生脚本和环境。先用 `visudo -cf` 校验候选文件，安装后检查完整 sudoers。检测到已有 disconnect-script 时停止自动接管并提供串联说明。
