@@ -1,0 +1,156 @@
+package agent
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+	"uuid"
+
+	"github.com/GentleKingson/ocserv-pilot/ocserv"
+)
+
+func openLedger(t *testing.T, path string, at int64) *ledger {
+	t.Helper()
+	db, err := OpenDB(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	l, err := startLedger(db, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return l
+}
+
+func checkRows(t *testing.T, l *ledger, query string, want int) {
+	t.Helper()
+	var got int
+	if err := l.db.QueryRow("SELECT count(*) FROM " + query).Scan(&got); err != nil || got != want {
+		t.Fatalf("%s: got %d want %d: %v", query, got, want, err)
+	}
+}
+
+func TestTrafficSettlement(t *testing.T) {
+	l := openLedger(t, filepath.Join(t.TempDir(), "agent.db"), 3500)
+	s := Sample{User: ocserv.User{PID: 1, Username: "a", Device: "tun0", ConnectedAt: 3550}, IfIndex: 3, Upload: 100_000_000, Download: 9}
+	if err := l.sample(time.Unix(3590, 0), []Sample{s}); err != nil {
+		t.Fatal(err)
+	}
+	s.ReadErr = os.ErrNotExist
+	if err := l.sample(time.Unix(3600, 0), []Sample{s}); err != nil {
+		t.Fatal(err)
+	}
+	s.ReadErr = nil
+	s.Upload += 2_000_000
+	if err := l.sample(time.Unix(3610, 0), []Sample{s}); err != nil {
+		t.Fatal(err)
+	}
+	if u := l.online[0]; !u.RateValid || u.UpRate != 100_000 {
+		t.Fatalf("rate: %+v", u)
+	}
+	e := ocserv.Disconnect{EventID: uuid.NewV4().String(), PID: 1, Username: "a", Device: "tun0", OccurredAt: 3616, Duration: new(int64(65)), Upload: 99_000_000, Download: 25}
+	for range 2 {
+		if err := l.settle(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := l.sample(time.Unix(3620, 0), []Sample{s}); err != nil || len(l.online) != 0 {
+		t.Fatalf("stale: %v %v", l.online, err)
+	}
+	checkRows(t, l, `traffic_hourly WHERE hour_start=0 AND upload_bytes=100000000 AND download_bytes=9 AND revision=1`, 1)
+	checkRows(t, l, `traffic_hourly WHERE hour_start=3600 AND upload_bytes=2000000 AND download_bytes=16 AND revision=2`, 1)
+	checkRows(t, l, `session_audits WHERE diff_up=-3000000 AND diff_down=16 AND mismatch=1`, 1)
+	e.EventID, e.PID, e.Duration, e.Upload = uuid.NewV4().String(), 2, new(int64(0)), 7
+	if err := l.settle(e); err != nil {
+		t.Fatal(err)
+	}
+	e.EventID, e.PID, e.Duration = uuid.NewV4().String(), 3, nil
+	if err := l.settle(e); err != nil {
+		t.Fatal(err)
+	}
+	checkRows(t, l, `traffic_hourly WHERE hour_start=3600 AND upload_bytes=2000007 AND download_bytes=41 AND revision=3`, 1)
+	checkRows(t, l, `session_audits WHERE reason='ambiguous' AND diff_up IS NULL`, 1)
+}
+
+func TestTrafficSpoolRestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "agent.db")
+	l := openLedger(t, path, 86380)
+	s := Sample{User: ocserv.User{PID: 8, Username: "b", Device: "tun1", ConnectedAt: 86000}, IfIndex: 7, Upload: 100, Download: 50}
+	if err := l.sample(time.Unix(86390, 0), []Sample{s}); err != nil {
+		t.Fatal(err)
+	}
+	id := l.online[0].SessionID
+	s.Upload, s.Download = 110, 70
+	if err := l.sample(time.Unix(86401, 0), []Sample{s}); err != nil {
+		t.Fatal(err)
+	}
+	for _, at := range []int64{86410, 86420, 86469, 86470} {
+		checkRows(t, l, "session_audits", 0)
+		if err := l.sample(time.Unix(at, 0), nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	checkRows(t, l, `session_audits WHERE reason='missing' AND revision=1`, 1)
+	if _, err := l.db.Exec(`UPDATE traffic_hourly SET acked_revision=revision; DELETE FROM session_audits`); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	l = openLedger(t, path, 86400*10)
+	dir := t.TempDir()
+	e := ocserv.Disconnect{EventID: uuid.NewV4().String(), PID: 8, Username: "b", Device: "tun1", OccurredAt: 86405, Duration: new(int64(405)), Upload: 130, Download: 69}
+	data, err := json.Marshal(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(dir, e.EventID+".json")
+	owner := uint32(os.Getuid())
+	if err = os.WriteFile(file, data, 0640); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = l.db.Exec(`CREATE TRIGGER fail BEFORE INSERT ON session_audits BEGIN SELECT RAISE(ABORT,'fail'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if l.drain(dir, owner) == nil {
+		t.Fatal("expected rollback")
+	}
+	if _, err = os.Stat(file); err != nil {
+		t.Fatal(err)
+	}
+	checkRows(t, l, `traffic_hourly WHERE upload_bytes=10 AND download_bytes=20 AND revision=1`, 1)
+	if _, err = l.db.Exec(`DROP TRIGGER fail`); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Symlink(file, filepath.Join(dir, "!bad.json")); err != nil {
+		t.Fatal(err)
+	}
+	if l.drain(dir, owner) == nil {
+		t.Fatal("accepted symlink")
+	}
+	if _, err = os.Stat(file); !os.IsNotExist(err) {
+		t.Fatal("bad file blocked valid event")
+	}
+	if err = l.db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	l = openLedger(t, path, 86400*11)
+	if err = os.WriteFile(file, data, 0640); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Remove(filepath.Join(dir, "!bad.json")); err != nil {
+		t.Fatal(err)
+	}
+	if err = l.drain(dir, owner); err != nil {
+		t.Fatal(err)
+	}
+	checkRows(t, l, `traffic_hourly`, 1)
+	checkRows(t, l, `traffic_hourly WHERE hour_start=86400 AND upload_bytes=30 AND download_bytes=20 AND revision=2 AND acked_revision=1`, 1)
+	var got string
+	if err = l.db.QueryRow(`SELECT session_id FROM session_audits WHERE reason='late' AND revision=2 AND diff_down=-1 AND mismatch=0`).Scan(&got); err != nil || got != id {
+		t.Fatalf("late audit %q: %v", got, err)
+	}
+}

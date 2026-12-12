@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"os"
@@ -21,7 +22,9 @@ func TestRoleStartup(t *testing.T) {
 			if err := os.WriteFile(config, fmt.Appendf(nil, `{"database":%q}`, path), 0600); err != nil {
 				t.Fatal(err)
 			}
-			if err := run([]string{role, "-config", config}); err != nil {
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			if err := run(ctx, []string{role, "-config", config}); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := os.Stat(path); err != nil {
@@ -80,7 +83,7 @@ func TestStartupRejectsWrongRoleAndInvalidConfig(t *testing.T) {
 		if err := os.WriteFile(config, []byte(data), 0600); err != nil {
 			t.Fatal(err)
 		}
-		if run([]string{"server", "-config", config}) == nil {
+		if run(t.Context(), []string{"server", "-config", config}) == nil {
 			t.Fatal("accepted invalid config")
 		}
 	}

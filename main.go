@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -10,7 +11,9 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"os/signal"
 	"path/filepath"
+	"syscall"
 
 	"github.com/GentleKingson/ocserv-pilot/agent"
 	"github.com/GentleKingson/ocserv-pilot/ocserv"
@@ -20,13 +23,13 @@ import (
 const usage = "用法: ocservpilot {server|agent} [-config /path/to/config.json] | hook disconnect | privileged collect"
 
 func main() {
-	if err := run(os.Args[1:]); err != nil {
+	if err := run(context.Background(), os.Args[1:]); err != nil {
 		slog.Error("启动失败", "error", err)
 		os.Exit(1)
 	}
 }
 
-func run(args []string) error {
+func run(ctx context.Context, args []string) error {
 	if len(args) == 0 {
 		return errors.New(usage)
 	}
@@ -77,6 +80,11 @@ func run(args []string) error {
 	db, err := open(cfg.Database)
 	if err != nil {
 		return err
+	}
+	if role == "agent" {
+		ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		return errors.Join(agent.Run(ctx, db), db.Close())
 	}
 	if err := db.Close(); err != nil {
 		return err

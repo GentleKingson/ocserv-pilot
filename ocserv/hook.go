@@ -14,6 +14,18 @@ import (
 
 const Spool = "/var/spool/ocservpilot/disconnect"
 
+func ParseDisconnect(data []byte) (Disconnect, error) {
+	e := Disconnect{Upload: -1, Download: -1}
+	if !utf8.Valid(data) || json.Unmarshal(data, &e) != nil || e.OccurredAt <= 0 || e.PID <= 0 || e.Username == "" || !validDevice(e.Device) ||
+		e.Upload < 0 || e.Download < 0 || e.Duration != nil && (*e.Duration < 0 || *e.Duration > e.OccurredAt) {
+		return Disconnect{}, errors.New("断线事件字段无效")
+	}
+	if id, err := uuid.Parse(e.EventID); err != nil || id.String() != e.EventID {
+		return Disconnect{}, errors.New("断线事件 ID 无效")
+	}
+	return e, nil
+}
+
 type Disconnect struct {
 	EventID    string `json:"event_id"`
 	OccurredAt int64  `json:"occurred_at"`

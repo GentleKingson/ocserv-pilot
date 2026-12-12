@@ -1,0 +1,131 @@
+package agent
+
+import (
+	"database/sql"
+	"time"
+	"uuid"
+
+	"github.com/GentleKingson/ocserv-pilot/ocserv"
+)
+
+// 一个 Agent 库只属于一个世代。起点在首次消费积压文件前固定。
+type ledger struct {
+	db     *sql.DB
+	since  int64
+	last   map[string]time.Time
+	online []onlineUser
+}
+
+type onlineUser struct {
+	ocserv.User
+	SessionID        string
+	UpRate, DownRate float64
+	RateValid        bool
+}
+
+func startLedger(db *sql.DB, now int64) (*ledger, error) {
+	l := &ledger{db: db}
+	err := db.QueryRow(`UPDATE meta SET accounting_since=coalesce(accounting_since,?) RETURNING accounting_since`, now).Scan(&l.since)
+	return l, err
+}
+
+func credit(tx *sql.Tx, user string, at, up, down int64) error {
+	if up == 0 && down == 0 {
+		return nil
+	}
+	_, err := tx.Exec(`INSERT INTO traffic_hourly(username,hour_start,upload_bytes,download_bytes,revision)
+        VALUES(?,?,?,?,1) ON CONFLICT(username,hour_start) DO UPDATE SET
+        upload_bytes=upload_bytes+excluded.upload_bytes, download_bytes=download_bytes+excluded.download_bytes,
+        revision=revision+1`, user, at-at%3600, up, down)
+	return err
+}
+
+// 仅接受成功解析的整轮列表。时钟和在线快照与持久化基线一起推进。
+func (l *ledger) sample(now time.Time, users []Sample) error {
+	tx, err := l.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	at := now.Unix()
+	if _, err = tx.Exec(`UPDATE sessions SET missing=missing+1, missing_since=coalesce(missing_since,?) WHERE ended_at IS NULL`, at); err != nil {
+		return err
+	}
+	online := make([]onlineUser, 0, len(users))
+	last := make(map[string]time.Time, len(users))
+	for _, s := range users {
+		var id, device string
+		var idx, up, down int64
+		var incomplete, ended bool
+		err := tx.QueryRow(`SELECT session_id,device,ifindex,last_up,last_down,incomplete,ended_at IS NOT NULL
+            FROM sessions WHERE pid=? AND username=? AND started_at=?`, s.PID, s.Username, s.ConnectedAt).
+			Scan(&id, &device, &idx, &up, &down, &incomplete, &ended)
+		if err == sql.ErrNoRows {
+			// 先消费的短连接只有 Hook 推算起点，沿用结算的秒级窗口。
+			var settled bool
+			err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM sessions WHERE pid=? AND username=? AND device=?
+                AND started_at BETWEEN ? AND ? AND ended_at>=? AND event_id IS NOT NULL AND ifindex=0)`,
+				s.PID, s.Username, s.Device, s.ConnectedAt-2, s.ConnectedAt+2, s.ConnectedAt).Scan(&settled)
+			if err != nil {
+				return err
+			}
+			if settled {
+				continue
+			}
+			id = uuid.NewV4().String()
+			incomplete = s.ConnectedAt <= l.since
+			_, err = tx.Exec(`INSERT INTO sessions(session_id,pid,username,started_at,device,remote_ip,ipv4,ipv6,incomplete)
+                VALUES(?,?,?,?,?,?,?,?,?)`, id, s.PID, s.Username, s.ConnectedAt, s.Device, s.RemoteIP, s.IPv4, s.IPv6, incomplete)
+		}
+		if err != nil {
+			return err
+		}
+		if ended {
+			continue
+		}
+		u := onlineUser{User: s.User, SessionID: id}
+		if s.ReadErr != nil {
+			if _, err = tx.Exec(`UPDATE sessions SET missing=0,missing_since=NULL WHERE session_id=?`, id); err != nil {
+				return err
+			}
+			last[id] = l.last[id]
+		} else {
+			first := idx == 0 && incomplete
+			replaced := idx != 0 && (idx != s.IfIndex || device != s.Device)
+			reset := replaced || s.Upload < up || s.Download < down
+			du, dd := max(0, s.Upload-up), max(0, s.Download-down)
+			if first || replaced {
+				du, dd = 0, 0
+			}
+			if prev := l.last[id]; !prev.IsZero() && now.After(prev) && !reset {
+				seconds := now.Sub(prev).Seconds()
+				u.UpRate, u.DownRate, u.RateValid = float64(du)/seconds, float64(dd)/seconds, true
+			}
+			last[id] = now
+			_, err = tx.Exec(`UPDATE sessions SET missing=0,missing_since=NULL,device=?,ifindex=?,last_up=?,last_down=?,
+                base_up=CASE WHEN ? THEN ? ELSE base_up END,base_down=CASE WHEN ? THEN ? ELSE base_down END,
+                counted_up=counted_up+?,counted_down=counted_down+?,counter_reset=counter_reset OR ? WHERE session_id=?`,
+				s.Device, s.IfIndex, s.Upload, s.Download, first, s.Upload, first, s.Download, du, dd, reset, id)
+			if err != nil {
+				return err
+			}
+			if err = credit(tx, s.Username, at, du, dd); err != nil {
+				return err
+			}
+		}
+		online = append(online, u)
+	}
+	if _, err = tx.Exec(`INSERT INTO session_audits(session_id,revision,ended_at,reason)
+        SELECT session_id,1,missing_since,'missing' FROM sessions
+        WHERE ended_at IS NULL AND missing>=3 AND missing_since<=?`, at-60); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(`UPDATE sessions SET ended_at=missing_since WHERE ended_at IS NULL AND missing>=3 AND missing_since<=?`, at-60); err != nil {
+		return err
+	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	l.last, l.online = last, online
+	return nil
+}
