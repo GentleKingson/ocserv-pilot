@@ -1,0 +1,253 @@
+package server
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"time"
+	"uuid"
+
+	"github.com/GentleKingson/ocserv-pilot/protocol"
+)
+
+var invalid = errors.New("上报内容无效")
+var conflict = errors.New("版本落后、内容冲突或累计回退，请人工核对节点数据库")
+
+func validID(s string) bool {
+	u, err := uuid.Parse(s)
+	return err == nil && u != uuid.Nil() && u.String() == s
+}
+
+func (n *Nodes) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	var h protocol.Heartbeat
+	var b protocol.Batch
+	var body any
+	switch r.Method + " " + r.URL.Path {
+	case "POST /agent/heartbeat":
+		body = &h
+	case "POST /agent/history":
+		body = &b
+	default:
+		http.NotFound(w, r)
+		return
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<20))
+	dec.DisallowUnknownFields()
+	if dec.Decode(body) != nil || dec.Decode(new(any)) != io.EOF {
+		http.Error(w, invalid.Error(), 400)
+		return
+	}
+	auth := r.Header.Get("Authorization")
+	var ack protocol.Receipt
+	var err error
+	if body == &h {
+		ack.Identity = h.Identity
+		err = n.heartbeat(r.Context(), auth, h)
+	} else {
+		ack.Identity = b.Identity
+		err = n.history(r.Context(), auth, b, &ack)
+	}
+	switch err {
+	case nil:
+		ack.ServerTime = time.Now().Unix()
+		w.Header().Set("Content-Type", "application/json")
+		if err := json.NewEncoder(w).Encode(ack); err != nil {
+			slog.Error("写入节点确认失败", "error", err)
+		}
+	case invalid:
+		http.Error(w, err.Error(), 400)
+	case unauthorized:
+		http.Error(w, err.Error(), 401)
+	case wrongEpoch:
+		http.Error(w, err.Error(), 403)
+	case conflict:
+		http.Error(w, err.Error(), 409)
+	default:
+		slog.Error("节点同步失败", "error", err)
+		http.Error(w, "同步失败", 500)
+	}
+}
+
+func (n *Nodes) heartbeat(ctx context.Context, auth string, h protocol.Heartbeat) error {
+	if !validID(h.EpochID) || h.NodeTime <= 0 || h.Version == "" || h.Clock != nil && h.Clock.RTT < 0 ||
+		len(h.Status) > 0 && h.Status[0] != '{' || len(h.Bans) > 0 && h.Bans[0] != '[' {
+		return invalid
+	}
+	seen := make(map[int]bool)
+	for _, u := range h.Online {
+		if !validID(u.SessionID) || u.PID <= 0 || seen[u.PID] || u.State != "connected" ||
+			u.Username == "" || u.Device == "" || u.ConnectedAt <= 0 || u.UpRate < 0 || u.DownRate < 0 {
+			return invalid
+		}
+		seen[u.PID] = true
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	tx, err := n.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err = authorize(tx, h.Identity, auth, true); err != nil {
+		if err == wrongEpoch {
+			if e := tx.Commit(); e != nil {
+				return e
+			}
+		}
+		return err
+	}
+	now := time.Now()
+	var offset, rtt *float64
+	if h.Clock != nil {
+		offset, rtt = &h.Clock.Offset, &h.Clock.RTT
+	}
+	_, err = tx.Exec(`UPDATE nodes SET last_heartbeat=?,version=?,clock_offset_seconds=?,clock_rtt_seconds=? WHERE id=?`, now.Unix(), h.Version, offset, rtt, h.NodeID)
+	if err != nil {
+		return err
+	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	s := n.latest[h.NodeID]
+	s.CollectionFailed = h.Online == nil
+	if h.Online == nil {
+		h.Online = s.Online
+	} else {
+		s.OnlineAt = now
+	}
+	if h.Status == nil {
+		h.Status = s.Status
+	} else {
+		s.StatusAt = now
+	}
+	if h.Bans == nil {
+		h.Bans = s.Bans
+	} else {
+		s.BansAt = now
+	}
+	s.Heartbeat, s.Received = h, now
+	n.latest[h.NodeID] = s
+	return nil
+}
+
+const retention = 30 * 24 * 60 * 60
+
+func (n *Nodes) history(ctx context.Context, auth string, b protocol.Batch, ack *protocol.Receipt) error {
+	if !validID(b.EpochID) || len(b.Hours) > protocol.BatchSize || len(b.Audits) > protocol.BatchSize {
+		return invalid
+	}
+	tx, err := n.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err = authorize(tx, b.Identity, auth, false); err != nil {
+		return err
+	}
+	for _, h := range b.Hours {
+		if h.Username == "" || h.HourStart < 0 || h.HourStart%3600 != 0 || h.Revision <= 0 || h.Upload < 0 || h.Download < 0 {
+			return invalid
+		}
+		result, err := tx.Exec(`INSERT INTO traffic_hourly(node_id,epoch_id,username,hour_start,upload_bytes,download_bytes,revision)
+            VALUES(?,?,?,?,?,?,?) ON CONFLICT(node_id,epoch_id,username,hour_start) DO UPDATE SET
+            upload_bytes=excluded.upload_bytes,download_bytes=excluded.download_bytes,revision=excluded.revision
+            WHERE (excluded.revision>revision AND excluded.upload_bytes>=upload_bytes AND excluded.download_bytes>=download_bytes)
+            OR (excluded.revision=revision AND excluded.upload_bytes=upload_bytes AND excluded.download_bytes=download_bytes)`,
+			b.NodeID, b.EpochID, h.Username, h.HourStart, h.Upload, h.Download, h.Revision)
+		if err = accepted(result, err); err == conflict {
+			var revision int64
+			if e := tx.QueryRow(`SELECT revision FROM traffic_hourly WHERE node_id=? AND epoch_id=? AND username=? AND hour_start=?`, b.NodeID, b.EpochID, h.Username, h.HourStart).Scan(&revision); e != nil {
+				return e
+			}
+			if revision > h.Revision {
+				continue
+			}
+		}
+		if err != nil {
+			return err
+		}
+		ack.Hours = append(ack.Hours, h.HourKey)
+	}
+	cutoff := time.Now().Unix() - retention
+	for _, a := range b.Audits {
+		if !validID(a.SessionID) || a.Revision <= 0 || a.EndedAt <= 0 || a.Username == "" || a.PID <= 0 || a.Reason == "" {
+			return invalid
+		}
+		if a.EndedAt < cutoff {
+			// 迟到断线可能把原先的异常结算时间校正到保留期外。
+			if _, err = tx.Exec(`DELETE FROM session_audits WHERE node_id=? AND epoch_id=? AND session_id=? AND revision<?`,
+				b.NodeID, b.EpochID, a.SessionID, a.Revision); err != nil {
+				return err
+			}
+		} else {
+			detail, err := json.Marshal(a)
+			if err != nil {
+				return err
+			}
+			result, err := tx.Exec(`INSERT INTO session_audits(node_id,epoch_id,session_id,revision,ended_at,username,detail)
+                VALUES(?,?,?,?,?,?,?) ON CONFLICT(node_id,epoch_id,session_id) DO UPDATE SET
+                revision=excluded.revision,ended_at=excluded.ended_at,username=excluded.username,detail=excluded.detail
+                WHERE excluded.revision>revision OR (excluded.revision=revision AND excluded.detail=detail)`,
+				b.NodeID, b.EpochID, a.SessionID, a.Revision, a.EndedAt, a.Username, string(detail))
+			if err = accepted(result, err); err == conflict {
+				var revision int64
+				if e := tx.QueryRow(`SELECT revision FROM session_audits WHERE node_id=? AND epoch_id=? AND session_id=?`, b.NodeID, b.EpochID, a.SessionID).Scan(&revision); e != nil {
+					return e
+				}
+				if revision > a.Revision {
+					continue
+				}
+			}
+			if err != nil {
+				return err
+			}
+		}
+		ack.Audits = append(ack.Audits, a.AuditKey)
+	}
+	return tx.Commit()
+}
+
+func accepted(result sql.Result, err error) error {
+	if err != nil {
+		return err
+	}
+	count, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if count == 0 {
+		return conflict
+	}
+	return nil
+}
+
+// 仅在回环地址接收本机 TLS 反向代理的请求。
+func Run(ctx context.Context, db *sql.DB) error {
+	if ctx.Err() != nil {
+		return nil
+	}
+	srv := &http.Server{Addr: "127.0.0.1:8080", Handler: NewNodes(db), ReadTimeout: 10 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 90 * time.Second}
+	done := make(chan error, 1)
+	go func() { done <- srv.ListenAndServe() }()
+	daily := time.NewTicker(24 * time.Hour)
+	defer daily.Stop()
+	for {
+		if _, err := db.Exec(`DELETE FROM session_audits WHERE ended_at<?`, time.Now().Unix()-retention); err != nil {
+			slog.Error("审计清理失败", "error", err)
+		}
+		select {
+		case err := <-done:
+			return err
+		case <-ctx.Done():
+			stop, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			return srv.Shutdown(stop)
+		case <-daily.C:
+		}
+	}
+}

@@ -9,15 +9,21 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
 	"github.com/GentleKingson/ocserv-pilot/ocserv"
+	"github.com/GentleKingson/ocserv-pilot/protocol"
 )
 
-func Run(ctx context.Context, db *sql.DB) error {
+func Run(ctx context.Context, db *sql.DB, cfg *Config) error {
 	if ctx.Err() != nil {
 		return nil
+	}
+	client, err := newReporter(db, cfg)
+	if err != nil {
+		return err
 	}
 	info, err := os.Lstat(ocserv.Spool)
 	if err != nil {
@@ -35,18 +41,35 @@ func Run(ctx context.Context, db *sql.DB) error {
 	defer spool.Stop()
 	samples := time.NewTicker(10 * time.Second)
 	defer samples.Stop()
+	beats := make(chan protocol.Heartbeat, 1)
+	extra := make(chan protocol.Heartbeat, 1)
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	wg.Go(func() { client.heartbeats(ctx, beats, extra) })
+	wg.Go(func() { client.history(ctx) })
+	wg.Go(func() { collectService(ctx, extra) })
 	sample := func() {
+		var h protocol.Heartbeat
 		users, err := SampleUsers(ctx)
 		if err == nil {
 			err = l.sample(time.Now(), users)
+			if err == nil {
+				h.Online = l.online
+			}
 			for _, s := range users {
 				if s.ReadErr != nil {
+					h.Partial = true
 					err = errors.Join(err, errors.New("接口计数读取失败"))
 					break
 				}
 			}
 		}
 		sampleLog.report("在线采样异常", err)
+		select {
+		case <-beats:
+		default:
+		}
+		beats <- h
 	}
 	spoolLog.report("断线消费异常", l.drain(ocserv.Spool, 0))
 	sample()

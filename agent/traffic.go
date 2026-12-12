@@ -5,7 +5,7 @@ import (
 	"time"
 	"uuid"
 
-	"github.com/GentleKingson/ocserv-pilot/ocserv"
+	"github.com/GentleKingson/ocserv-pilot/protocol"
 )
 
 // 一个 Agent 库只属于一个世代。起点在首次消费积压文件前固定。
@@ -13,14 +13,7 @@ type ledger struct {
 	db     *sql.DB
 	since  int64
 	last   map[string]time.Time
-	online []onlineUser
-}
-
-type onlineUser struct {
-	ocserv.User
-	SessionID        string
-	UpRate, DownRate float64
-	RateValid        bool
+	online []protocol.OnlineUser
 }
 
 func startLedger(db *sql.DB, now int64) (*ledger, error) {
@@ -51,7 +44,7 @@ func (l *ledger) sample(now time.Time, users []Sample) error {
 	if _, err = tx.Exec(`UPDATE sessions SET missing=missing+1, missing_since=coalesce(missing_since,?) WHERE ended_at IS NULL`, at); err != nil {
 		return err
 	}
-	online := make([]onlineUser, 0, len(users))
+	online := make([]protocol.OnlineUser, 0, len(users))
 	last := make(map[string]time.Time, len(users))
 	for _, s := range users {
 		var id, device string
@@ -83,7 +76,7 @@ func (l *ledger) sample(now time.Time, users []Sample) error {
 		if ended {
 			continue
 		}
-		u := onlineUser{User: s.User, SessionID: id}
+		u := protocol.OnlineUser{User: s.User, SessionID: id}
 		if s.ReadErr != nil {
 			if _, err = tx.Exec(`UPDATE sessions SET missing=0,missing_since=NULL WHERE session_id=?`, id); err != nil {
 				return err

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -65,30 +64,38 @@ func run(ctx context.Context, args []string) error {
 	if err := flags.Parse(args[1:]); err != nil || flags.NArg() != 0 {
 		return errors.New(usage)
 	}
-	data, err := os.ReadFile(*path)
+	f, err := os.Open(*path)
 	if err != nil {
 		return err
 	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if role == "agent" && (!info.Mode().IsRegular() || info.Mode().Perm()&0137 != 0) {
+		return errors.New("节点配置权限过宽，要求 0600 或 0640")
+	}
 	var cfg struct {
 		Database string `json:"database"`
+		*agent.Config
 	}
-	dec := json.NewDecoder(bytes.NewReader(data))
+	dec := json.NewDecoder(f)
 	dec.DisallowUnknownFields()
 	if dec.Decode(&cfg) != nil || dec.Decode(new(any)) != io.EOF || !filepath.IsAbs(cfg.Database) {
 		return errors.New("配置无效：要求单个 JSON 对象，database 必须为绝对路径")
+	}
+	if role == "server" && cfg.Config != nil {
+		return errors.New("中心配置含节点字段")
 	}
 	db, err := open(cfg.Database)
 	if err != nil {
 		return err
 	}
-	if role == "agent" {
-		ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
-		defer stop()
-		return errors.Join(agent.Run(ctx, db), db.Close())
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if role == "server" {
+		return errors.Join(server.Run(ctx, db), db.Close())
 	}
-	if err := db.Close(); err != nil {
-		return err
-	}
-	slog.Info("数据库初始化完成，M1 仅执行迁移后退出", "role", role)
-	return nil
+	return errors.Join(agent.Run(ctx, db, cfg.Config), db.Close())
 }
