@@ -150,6 +150,15 @@ func TestSyncEpoch(t *testing.T) {
 		}
 	}
 	beat(true)
+	h.Online[0].CountedUp = new(int64(0))
+	beat(false)
+	h.Online[0].CountedDown = new(int64(-1))
+	beat(false)
+	h.Online[0].CountedDown = new(int64(1025))
+	beat(true)
+	if u := n.Latest(c.id.NodeID).Online[0]; u.CountedUp == nil || u.CountedDown == nil || *u.CountedUp != 0 || *u.CountedDown != 1025 {
+		t.Fatal("session totals lost in heartbeat")
+	}
 	h.Online = nil
 	beat(true)
 	s := n.Latest(c.id.NodeID)

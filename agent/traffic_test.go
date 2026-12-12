@@ -43,6 +43,9 @@ func TestTrafficSettlement(t *testing.T) {
 	if err := l.sample(time.Unix(3600, 0), []Sample{s}); err != nil {
 		t.Fatal(err)
 	}
+	if u := l.online[0]; u.CountedUp != nil || u.CountedDown != nil {
+		t.Fatal("failed read reported byte counts")
+	}
 	s.ReadErr = nil
 	s.Upload += 2_000_000
 	if err := l.sample(time.Unix(3610, 0), []Sample{s}); err != nil {
@@ -86,6 +89,9 @@ func TestTrafficSpoolRestart(t *testing.T) {
 	s.Upload, s.Download = 110, 70
 	if err := l.sample(time.Unix(86401, 0), []Sample{s}); err != nil {
 		t.Fatal(err)
+	}
+	if u := l.online[0]; u.CountedUp == nil || u.CountedDown == nil || *u.CountedUp != 10 || *u.CountedDown != 20 {
+		t.Fatalf("wrong session totals after baseline: %+v", u)
 	}
 	for _, at := range []int64{86410, 86420, 86469, 86470} {
 		checkRows(t, l, "session_audits", 0)

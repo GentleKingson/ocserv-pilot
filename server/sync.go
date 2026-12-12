@@ -85,6 +85,9 @@ func (n *Nodes) heartbeat(ctx context.Context, auth string, h protocol.Heartbeat
 	}
 	seen := make(map[int]bool)
 	for _, u := range h.Online {
+		if (u.CountedUp == nil) != (u.CountedDown == nil) || u.CountedUp != nil && (*u.CountedUp < 0 || *u.CountedDown < 0) {
+			return invalid
+		}
 		if !validID(u.SessionID) || u.PID <= 0 || seen[u.PID] || u.State != "connected" ||
 			u.Username == "" || u.Device == "" || u.ConnectedAt <= 0 || u.UpRate < 0 || u.DownRate < 0 {
 			return invalid

@@ -16,9 +16,11 @@ type Identity struct {
 
 type OnlineUser struct {
 	ocserv.User
-	SessionID        string
-	UpRate, DownRate float64
-	RateValid        bool
+	SessionID string
+	// 两者同时缺失表示本轮没有有效读数或旧 Agent 未上报。
+	CountedUp, CountedDown *int64 `json:",omitempty"`
+	UpRate, DownRate       float64
+	RateValid              bool
 }
 
 type Clock struct{ Offset, RTT float64 }

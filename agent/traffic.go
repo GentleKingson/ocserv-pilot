@@ -95,10 +95,12 @@ func (l *ledger) sample(now time.Time, users []Sample) error {
 				u.UpRate, u.DownRate, u.RateValid = float64(du)/seconds, float64(dd)/seconds, true
 			}
 			last[id] = now
-			_, err = tx.Exec(`UPDATE sessions SET missing=0,missing_since=NULL,device=?,ifindex=?,last_up=?,last_down=?,
+			err = tx.QueryRow(`UPDATE sessions SET missing=0,missing_since=NULL,device=?,ifindex=?,last_up=?,last_down=?,
                 base_up=CASE WHEN ? THEN ? ELSE base_up END,base_down=CASE WHEN ? THEN ? ELSE base_down END,
-                counted_up=counted_up+?,counted_down=counted_down+?,counter_reset=counter_reset OR ? WHERE session_id=?`,
-				s.Device, s.IfIndex, s.Upload, s.Download, first, s.Upload, first, s.Download, du, dd, reset, id)
+                counted_up=counted_up+?,counted_down=counted_down+?,counter_reset=counter_reset OR ? WHERE session_id=?
+                RETURNING counted_up,counted_down`,
+				s.Device, s.IfIndex, s.Upload, s.Download, first, s.Upload, first, s.Download, du, dd, reset, id).
+				Scan(&u.CountedUp, &u.CountedDown)
 			if err != nil {
 				return err
 			}

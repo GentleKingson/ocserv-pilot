@@ -50,8 +50,9 @@
 {{define "state"}}<span class="tag {{if .Fresh}}fresh{{end}}">{{.State}}</span>{{end}}
 
 {{define "online"}}{{range .Nodes}}<section><div class="row"><h2>{{.Name}}　{{template "state" .}}</h2>{{if .OnlineAt.Unix | lt 0}}<small>快照 {{.OnlineAt.UTC.Format "15:04:05"}} UTC</small>{{end}}</div>
-<div class="scroll"><table><thead><tr><th>用户名</th><th>来源 IP</th><th>VPN IP</th><th>连接时长</th><th>上传速率</th><th>下载速率</th></tr></thead><tbody>
+<div class="scroll"><table><thead><tr><th>用户名</th><th>来源 IP</th><th>VPN IP</th><th>连接时长</th><th>累计上传</th><th>累计下载</th><th>上传速率</th><th>下载速率</th></tr></thead><tbody>
 {{$node:=.}}{{range .Online}}<tr><td><a href="/traffic?node={{$node.ID}}&user={{.Username}}">{{.Username}}</a> <small>#{{.PID}}</small></td><td>{{or .RemoteIP "—"}}</td><td>{{.IPv4}} {{.IPv6}}</td><td>{{if $node.Fresh}}{{duration $node.NodeTime .ConnectedAt}}{{else}}—{{end}}</td>
+{{if and $node.Fresh .CountedUp}}<td title="{{.CountedUp}} B">{{size .CountedUp}}</td><td title="{{.CountedDown}} B">{{size .CountedDown}}</td>{{else}}<td>—</td><td>—</td>{{end}}
 {{if and $node.Fresh .RateValid}}<td class="up">{{rate .UpRate}}/s</td><td class="down">{{rate .DownRate}}/s</td>{{else}}<td>—</td><td>—</td>{{end}}</tr>
-{{else}}<tr><td colspan="6" class="empty">{{if $node.Fresh}}暂无在线连接{{else}}暂无有效快照{{end}}</td></tr>{{end}}</tbody></table></div></section>
+{{else}}<tr><td colspan="8" class="empty">{{if $node.Fresh}}暂无在线连接{{else}}暂无有效快照{{end}}</td></tr>{{end}}</tbody></table></div></section>
 {{else}}<section>尚未注册节点。<a href="/nodes">前往节点管理 →</a></section>{{end}}{{end}}
