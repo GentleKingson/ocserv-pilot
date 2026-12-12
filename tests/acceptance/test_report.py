@@ -33,6 +33,16 @@ class Diagnostics(unittest.TestCase):
                 guest.login()
             self.assertEqual(guest.report, {"login": {"reason": "HTTP 502", guest.SERVER: "failed", "nginx": "unknown"}})
 
+    def test_doctor_missing_evidence(self):
+        with patch.object(guest, "report", {}):
+            for reason in ("journal 缺少同窗口 sudo 拒绝对照", "sudo collect bans 失败", "无在线连接"):
+                result = subprocess.CompletedProcess([], 1, "HTTPS 认证通过", f"未验证：{reason} private")
+                with self.assertRaises(guest.Missing):
+                    guest.check_agent_doctor(result)
+                self.assertEqual(guest.report, {"doctor_missing": [reason]})
+            with self.assertRaises(AssertionError):
+                guest.check_agent_doctor(subprocess.CompletedProcess([], 0, "HTTPS 认证通过", ""))
+
     def test_boot_diagnostics(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(subprocess, "call", return_value=1):
             root = Path(tmp)

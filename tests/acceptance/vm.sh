@@ -50,9 +50,9 @@ echo "$digest  base.img" | sha256sum -c -
 stage runner
 [[ $(dpkg --print-architecture) == "$ARCH" ]]
 if [[ $ARCH == amd64 ]]; then
-    packages=(qemu-system-x86)
+    packages=(qemu-system-x86 acl)
     accel=kvm
-    qemu=(sudo -u "$USER" -g kvm qemu-system-x86_64 -cpu host)
+    qemu=(qemu-system-x86_64 -cpu host)
     [[ -c /dev/kvm ]] || exit 75
 else
     packages=(qemu-system-arm qemu-efi-aarch64)
@@ -69,6 +69,10 @@ fi
 sudo apt-get update -o APT::Update::Error-Mode=any
 sudo apt-get install -y --no-install-recommends "${packages[@]}" qemu-utils cloud-image-utils fonts-noto-cjk libnss3-tools
 command -v google-chrome
+if [[ $accel == kvm && ( ! -r /dev/kvm || ! -w /dev/kvm ) ]]; then
+    sudo -n setfacl -m "u:$(id -u):rw" /dev/kvm
+    [[ -r /dev/kvm && -w /dev/kvm ]]
+fi
 qemu-img create -q -f qcow2 -F qcow2 -b base.img disk 16G
 ssh-keygen -q -t ed25519 -N '' -f key
 cat >user-data <<EOF

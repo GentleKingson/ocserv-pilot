@@ -201,6 +201,9 @@ func checkJournal(ctx context.Context, cred *syscall.Credential) error {
 			pids[pid] = true
 		}
 	}
+	if err := exec.CommandContext(ctx, "/usr/bin/journalctl", "--sync").Run(); err != nil {
+		return fmt.Errorf("未验证：无法同步 sudo journal: %w", err)
+	}
 	logs, err := exec.CommandContext(ctx, "/usr/bin/journalctl", "-q", "--no-pager", "-t", "sudo", "-o", "json", "--since", fmt.Sprintf("@%d", start), "--until", fmt.Sprintf("@%d", time.Now().Unix()+1)).Output()
 	if err != nil {
 		return fmt.Errorf("未验证：无法读取 sudo journal: %w", err)

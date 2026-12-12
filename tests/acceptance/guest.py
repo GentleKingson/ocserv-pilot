@@ -265,6 +265,19 @@ def lifecycle(action):
     report["checks"][action] = "PASS"
 
 
+def check_agent_doctor(doctor):
+    output = doctor.stdout + doctor.stderr
+    if "未验证" in output:
+        reasons = (
+            "无在线连接", "无法同步 sudo journal", "无法读取 sudo journal", "sudo journal 格式异常",
+            "journal 缺少同窗口 sudo 拒绝对照", "sudo collect users 失败", "sudo collect status 失败",
+            "sudo collect bans 失败", "请由本机管理员以 root 运行 doctor",
+        )
+        report["doctor_missing"] = [reason for reason in reasons if reason in output] or ["unknown"]
+        raise Missing
+    assert doctor.returncode == 0 and "TUN 计数可读" in doctor.stdout and "HTTPS 认证通过" in doctor.stdout
+
+
 def permissions():
     stage("permissions")
     modes = {}
@@ -294,9 +307,7 @@ def permissions():
     )
     assert f"User {SERVER} is not allowed to run sudo on " in denied.stdout + denied.stderr
     doctor = sp.run([BIN, "doctor", "agent"], check=False, capture_output=True, text=True, timeout=65)
-    if "未验证" in doctor.stdout + doctor.stderr:
-        raise Missing
-    assert doctor.returncode == 0 and "TUN 计数可读" in doctor.stdout and "HTTPS 认证通过" in doctor.stdout
+    check_agent_doctor(doctor)
     start = int(time.time())
     pids = []
     uid, gid = int(run("id", "-u", ACCOUNT)), int(run("id", "-g", ACCOUNT))
