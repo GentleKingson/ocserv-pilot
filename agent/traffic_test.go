@@ -108,6 +108,10 @@ func TestTrafficSpoolRestart(t *testing.T) {
 	}
 	l = openLedger(t, path, 86400*10)
 	dir := t.TempDir()
+	if err := l.cleanupSessions(dir); err != nil {
+		t.Fatal(err)
+	}
+	checkRows(t, l, `sessions WHERE ended_at IS NOT NULL AND event_id IS NULL`, 1)
 	e := ocserv.Disconnect{EventID: uuid.NewV4().String(), PID: 8, Username: "b", Device: "tun1", OccurredAt: 86405, Duration: new(int64(405)), Upload: 130, Download: 69}
 	data, err := json.Marshal(e)
 	if err != nil {
@@ -159,4 +163,51 @@ func TestTrafficSpoolRestart(t *testing.T) {
 	if err = l.db.QueryRow(`SELECT session_id FROM session_audits WHERE reason='late' AND revision=2 AND diff_down=-1 AND mismatch=0`).Scan(&got); err != nil || got != id {
 		t.Fatalf("late audit %q: %v", got, err)
 	}
+	if err = l.cleanupSessions(dir); err != nil {
+		t.Fatal(err)
+	}
+	checkRows(t, l, `sessions`, 1)
+}
+
+func TestTrafficSessionCleanup(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "agent.db")
+	dir := t.TempDir()
+	l := openLedger(t, path, 100)
+	e := ocserv.Disconnect{EventID: uuid.NewV4().String(), PID: 2, Username: "a", Device: "tun0", OccurredAt: 120, Duration: new(int64(2)), Upload: 7, Download: 11}
+	data, err := json.Marshal(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(dir, e.EventID+".json"), data, 0640); err != nil {
+		t.Fatal(err)
+	}
+	// 审计已确认，进程在删除 Spool 文件前退出。
+	if err = l.settle(e); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = l.db.Exec(`DELETE FROM session_audits`); err != nil {
+		t.Fatal(err)
+	}
+	if err = l.db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	l = openLedger(t, path, 86400)
+	if err = l.cleanupSessions(dir); err != nil {
+		t.Fatal(err)
+	}
+	checkRows(t, l, `sessions`, 1)
+	if err = l.drain(dir, uint32(os.Getuid())); err != nil {
+		t.Fatal(err)
+	}
+	s := Sample{User: ocserv.User{PID: 2, Username: "a", Device: "tun0", ConnectedAt: 86390}, IfIndex: 5}
+	if err = l.sample(time.Unix(86401, 0), []Sample{s}); err != nil {
+		t.Fatal(err)
+	}
+	if err = l.cleanupSessions(dir); err != nil {
+		t.Fatal(err)
+	}
+	checkRows(t, l, `sessions`, 1)
+	checkRows(t, l, `sessions WHERE started_at=86390 AND ended_at IS NULL`, 1)
+	checkRows(t, l, `session_audits`, 0)
+	checkRows(t, l, `traffic_hourly WHERE upload_bytes=7 AND download_bytes=11 AND revision=1 AND acked_revision=0`, 1)
 }

@@ -53,6 +53,7 @@ func Run(ctx context.Context, db *sql.DB, cfg *Config) error {
 	wg.Go(func() { client.heartbeats(ctx, beats, extra) })
 	wg.Go(func() { client.history(ctx) })
 	wg.Go(func() { collectService(ctx, extra) })
+	cleanupDue := false
 	sample := func() {
 		var h protocol.Heartbeat
 		users, err := SampleUsers(ctx)
@@ -60,6 +61,13 @@ func Run(ctx context.Context, db *sql.DB, cfg *Config) error {
 			err = l.sample(time.Now(), users)
 			if err == nil {
 				h.Online = l.online
+				// 采样过滤了已结算连接时，仍需保留旧快照的去重依据。
+				if cleanupDue && len(users) == len(l.online) {
+					cleanupDue = false
+					if err := l.cleanupSessions(ocserv.Spool); err != nil {
+						slog.Error("会话清理失败", "error", err)
+					}
+				}
 			}
 			for _, s := range users {
 				if s.ReadErr != nil {
@@ -85,6 +93,7 @@ func Run(ctx context.Context, db *sql.DB, cfg *Config) error {
 		case <-spool.C:
 			spoolLog.report("断线消费异常", l.drain(ocserv.Spool, 0))
 		case <-daily.C:
+			cleanupDue = true
 			if _, err := db.Exec(`DELETE FROM commands WHERE confirmed=1 AND started_at<=unixepoch()-86400`); err != nil {
 				slog.Error("命令清理失败", "error", err)
 			}
@@ -113,6 +122,17 @@ func (w *errorWindow) report(msg string, err error) {
 	}
 	slog.Error(msg, "error", err, "suppressed", w.count)
 	*w = errorWindow{last: time.Now()}
+}
+
+func (l *ledger) cleanupSessions(dir string) error {
+	// 与 drain 串行。包括 Hook 尚未改名的临时文件在内，积压清空前整批保留。
+	files, err := os.ReadDir(dir)
+	if err != nil || len(files) != 0 {
+		return err
+	}
+	_, err = l.db.Exec(`DELETE FROM sessions WHERE ended_at IS NOT NULL AND event_id IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM session_audits WHERE session_id=sessions.session_id)`)
+	return err
 }
 
 func (l *ledger) drain(dir string, owner uint32) error {
