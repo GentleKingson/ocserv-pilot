@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 	"uuid"
 
@@ -24,6 +25,10 @@ func validID(s string) bool {
 
 func (n *Nodes) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	if !strings.HasPrefix(r.URL.Path, "/agent/") {
+		n.web(w, r)
+		return
+	}
 	var h protocol.Heartbeat
 	var b protocol.Batch
 	var body any
@@ -237,6 +242,9 @@ func Run(ctx context.Context, db *sql.DB) error {
 	daily := time.NewTicker(24 * time.Hour)
 	defer daily.Stop()
 	for {
+		if _, err := db.Exec(`DELETE FROM web_sessions WHERE expires_at<=unixepoch()`); err != nil {
+			slog.Error("登录会话清理失败", "error", err)
+		}
 		if _, err := db.Exec(`DELETE FROM session_audits WHERE ended_at<?`, time.Now().Unix()-retention); err != nil {
 			slog.Error("审计清理失败", "error", err)
 		}

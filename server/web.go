@@ -1,0 +1,224 @@
+package server
+
+import (
+	"database/sql"
+	"embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"html/template"
+	"io/fs"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/GentleKingson/ocserv-pilot/protocol"
+)
+
+//go:embed templates/* static/*
+var assets embed.FS
+var pages = template.Must(template.New("").Funcs(template.FuncMap{
+	"size": func(v int64) string { return units(float64(v)) }, "rate": units,
+	"stamp":    func(v int64) string { return time.Unix(v, 0).UTC().Format("2006-01-02 15:04:05") },
+	"duration": func(now, start int64) string { return (time.Duration(now-start) * time.Second).String() },
+}).ParseFS(assets, "templates/*"))
+
+func units(v float64) string {
+	for _, unit := range []string{"B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"} {
+		if v < 1024 {
+			if unit == "B" {
+				return fmt.Sprintf("%.0f B", v)
+			}
+			return fmt.Sprintf("%.2f %s", v, unit)
+		}
+		v /= 1024
+	}
+	return fmt.Sprintf("%.2f ZiB", v)
+}
+
+var forbidden = errors.New("表单已失效，请刷新页面")
+var badInput = errors.New("请检查节点、时间范围和查询条件")
+var titles = map[string]string{"/": "总览", "/nodes": "节点管理", "/online": "在线连接", "/traffic": "流量统计", "/audits": "会话审计"}
+
+func (n *Nodes) web(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if strings.HasPrefix(r.URL.Path, "/static/") && fs.ValidPath(r.URL.Path[1:]) {
+		http.ServeFileFS(w, r, assets, r.URL.Path[1:])
+		return
+	}
+	err := n.admin(w, r)
+	switch err {
+	case nil:
+	case http.ErrNoCookie:
+		http.Redirect(w, r, "/login", 303)
+	case forbidden:
+		http.Error(w, err.Error(), 403)
+	case badInput, sql.ErrNoRows:
+		http.Error(w, badInput.Error(), 400)
+	default:
+		slog.Error("管理请求失败", "error", err)
+		http.Error(w, "管理请求失败", 500)
+	}
+}
+
+func (n *Nodes) admin(w http.ResponseWriter, r *http.Request) error {
+	path := r.URL.Path
+	if r.Method == "POST" {
+		r.Body = http.MaxBytesReader(w, r.Body, 8192)
+		if r.ParseForm() != nil {
+			return badInput
+		}
+	} else if r.Method != "GET" {
+		http.Error(w, "不支持的请求", 405)
+		return nil
+	}
+	if path == "/login" {
+		return n.login(w, r)
+	}
+	if r.Method == "GET" && titles[path] == "" || r.Method == "POST" && path != "/nodes" && path != "/logout" {
+		http.NotFound(w, r)
+		return nil
+	}
+	csrf, err := n.session(w, r)
+	if err != nil {
+		return err
+	}
+	if r.Method == "POST" && path == "/nodes" {
+		form := r.PostForm
+		id, err := strconv.ParseInt(form.Get("id"), 10, 64)
+		if form.Get("action") != "create" && (err != nil || id <= 0) {
+			return badInput
+		}
+		var token string
+		switch form.Get("action") {
+		case "create":
+			name := strings.TrimSpace(form.Get("name"))
+			if name == "" || len(name) > 256 {
+				return badInput
+			}
+			id, token, err = n.Create(name)
+		case "rotate":
+			token, err = n.Rotate(id)
+		case "revoke":
+			return n.Revoke(id)
+		case "confirm":
+			return n.Confirm(id, form.Get("epoch"))
+		default:
+			return badInput
+		}
+		if err != nil {
+			return err
+		}
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, err = fmt.Fprintf(w, "node_id: %d\ntoken: %s", id, token)
+		return err
+	}
+	p := page{Path: path, Title: titles[path], CSRF: csrf, Now: time.Now().UTC()}
+	if err = p.loadNodes(n); err != nil {
+		return err
+	}
+	switch path {
+	case "/":
+		err = p.overview(n.db)
+	case "/traffic", "/audits":
+		err = p.history(n.db, r.URL.Query())
+	}
+	if err != nil {
+		return err
+	}
+	return pages.ExecuteTemplate(w, "layout", &p)
+}
+
+type nodeView struct {
+	ID                          int64
+	Name, State, Version, Epoch string
+	Authorized, Fresh           bool
+	Last                        *int64
+	Clock                       *protocol.Clock
+	Pending                     []string
+	Snapshot
+}
+
+type page struct {
+	Path, Title, CSRF, Error               string
+	Now                                    time.Time
+	Nodes                                  []nodeView
+	Online, Users, Connections, ValidRates int
+	Up, Down                               float64
+	Incomplete                             bool
+	Today, Month                           *volume
+	Trend                                  [24]*volume
+	Node                                   int64
+	User, From, To, Group, Next, Prev      string
+	Periods, Ranking                       []volume
+	Audits                                 []auditView
+}
+
+func (p *page) TrendJSON() (string, error) {
+	data, err := json.Marshal(p.Trend)
+	return string(data), err
+}
+
+func (p *page) loadNodes(n *Nodes) error {
+	n.mu.RLock()
+	defer n.mu.RUnlock()
+	rows, err := n.db.Query(`SELECT id,name,token_hash IS NOT NULL,last_heartbeat,coalesce(version,''),clock_offset_seconds,clock_rtt_seconds,
+ coalesce((SELECT epoch_id FROM node_epochs WHERE node_id=id AND state='current'),''),
+ (SELECT group_concat(epoch_id) FROM node_epochs WHERE node_id=id AND state='pending') FROM nodes ORDER BY id`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	users := map[string]bool{}
+	for rows.Next() {
+		var v nodeView
+		var offset, rtt *float64
+		var pending *string
+		if err = rows.Scan(&v.ID, &v.Name, &v.Authorized, &v.Last, &v.Version, &offset, &rtt, &v.Epoch, &pending); err != nil {
+			return err
+		}
+		if pending != nil {
+			v.Pending = strings.Split(*pending, ",")
+		}
+		if offset != nil && rtt != nil {
+			v.Clock = &protocol.Clock{Offset: *offset, RTT: *rtt}
+		}
+		v.Snapshot = n.latest[v.ID]
+		switch {
+		case !v.Authorized:
+			v.State = "已吊销"
+		case v.Received.IsZero():
+			v.State = "等待快照"
+		case v.Offline(p.Now):
+			v.State = "离线 · 陈旧"
+		default:
+			p.Online++
+			if v.CollectionFailed || p.Now.Sub(v.OnlineAt) >= 30*time.Second {
+				v.State = "采集失败 · 陈旧"
+				p.Incomplete = true
+			} else {
+				v.Fresh = true
+				v.State = "在线"
+				if v.Partial {
+					v.State = "部分采集"
+					p.Incomplete = true
+				}
+				for _, u := range v.Online {
+					users[u.Username] = true
+					p.Connections++
+					if u.RateValid {
+						p.ValidRates++
+						p.Up += u.UpRate
+						p.Down += u.DownRate
+					}
+				}
+			}
+		}
+		p.Nodes = append(p.Nodes, v)
+	}
+	p.Users = len(users)
+	return rows.Err()
+}

@@ -1,0 +1,57 @@
+{{define "head"}}<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{or .Title "管理员登录"}} · OcservPilot</title><link rel="stylesheet" href="/static/admin.css">
+{{end}}
+{{define "brand"}}<strong><svg width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#087862"/><path d="M6 18L25 7L17 26L14 18L6 18ZM14 18L25 7" stroke="white" stroke-width="2" stroke-linejoin="round"/></svg>OcservPilot</strong>{{end}}
+{{define "csrf"}}<input type="hidden" name="csrf" value="{{.}}">{{end}}
+{{define "login"}}{{template "head" .}}
+<body class="login"><section>{{template "brand"}}<h1>管理员登录</h1>
+{{if .CSRF}}<form method="post">{{template "csrf" .CSRF}}<label>管理员密码<input required autofocus type="password" name="password" autocomplete="current-password"></label>
+{{if .Error}}<p role="alert">{{.Error}}</p>{{end}}<button>登录</button></form>
+{{else}}请以中心服务账户在终端初始化密码：<pre>ocservpilot admin reset-password</pre>{{end}}</section></body></html>{{end}}
+
+{{define "layout"}}{{template "head" .}}
+{{if eq .Path "/"}}<script defer src="/static/chart.umd.min.js"></script>{{end}}<script defer src="/static/admin.js"></script>
+<body><header><div>{{template "brand"}}
+<nav><a href="/">总览</a><a href="/nodes">节点管理</a><a href="/online">在线连接</a><a href="/traffic">流量统计</a><a href="/audits">会话审计</a></nav>
+<form method="post" action="/logout">{{template "csrf" .CSRF}}<button class="plain">退出登录</button></form></div></header>
+<main><div class="row"><h1>{{.Title}}</h1><small id="time">{{if not .From}}每 10 秒刷新 · {{end}}{{.Now.Format "2006-01-02 15:04:05"}} UTC</small></div>
+<p role="alert" id="error"></p>
+{{if eq .Path "/nodes"}}<form class="action" method="post">{{template "csrf" .CSRF}}<input type="hidden" name="action" value="create"><input aria-label="节点名称" name="name" required maxlength="64" placeholder="输入节点名称"><button>＋ 注册节点</button></form>
+<dialog><h2>请保存节点凭据</h2>Token 仅显示一次，请写入节点的 agent.json。<pre></pre><form method="dialog"><button>已保存，关闭</button></form></dialog>{{end}}
+{{if .From}}{{template "history" .}}{{else}}
+<div id="live">
+{{if eq .Path "/"}}{{template "overview" .}}{{end}}
+{{if eq .Path "/online"}}{{template "online" .}}{{else}}{{template "nodes" .}}{{end}}
+</div>{{end}}</main></body></html>{{end}}
+
+{{define "overview"}}
+<section class="metrics">
+<a href="/nodes">在线节点<b>{{.Online}} <small>/ {{len .Nodes}}</small></b></a>
+<a href="/online">在线用户<b>{{.Users}}</b></a><a href="/online">连接数<b>{{.Connections}}</b></a>
+<div>上传速率<b class="up">{{if .ValidRates}}↑ {{rate .Up}}/s{{else}}—{{end}}</b></div>
+<div>下载速率<b class="down">{{if .ValidRates}}↓ {{rate .Down}}/s{{else}}—{{end}}</b></div>
+</section>
+{{if or .Incomplete (ne .ValidRates .Connections)}}<p class="warn">实时合计仅含有效快照，{{.ValidRates}} / {{.Connections}} 条连接有可用速率。</p>{{end}}
+<div class="summary"><section><div class="row"><h2>最近 24 小时</h2><small><span class="up">● 上传</span>　<span class="down">● 下载</span></small></div>
+<div class="plot"><canvas data-hour="{{.Now.Hour}}" data-values="{{.TrendJSON}}" aria-label="逐小时上传与下载"></canvas></div>
+<small>空缺表示无小时桶，零值表示已上报 0 B。</small></section>
+<section class="totals"><h2>今日流量</h2>{{template "total" .Today}}<hr><h2>本月流量</h2>{{template "total" .Month}}</section></div>
+{{end}}
+{{define "total"}}{{with .}}<b>{{size .Total}}</b><span class="up">↑ {{size .Up}}</span>　<span class="down">↓ {{size .Down}}</span>{{else}}<b>暂无数据</b>{{end}}{{end}}
+
+{{define "nodes"}}<section><div class="row"><h2>节点状态</h2>{{if eq .Path "/"}}<a href="/nodes">管理节点 →</a>{{end}}</div>
+<div class="scroll"><table><thead><tr><th>节点</th><th>状态</th><th>Agent 版本</th><th>最后心跳</th><th>时钟偏差</th>{{if eq .Path "/nodes"}}<th>Token</th>{{end}}</tr></thead><tbody>
+{{range .Nodes}}<tr><td><a href="/traffic?node={{.ID}}">{{.Name}}</a> <small>#{{.ID}}</small></td><td>{{template "state" .}}</td><td>{{or .Version "—"}}</td><td>{{with .Last}}{{stamp .}}{{else}}—{{end}}</td><td>{{with .Clock}}{{if .Warning}}<span class="warn">⚠ 时钟偏差过大</span> {{end}}{{printf "%+.2f s" .Offset}}{{else}}—{{end}}</td>
+{{if eq $.Path "/nodes"}}<td><form class="action" method="post">{{template "csrf" $.CSRF}}<input type="hidden" name="id" value="{{.ID}}"><button class="plain" name="action" value="rotate">轮换</button>{{if .Authorized}}<button class="plain warn" name="action" value="revoke">吊销</button>{{end}}</form></td></tr>
+<tr><td colspan="6"><small>当前世代　{{or .Epoch "等待首次注册"}}</small>
+{{$id:=.ID}}{{range .Pending}}<form class="action" method="post">{{template "csrf" $.CSRF}}<input type="hidden" name="id" value="{{$id}}"><input type="hidden" name="epoch" value="{{.}}">待确认　{{.}}<button name="action" value="confirm">确认新世代</button></form>{{end}}</td>{{end}}</tr>
+{{else}}<tr><td colspan="6" class="empty">尚未注册节点</td></tr>{{end}}</tbody></table></div></section>{{end}}
+{{define "state"}}<span class="tag {{if .Fresh}}fresh{{end}}">{{.State}}</span>{{end}}
+
+{{define "online"}}{{range .Nodes}}<section><div class="row"><h2>{{.Name}}　{{template "state" .}}</h2>{{if .OnlineAt.Unix | lt 0}}<small>快照 {{.OnlineAt.UTC.Format "15:04:05"}} UTC</small>{{end}}</div>
+<div class="scroll"><table><thead><tr><th>用户名</th><th>来源 IP</th><th>VPN IP</th><th>连接时长</th><th>上传速率</th><th>下载速率</th></tr></thead><tbody>
+{{$node:=.}}{{range .Online}}<tr><td><a href="/traffic?node={{$node.ID}}&user={{.Username}}">{{.Username}}</a> <small>#{{.PID}}</small></td><td>{{or .RemoteIP "—"}}</td><td>{{.IPv4}} {{.IPv6}}</td><td>{{if $node.Fresh}}{{duration $node.NodeTime .ConnectedAt}}{{else}}—{{end}}</td>
+{{if and $node.Fresh .RateValid}}<td class="up">{{rate .UpRate}}/s</td><td class="down">{{rate .DownRate}}/s</td>{{else}}<td>—</td><td>—</td>{{end}}</tr>
+{{else}}<tr><td colspan="6" class="empty">{{if $node.Fresh}}暂无在线连接{{else}}暂无有效快照{{end}}</td></tr>{{end}}</tbody></table></div></section>
+{{else}}<section>尚未注册节点。<a href="/nodes">前往节点管理 →</a></section>{{end}}{{end}}

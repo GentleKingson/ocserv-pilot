@@ -19,7 +19,7 @@ import (
 	"github.com/GentleKingson/ocserv-pilot/server"
 )
 
-const usage = "用法: ocservpilot {server|agent} [-config /path/to/config.json] | hook disconnect | privileged collect"
+const usage = "用法: ocservpilot {server|agent|admin reset-password} [-config /path/to/config.json] | hook disconnect | privileged collect"
 
 func main() {
 	if err := run(context.Background(), os.Args[1:]); err != nil {
@@ -33,6 +33,16 @@ func run(ctx context.Context, args []string) error {
 		return errors.New(usage)
 	}
 	role := args[0]
+	reset := role == "admin"
+	if reset {
+		if len(args) < 2 || args[1] != "reset-password" {
+			return errors.New(usage)
+		}
+		if os.Geteuid() == 0 {
+			return errors.New("请以中心服务账户运行")
+		}
+		role, args = "server", args[1:]
+	}
 	var open func(string) (*sql.DB, error)
 	switch role {
 	case "hook":
@@ -91,6 +101,9 @@ func run(ctx context.Context, args []string) error {
 	db, err := open(cfg.Database)
 	if err != nil {
 		return err
+	}
+	if reset {
+		return errors.Join(server.ResetPassword(db), db.Close())
 	}
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()

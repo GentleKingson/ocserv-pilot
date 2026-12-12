@@ -1,0 +1,108 @@
+package server
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestAdmin(t *testing.T) {
+	db, err := OpenDB(filepath.Join(t.TempDir(), "server.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	n := NewNodes(db)
+	var c *http.Cookie
+	request := func(path string, data url.Values, want int) *httptest.ResponseRecorder {
+		t.Helper()
+		method := "GET"
+		if data != nil {
+			method = "POST"
+		}
+		r := httptest.NewRequest(method, path, strings.NewReader(data.Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		if c != nil {
+			r.AddCookie(c)
+		}
+		w := httptest.NewRecorder()
+		n.ServeHTTP(w, r)
+		if w.Code != want || w.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("%s: %d", path, w.Code)
+		}
+		return w
+	}
+	request("/", nil, 303)
+	if !strings.Contains(request("/login", nil, 200).Body.String(), "reset-password") {
+		t.Fatal("missing setup")
+	}
+	if err = setPassword(db, []byte("test password")); err != nil {
+		t.Fatal(err)
+	}
+	c = request("/login", nil, 200).Result().Cookies()[0]
+	request("/favicon.ico", nil, 404)
+	w := request("/login", url.Values{"csrf": {c.Value}, "password": {"test password"}}, 303)
+	c = w.Result().Cookies()[1]
+	if !c.Secure || !c.HttpOnly || c.SameSite != http.SameSiteStrictMode {
+		t.Fatal("cookie flags")
+	}
+	form := url.Values{"action": {"create"}, "name": {"test node"}}
+	request("/nodes", form, 403)
+	csrf := regexp.MustCompile(`name="csrf" value="([a-f0-9]+)"`).FindStringSubmatch(request("/nodes", nil, 200).Body.String())
+	if len(csrf) != 2 {
+		t.Fatal("missing csrf")
+	}
+	form.Set("csrf", csrf[1])
+	token := strings.TrimPrefix(request("/nodes", form, 200).Body.String(), "node_id: 1\ntoken: ")
+	if len(token) != 43 {
+		t.Fatal("invalid token")
+	}
+	for path := range titles {
+		body := request(path, nil, 200).Body.String()
+		if strings.Contains(body, token) || !strings.Contains(body, "</html>") {
+			t.Fatalf("invalid page %s", path)
+		}
+	}
+	if err = setPassword(db, []byte("new password")); err != nil {
+		t.Fatal(err)
+	}
+	request("/nodes", form, 303)
+}
+
+func TestDashboardHistory(t *testing.T) {
+	db, err := OpenDB(filepath.Join(t.TempDir(), "server.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	p := page{Now: time.Date(2026, 2, 1, 1, 5, 0, 0, time.UTC)}
+	_, err = db.Exec(`INSERT INTO nodes(id,name) VALUES(1,'node');
+ INSERT INTO node_epochs VALUES(1,'old','retired'),(1,'new','current');
+ INSERT INTO traffic_hourly VALUES
+ (1,'old','A',unixepoch('2026-01-31 23:00'),4,1,1),
+ (1,'old','A',unixepoch('2026-02-01 00:00'),3,6,1),
+ (1,'new','A',unixepoch('2026-02-01 00:00'),11,8,1),
+ (1,'new','a',unixepoch('2026-02-01 00:00'),2,7,1),
+ (1,'new','A',unixepoch('2026-02-01 01:00'),0,0,1)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = p.overview(db); err != nil {
+		t.Fatal(err)
+	}
+	if p.Today.Up != 16 || p.Month.Down != 21 || p.Trend[20] != nil || p.Trend[21].Up != 4 || p.Trend[23].Total() != 0 {
+		t.Fatal("wrong hourly series or totals")
+	}
+	p.Path = "/traffic"
+	if err = p.history(db, url.Values{"from": {"2026-01-31T23:00"}, "to": {"2026-02-01T01:00"}, "group": {"month"}, "user": {"A"}}); err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Periods) != 2 || p.Periods[0].Up != 14 || len(p.Ranking) != 1 || p.Ranking[0].Down != 15 {
+		t.Fatal(p.Periods, p.Ranking)
+	}
+}
