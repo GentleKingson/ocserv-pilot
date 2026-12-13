@@ -37,9 +37,11 @@ function draw() {
     backgroundColor: color + "0e",
     pointBackgroundColor: color,
     fill: true,
-    cubicInterpolationMode: "monotone",
+    tension: 0,
+    spanGaps: false,
     borderWidth: 2,
-    pointRadius: values.length > 80 ? 1 : 2.5,
+    pointRadius: 0,
+    pointHoverRadius: 4,
     data: values.map((v) => v?.[field] ?? null),
   });
   const size = (n) => {
@@ -138,7 +140,11 @@ search?.addEventListener("submit", e => e.preventDefault());
 function range(hours) {
   const end = (Math.floor(Number($("#time").dataset.now) / 3600) + 1) * 3600000;
   const hour = ms => new Date(ms).toISOString().slice(0, 16);
-  return { from: hour(end - hours * 3600000), to: hour(end), group: hours === 24 ? "hour" : "day" };
+  // Include the current UTC day without adding an extra partial day.
+  const start = end - hours * 3600000;
+  const day = 86400000;
+  return { from: hour(hours === 24 ? start : Math.ceil(start / day) * day),
+    to: hour(end), group: hours === 24 ? "hour" : "day" };
 }
 for (const button of document.querySelectorAll("[data-hours]")) {
   const preset = range(Number(button.dataset.hours));
@@ -148,7 +154,29 @@ for (const button of document.querySelectorAll("[data-hours]")) {
   }
 }
 
+function expand(button, open) {
+  button.setAttribute("aria-expanded", String(open));
+  button.ownerDocument.getElementById(button.getAttribute("aria-controls")).hidden = !open;
+}
+
+async function copyCommand(button) {
+  const code = button.querySelector("code");
+  const short = button.dataset.id.slice(0, 8) + "…";
+  try {
+    await navigator.clipboard.writeText(button.dataset.id);
+    code.textContent = "已复制";
+    setTimeout(() => { code.textContent = short; }, 1500);
+  } catch {
+    code.textContent = button.dataset.id;
+    window.getSelection().selectAllChildren(code);
+  }
+}
+
 document.addEventListener("click", e => {
+  const copy = e.target.closest(".copy");
+  if (copy) copyCommand(copy);
+  const toggle = e.target.closest(".expand");
+  if (toggle) expand(toggle, toggle.getAttribute("aria-expanded") !== "true");
   for (const menu of document.querySelectorAll(".menu[open]")) {
     if (!menu.contains(e.target)) menu.open = false;
   }
@@ -194,12 +222,15 @@ async function refresh() {
     const focus = document.activeElement;
     const sortIndex = focus.matches(".sort") ? focus.parentElement.cellIndex : -1;
     const detail = focus.closest("details[id]");
-    const action = focus.closest('form[action="/operations"]');
-    if (live.contains(focus) && sortIndex < 0 && !detail && !action) return;
+    const action = focus.closest('form[action="/operations"], .epoch form');
+    const keyed = focus.matches(".expand,.copy") ? focus.id : "";
+    const scroller = focus.matches(".scroll") && live.contains(focus);
+    if (live.contains(focus) && sortIndex < 0 && !detail && !action && !keyed && !scroller) return;
     const x = scrollX, y = scrollY;
-    const offsets = [...live.querySelectorAll(".scroll")].map(el => el.scrollLeft);
-    for (const open of live.querySelectorAll("details[id][open]")) {
-      doc.getElementById(open.id)?.setAttribute("open", "");
+    const offsets = [...live.querySelectorAll(".scroll")].map(el => [el.scrollLeft, el.scrollTop, el === focus]);
+    for (const open of live.querySelectorAll('.expand[aria-expanded="true"]')) {
+      const toggle = doc.getElementById(open.id);
+      if (toggle) expand(toggle, true);
     }
     if (search) {
       const select = search.elements.node;
@@ -214,7 +245,12 @@ async function refresh() {
     $("#time").textContent = doc.querySelector("#time").textContent;
     connections();
     draw();
-    next.querySelectorAll(".scroll").forEach((el, i) => el.scrollLeft = offsets[i] || 0);
+    next.querySelectorAll(".scroll").forEach((el, i) => {
+      const [left, top, focused] = offsets[i] ?? [0, 0];
+      el.scrollTo(left, top);
+      if (focused) el.focus({ preventScroll: true });
+    });
+    if (keyed) document.getElementById(keyed)?.focus({ preventScroll: true });
     if (sortIndex >= 0) next.querySelectorAll(".sort")[sortIndex].focus({preventScroll:true});
     if (detail && focus.matches("summary")) {
       document.getElementById(detail.id)?.querySelector("summary").focus({ preventScroll: true });
@@ -235,6 +271,14 @@ if ($("#live")) {
   $("#refresh").addEventListener("click", refresh);
   setInterval(refresh, 10000);
 }
+
+const register = $("#register");
+$("#add-node")?.addEventListener("click", () => register.showModal());
+register?.querySelector(".secondary").addEventListener("click", () => register.close());
+register?.addEventListener("close", () => register.querySelector("form").reset());
+register?.addEventListener("cancel", e => {
+  if (submitting) e.preventDefault();
+});
 
 const token = $("#token");
 token?.addEventListener("close", () => {
@@ -277,22 +321,25 @@ document.addEventListener("submit", async event => {
       return;
     }
     if (warning && !await confirmAction(`节点 #${data.get("id")}：${warning}继续操作？`)) return;
+    if (register.open) register.querySelector(".secondary").disabled = true;
     button.disabled = true;
     $("#error").textContent = "";
     const res = await fetch("/nodes", { method: "POST", body: data });
     if (res.redirected) return location.replace("/login");
     if (!res.ok) throw Error();
     const text = await res.text();
-    form.reset();
+    if (register.open) register.close();
     if (text) {
       token.querySelector("pre").textContent = text;
       token.showModal();
     }
   } catch {
+    if (register?.open) register.close();
     $("#error").textContent = "未能确认操作结果，请刷新页面后核对。";
   } finally {
     submitting = false;
     button.disabled = false;
+    if (register) register.querySelector(".secondary").disabled = false;
     const menu = form.closest(".menu");
     if (menu) {
       menu.open = false;

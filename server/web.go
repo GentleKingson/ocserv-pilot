@@ -22,11 +22,49 @@ var assets embed.FS
 var pages = template.Must(template.New("").Funcs(template.FuncMap{
 	"size": func(v int64) string { return units(float64(v)) }, "rate": units,
 	"stamp":    func(v int64) string { return time.Unix(v, 0).UTC().Format("2006-01-02 15:04:05") },
+	"relative": relative,
+	"percent":  func(n, total int64) string { return fmt.Sprintf("%.1f%%", 100*float64(n)/float64(total)) },
+	"reason": func(code string) string {
+		switch code {
+		case "disconnect":
+			return "断线结算"
+		case "missing":
+			return "连续采样缺失"
+		case "late":
+			return "迟到断线补正"
+		case "ambiguous":
+			return "连接匹配不确定"
+		case "short":
+			return "短连接"
+		}
+		return code
+	},
 	"elapsed":  func(now, start int64) int64 { return now - start },
 	"duration": func(now, start int64) string { return (time.Duration(now-start) * time.Second).String() },
 }).ParseFS(assets, "templates/*"))
 
+func relative(now time.Time, stamp int64) string {
+	seconds := now.Unix() - stamp
+	switch {
+	case seconds < 0:
+		return time.Unix(stamp, 0).UTC().Format("2006-01-02 15:04:05 UTC")
+	case seconds < 5:
+		return "刚刚"
+	case seconds < 60:
+		return fmt.Sprintf("%d 秒前", seconds)
+	case seconds < 3600:
+		return fmt.Sprintf("%d 分钟前", seconds/60)
+	case seconds < 86400:
+		return fmt.Sprintf("%d 小时前", seconds/3600)
+	default:
+		return fmt.Sprintf("%d 天前", seconds/86400)
+	}
+}
+
 func units(v float64) string {
+	if v < 0 {
+		return "-" + units(-v)
+	}
 	for _, unit := range []string{"B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"} {
 		if v < 1024 {
 			if unit == "B" {

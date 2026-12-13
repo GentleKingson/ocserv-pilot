@@ -205,15 +205,20 @@ async function run() {
     const ranking = await evaluate(user => {
       const rows = [...document.querySelectorAll('.columns section:last-child tbody tr')];
       const totals = rows.map(r => Number(/^(\d+) B$/.exec(r.cells[3]?.title)?.[1]));
-      return { sorted: totals.every((n, i) => Number.isSafeInteger(n) && (!i || totals[i-1] >= n)),
+      const total = [...document.querySelectorAll('.columns section:first-child tbody tr')]
+        .reduce((sum, r) => sum + parseInt(r.cells[3].title, 10), 0);
+      return { shares: rows.every((r, i) => {
+        const bar = r.querySelector('progress');
+        return bar?.max === total && bar.value === totals[i];
+      }), sorted: totals.every((n, i) => Number.isSafeInteger(n) && (!i || totals[i-1] >= n)),
         rank: rows.findIndex(r => r.cells[0].innerText === user) + 1 };
     }, days[0].username);
     Object.assign(e, ranking);
-    requireThat(e.sorted && e.rank > 0);
+    requireThat(e.shares && e.sorted && e.rank > 0);
     await navigate('/traffic', () => evaluate(rank => document.querySelectorAll('.columns section:last-child tbody a')[rank - 1].click(), e.rank));
     Object.assign(e, await evaluate(user => {
       const tables = [...document.querySelectorAll('.columns tbody')];
-      const volumes = table => [...table.rows].map(r => [...r.cells].slice(1).map(c => Number(/^(\d+) B$/.exec(c.title)?.[1])));
+      const volumes = table => [...table.rows].map(r => [...r.cells].slice(1, 4).map(c => Number(/^(\d+) B$/.exec(c.title)?.[1])));
       return { filtered: document.querySelector('[name=user]').value === user && document.querySelector('[name=node]').selectedIndex === 1 &&
         tables[1].rows[0].cells[0].innerText === user, dates: [...tables[0].rows].map(r => r.cells[0].innerText.match(/^\d{4}-\d\d-\d\d$/)?.[0]),
         daily: volumes(tables[0]), ranking: volumes(tables[1]) };
@@ -231,7 +236,7 @@ async function run() {
       for (const { cells: c } of document.querySelectorAll('tbody tr')) {
         if (c.length !== 7 || c[5].innerText.includes('—')) continue;
         const base = /基线 (\d+) \/ (\d+)$/.exec(c[6].querySelector('details').textContent);
-        const pair = i => c[i].innerText.split('\n').map(n => /^-?\d+$/.test(n) ? Number(n) : null);
+        const pair = i => [...c[i].querySelectorAll('span')].map(s => Number(/^(-?\d+) B$/.exec(s.title)?.[1]));
         samples.push({ base: base.slice(1).map(Number), counted: pair(3), final: pair(4), diff: pair(5) });
       }
       return samples;

@@ -188,8 +188,8 @@ func exchange(tx *sql.Tx, h protocol.Heartbeat, ack *protocol.Receipt) error {
 
 type commandView struct {
 	ocserv.Action
-	ID, Name, Status string
-	Created          int64
+	ID, Name, Status, Tone string
+	Created                int64
 }
 
 var outcomes = map[string]string{
@@ -250,6 +250,16 @@ func (p *page) operations(db *sql.DB, query url.Values) error {
 			return err
 		}
 		v.Status = outcomes[code]
+		switch code {
+		case "success":
+			v.Tone = "fresh"
+		case "pending", "sent":
+			v.Tone = "waiting"
+		case "failed", "query_failed", "rejected", "changed":
+			v.Tone = "danger"
+		case "unknown":
+			v.Tone = "partial"
+		}
 		p.Commands = append(p.Commands, v)
 	}
 	return rows.Err()

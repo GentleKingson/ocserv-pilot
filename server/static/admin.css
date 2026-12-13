@@ -47,7 +47,7 @@ aside {
   border-right: var(--line);
   overflow: auto;
 }
-strong,nav a,header,header span,header form,.row,.sync,button,.notice,.metrics span,.legend,.register,footer {
+strong,nav a,header,header span,header form,.row,.sync,button,.notice,.metrics span,.legend,footer {
   display: flex;
   align-items: center;
   gap: 9px;
@@ -110,8 +110,7 @@ label { display: grid; gap: 6px; font-weight: 500; font-size: 13px; min-width: 0
 .filters a { padding: 7px 4px }
 .filters .secondary { height: 35px }
 input,select { font-weight: 400; width: 100% }
-.register { align-items: end }
-.register label { width: min(350px,65%) }
+#add-node { height: 32px }
 .ranges { display: flex }
 .ranges button { border-radius: 0; margin-left: -1px }
 .ranges button:first-child { border-radius: var(--radius) 0 0 var(--radius) }
@@ -132,7 +131,7 @@ input,select { font-weight: 400; width: 100% }
 .down { color: var(--blue) }
 .up .icon { color: var(--orange) }
 .summary,.columns { display: grid; grid-template-columns: minmax(0,1fr) minmax(285px,26%); gap: var(--gap); align-items: stretch }
-.columns { grid-template-columns: repeat(2,minmax(0,1fr)); align-items: start }
+.columns { grid-template-columns: minmax(0, 46fr) minmax(0, 54fr); align-items: start }
 .totals { display: grid }
 .totals div { padding: 14px 18px; font-size: 13px; align-content: center }
 .totals h2 { color: var(--muted); font-size: 14px; font-weight: 500 }
@@ -144,10 +143,10 @@ input,select { font-weight: 400; width: 100% }
 .legend { font-size: 13px; gap: 18px }
 .legend span:before { content: ""; display: inline-block; width: 14px; height: 3px; background: currentColor; vertical-align: middle; margin-right: 6px }
 .legend .up:before { background: var(--orange) }
-.scroll { overflow: auto; border-radius: 0 0 var(--radius) var(--radius) }
+.scroll { overflow: auto; max-height: 72vh; scroll-padding-top: 42px; border-radius: 0 0 var(--radius) var(--radius) }
 table { width: 100%; border-collapse: collapse; font-size: 13px; text-align: left }
 th,td { border-top: var(--line); padding: 10px 18px; overflow-wrap: anywhere }
-th { background: var(--rail); font-weight: 600; white-space: nowrap; color: #424242 }
+th { position: sticky; top: 0; z-index: 2; background: var(--rail); font-weight: 600; white-space: nowrap; color: #424242 }
 tbody tr:hover { background: #fafafa }
 td small { font-size: 12px }
 .empty { text-align: center; padding: 28px; color: var(--muted) }
@@ -168,9 +167,15 @@ td small { font-size: 12px }
 .partial { color: #934300; background: #fff1da }
 .waiting { color: var(--blue); background: var(--selected) }
 .danger { background: #ffeceb; color: #a61c12 }
-.epoch td { padding: 0 18px 9px; border: none }
-.epoch summary { font-size: 12px }
+.expand::before { content: ""; width: 6px; height: 6px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg) }
+.expand[aria-expanded="true"]::before { transform: rotate(45deg) }
+.epoch td { padding-block: 12px; background: var(--rail) }
+.epoch button { height: 30px }
+.copy { font-size: 13px; gap: 6px }
+.copy .icon { width: 15px; height: 15px }
+.copy code { user-select: all; min-width: 9ch; text-align: left }
 .epoch .action { display: flex; gap: 10px; align-items: center; margin-top: 10px }
+.snapshots > a { display: inline-block; margin: 0 18px 14px }
 .snapshot:not([hidden]) { display: inline-block; padding: 0 0 14px 18px; color: var(--muted); font-size: 12px }
 #connections :is(th,td) { padding: 9px 10px }
 #connections td { white-space: nowrap }
@@ -214,7 +219,19 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px; background:
 }
 .menu button { width: auto; padding: 5px 10px }
 .menu button + button { border-left: var(--line) }
-.stale td { background: var(--rail); color: var(--muted) }
+.stale td,td.stale,td.address.stale + td { background: var(--rail); color: var(--muted) }
+.stale a { color: inherit; text-decoration: underline }
+.num, #connections :is(th,td):nth-child(n+4):nth-child(-n+8),
+.audits :is(th,td):nth-child(n+4):nth-child(-n+6) {
+  text-align: right;
+  white-space: nowrap;
+}
+#connections th:nth-child(n+4):nth-child(-n+8) .sort { margin-left: auto }
+.share { display: inline-grid; grid-template-columns: 72px 48px; gap: 5px; align-items: center }
+progress { appearance: none; width: 100%; height: 6px; border: 0; background: var(--selected); border-radius: 3px; overflow: hidden }
+progress::-webkit-progress-bar { background: var(--selected) }
+progress::-webkit-progress-value { background: var(--blue) }
+progress::-moz-progress-bar { background: var(--blue) }
 .ranking tbody { counter-reset: rank }
 .ranking td:not(.empty):first-child:before {
   counter-increment: rank;
@@ -226,12 +243,28 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px; background:
 .ranges .current { position: relative }
 .columns td:not(:first-child),.columns th:not(:first-child) { text-align: right }
 .columns td:not(:first-child) { white-space: nowrap }
-.columns td,.columns th { padding: 9px 14px }
+.columns td,.columns th { padding: 9px 12px }
+.ranking td:not(.empty),.ranking th { padding-inline: 10px }
 .columns td:first-child:not(.empty) { min-width: 100px }
 .summary .plot { height: 198px }
 .overview ~ section td { padding-block: 7px }
 .overview ~ section th { padding-block: 8px }
 .overview ~ section > .row,.summary .row { padding-block: 12px }
+
+/* Keep a single scroll area on pages with one long table. */
+@media (min-width: 1051px) and (min-height: 680px) {
+  main:has(#search, .audits) {
+    display: flex;
+    flex-direction: column;
+    max-height: calc(100dvh - 60px);
+  }
+  #search ~ #live, section:has(#connections, .audits) {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  section:has(#connections, .audits) .scroll { max-height: none }
+}
 
 @media (max-width: 1340px) {
   :root { --sidebar: 194px; --gutter: 24px }
@@ -240,6 +273,7 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px; background:
   .metrics > * { padding: 0 15px }
   .metrics b { font-size: 22px }
   #connections :is(th,td) { padding: 8px 6px }
+  .share { grid-template-columns: 48px 44px }
 }
 @media (max-width: 1050px) {
   .summary,.columns { grid-template-columns: minmax(0,1fr) }
