@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"crypto/sha256"
 	"net/http/httptest"
 	"path/filepath"
@@ -40,6 +41,36 @@ func setupSync(t *testing.T) (*ledger, *reporter, *server.Nodes) {
 	}
 	c.http.Transport = ts.Client().Transport
 	return &ledger{db: db}, c, nodes
+}
+
+func TestSyncHistoryOnStart(t *testing.T) {
+	center, c, _ := setupSync(t)
+	now := time.Now().Unix()
+	if _, err := c.post(t.Context(), "/agent/heartbeat", protocol.Heartbeat{Identity: c.id, NodeTime: now, Version: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.db.Exec("INSERT INTO traffic_hourly VALUES ('A', ?, 100, 7, 1, 0)", now-now%3600); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		c.history(ctx)
+	}()
+	defer func() { cancel(); <-done }()
+	for {
+		var ack int
+		if err := c.db.QueryRowContext(ctx, "SELECT acked_revision FROM traffic_hourly").Scan(&ack); err != nil {
+			t.Fatal(err)
+		}
+		if ack == 1 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	checkRows(t, center, "traffic_hourly WHERE upload_bytes=100 AND download_bytes=7 AND revision=1", 1)
 }
 
 func TestSyncHistory(t *testing.T) {

@@ -201,12 +201,12 @@ func (c *reporter) history(ctx context.Context) {
 	defer ticker.Stop()
 	var log errorWindow
 	for {
+		log.report("历史同步失败", c.syncHistory(ctx))
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
 		}
-		log.report("历史同步失败", c.syncHistory(ctx))
 	}
 }
 

@@ -53,7 +53,6 @@ func Run(ctx context.Context, db *sql.DB, cfg *Config) error {
 	var wg sync.WaitGroup
 	defer wg.Wait()
 	wg.Go(func() { client.heartbeats(ctx, beats, extra) })
-	wg.Go(func() { client.history(ctx) })
 	wg.Go(func() { collectService(ctx, extra) })
 	cleanupDue := false
 	sample := func() {
@@ -92,6 +91,7 @@ func Run(ctx context.Context, db *sql.DB, cfg *Config) error {
 		beats <- h
 	}
 	spoolLog.report("断线消费异常", l.drain(ocserv.Spool, 0))
+	wg.Go(func() { client.history(ctx) })
 	sample()
 	for {
 		select {
