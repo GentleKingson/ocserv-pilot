@@ -1,0 +1,12 @@
+ARG BASE
+FROM ${BASE}
+
+# Keep the APT indexes for setup.sh, which installs the verified local ocserv DEB.
+RUN apt-get update -o APT::Update::Error-Mode=any && \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+        systemd-sysv dbus libpam-systemd && \
+    rm -f /usr/sbin/policy-rc.d && truncate -s 0 /etc/machine-id
+
+WORKDIR /root
+COPY setup.sh guest.py tunnel.sh ./
+CMD ["/sbin/init"]

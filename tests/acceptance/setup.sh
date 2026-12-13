@@ -1,14 +1,14 @@
 #!/bin/bash
-# Disposable guest only. Never run against an installed node.
+# Disposable container only. Never run against an installed node.
 set -euo pipefail
 [[ $PWD == /root && -f package.deb && -f versions ]]
-trap 'echo "setup.sh:$LINENO failed" >&2' ERR
+exec 3>&2 >/dev/null 2>&1
+trap 'echo "setup.sh:$LINENO failed" >&3' ERR
 # shellcheck source=/dev/null
 source /etc/os-release
 [[ $VERSION_CODENAME == "$1" && $(dpkg --print-architecture) == "$2" ]]
 case "$2:$(uname -m)" in amd64:x86_64|arm64:aarch64) ;; *) exit 1 ;; esac
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l
-apt-get update -o APT::Update::Error-Mode=any
 if dpkg-query -W ocserv; then exit 1; fi
 apt-get install -y --no-remove --no-install-recommends ./package.deb sudo openconnect nginx openssl ca-certificates iproute2 python3
 [[ $(dpkg-query -W -f='${Version}' ocserv) == "$3" ]]

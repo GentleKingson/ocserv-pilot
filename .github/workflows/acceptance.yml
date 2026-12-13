@@ -71,7 +71,7 @@ jobs:
         dist: [bookworm, trixie, jammy, noble]
         arch: [amd64, arm64]
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
-    timeout-minutes: 145
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
         with:
@@ -81,7 +81,8 @@ jobs:
           artifact-ids: ${{ needs.build.outputs.artifact }}
           merge-multiple: true
           path: dist
-      - run: bash tests/acceptance/vm.sh
+      - name: 原生 Podman 验收
+        run: bash tests/acceptance/container.sh
         env:
           DIST: ${{ matrix.dist }}
           ARCH: ${{ matrix.arch }}

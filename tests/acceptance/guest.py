@@ -1,4 +1,4 @@
-"""Run only inside the disposable guest, from /root. Never export raw command output."""
+"""Run only inside the disposable container, from /root. Never export raw command output."""
 
 import hashlib
 import http.cookiejar
@@ -29,10 +29,11 @@ HOOK = "disconnect-script = /etc/ocserv/capture\n"
 NS = ["ip", "netns", "exec", "client"]
 BASE = "https://localhost:8443"
 web = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+STARTED = time.monotonic()
 
 
 def stage(name):
-    print(name, flush=True)
+    print(f"[{int(time.monotonic() - STARTED)}s] {name}", flush=True)
 
 
 def run(*args, data=None, timeout=90):
