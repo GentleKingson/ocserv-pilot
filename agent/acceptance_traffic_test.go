@@ -3,10 +3,11 @@ package agent
 import (
 	"testing"
 	"time"
-	"uuid"
 
 	"github.com/GentleKingson/ocserv-pilot/ocserv"
 	"github.com/GentleKingson/ocserv-pilot/protocol"
+
+	"github.com/google/uuid"
 )
 
 func TestAcceptanceTraffic(t *testing.T) {
@@ -50,7 +51,7 @@ func TestAcceptanceTraffic(t *testing.T) {
 	}
 	checkRows(t, l, "session_audits", 0)
 	checkRows(t, l, "traffic_hourly WHERE acked_revision=1", 2)
-	e := ocserv.Disconnect{EventID: uuid.NewV4().String(), PID: 7, Username: "A", Device: "tun0", OccurredAt: midnight + 15, Duration: new(int64(35)), Upload: 99_000_000, Download: 25}
+	e := ocserv.Disconnect{EventID: uuid.NewString(), PID: 7, Username: "A", Device: "tun0", OccurredAt: midnight + 15, Duration: new(int64(35)), Upload: 99_000_000, Download: 25}
 	for range 2 {
 		if err = l.settle(e); err != nil {
 			t.Fatal(err)

@@ -6,10 +6,11 @@ import (
 	"slices"
 	"testing"
 	"time"
-	"uuid"
 
 	"github.com/GentleKingson/ocserv-pilot/ocserv"
 	"github.com/GentleKingson/ocserv-pilot/protocol"
+
+	"github.com/google/uuid"
 )
 
 func TestAcceptanceViews(t *testing.T) {
@@ -24,7 +25,7 @@ func TestAcceptanceViews(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := protocol.Batch{Identity: protocol.Identity{NodeID: id, EpochID: uuid.NewV4().String()}}
+	b := protocol.Batch{Identity: protocol.Identity{NodeID: id, EpochID: uuid.NewString()}}
 	auth := "Bearer " + token
 	at := time.Date(2026, 2, 2, 0, 0, 0, 0, time.UTC)
 	h := protocol.Heartbeat{Identity: b.Identity, NodeTime: at.Unix(), Version: "test"}
@@ -66,16 +67,16 @@ func TestAcceptanceTargets(t *testing.T) {
 	t.Run("Enqueue", TestAdmin)
 	now := time.Now()
 	s := Snapshot{Received: now, OnlineAt: now}
-	s.EpochID = uuid.NewV4().String()
+	s.EpochID = uuid.NewString()
 	for i := range 2 {
-		s.Online = append(s.Online, protocol.OnlineUser{SessionID: uuid.NewV4().String(), User: ocserv.User{PID: 7 + i, Username: "A", ConnectedAt: 100}})
+		s.Online = append(s.Online, protocol.OnlineUser{SessionID: uuid.NewString(), User: ocserv.User{PID: 7 + i, Username: "A", ConnectedAt: 100}})
 	}
 	f := url.Values{"action": {"user"}, "epoch": {s.EpochID}, "session": {s.Online[0].SessionID}, "group": {s.GroupKey("A")}}
 	selected, err := s.targets(f, now)
 	if err != nil || len(selected) != 2 {
 		t.Fatal("initial selection", err)
 	}
-	s.Online[1].SessionID = uuid.NewV4().String()
+	s.Online[1].SessionID = uuid.NewString()
 	s.Online[1].ConnectedAt++
 	if actions, err := s.targets(f, now); err != badInput || len(actions) != 0 || selected[1].ConnectedAt != 100 {
 		t.Fatal("stale selection included replacement session")

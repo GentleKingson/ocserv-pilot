@@ -6,9 +6,10 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
-	"uuid"
 
 	"github.com/GentleKingson/ocserv-pilot/ocserv"
+
+	"github.com/google/uuid"
 )
 
 func openLedger(t *testing.T, path string, at int64) *ledger {
@@ -54,7 +55,7 @@ func TestTrafficSettlement(t *testing.T) {
 	if u := l.online[0]; !u.RateValid || u.UpRate != 100_000 {
 		t.Fatalf("rate: %+v", u)
 	}
-	e := ocserv.Disconnect{EventID: uuid.NewV4().String(), PID: 1, Username: "a", Device: "tun0", OccurredAt: 3616, Duration: new(int64(65)), Upload: 99_000_000, Download: 25}
+	e := ocserv.Disconnect{EventID: uuid.NewString(), PID: 1, Username: "a", Device: "tun0", OccurredAt: 3616, Duration: new(int64(65)), Upload: 99_000_000, Download: 25}
 	for range 2 {
 		if err := l.settle(e); err != nil {
 			t.Fatal(err)
@@ -66,11 +67,11 @@ func TestTrafficSettlement(t *testing.T) {
 	checkRows(t, l, `traffic_hourly WHERE hour_start=0 AND upload_bytes=100000000 AND download_bytes=9 AND revision=1`, 1)
 	checkRows(t, l, `traffic_hourly WHERE hour_start=3600 AND upload_bytes=2000000 AND download_bytes=16 AND revision=2`, 1)
 	checkRows(t, l, `session_audits WHERE diff_up=-3000000 AND diff_down=16 AND mismatch=1`, 1)
-	e.EventID, e.PID, e.Duration, e.Upload = uuid.NewV4().String(), 2, new(int64(0)), 7
+	e.EventID, e.PID, e.Duration, e.Upload = uuid.NewString(), 2, new(int64(0)), 7
 	if err := l.settle(e); err != nil {
 		t.Fatal(err)
 	}
-	e.EventID, e.PID, e.Duration = uuid.NewV4().String(), 3, nil
+	e.EventID, e.PID, e.Duration = uuid.NewString(), 3, nil
 	if err := l.settle(e); err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +113,7 @@ func TestTrafficSpoolRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkRows(t, l, `sessions WHERE ended_at IS NOT NULL AND event_id IS NULL`, 1)
-	e := ocserv.Disconnect{EventID: uuid.NewV4().String(), PID: 8, Username: "b", Device: "tun1", OccurredAt: 86405, Duration: new(int64(405)), Upload: 130, Download: 69}
+	e := ocserv.Disconnect{EventID: uuid.NewString(), PID: 8, Username: "b", Device: "tun1", OccurredAt: 86405, Duration: new(int64(405)), Upload: 130, Download: 69}
 	data, err := json.Marshal(e)
 	if err != nil {
 		t.Fatal(err)
@@ -173,7 +174,7 @@ func TestTrafficSessionCleanup(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "agent.db")
 	dir := t.TempDir()
 	l := openLedger(t, path, 100)
-	e := ocserv.Disconnect{EventID: uuid.NewV4().String(), PID: 2, Username: "a", Device: "tun0", OccurredAt: 120, Duration: new(int64(2)), Upload: 7, Download: 11}
+	e := ocserv.Disconnect{EventID: uuid.NewString(), PID: 2, Username: "a", Device: "tun0", OccurredAt: 120, Duration: new(int64(2)), Upload: 7, Download: 11}
 	data, err := json.Marshal(e)
 	if err != nil {
 		t.Fatal(err)
@@ -199,6 +200,17 @@ func TestTrafficSessionCleanup(t *testing.T) {
 	if err = l.drain(dir, uint32(os.Getuid())); err != nil {
 		t.Fatal(err)
 	}
+	for _, name := range []string{"broken.json", "abandoned.tmp"} {
+		if err = os.WriteFile(filepath.Join(dir, name), []byte("{"), 0640); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if l.drain(dir, uint32(os.Getuid())) == nil {
+		t.Fatal("未报告损坏事件")
+	}
+	if err = l.drain(dir, uint32(os.Getuid())); err != nil {
+		t.Fatal(err)
+	}
 	s := Sample{User: ocserv.User{PID: 2, Username: "a", Device: "tun0", ConnectedAt: 86390}, IfIndex: 5}
 	if err = l.sample(time.Unix(86401, 0), []Sample{s}); err != nil {
 		t.Fatal(err)
@@ -207,7 +219,12 @@ func TestTrafficSessionCleanup(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkRows(t, l, `sessions`, 1)
-	checkRows(t, l, `sessions WHERE started_at=86390 AND ended_at IS NULL`, 1)
+	for _, second := range []int64{86402, 86432, 86472} {
+		if err = l.recordSample(time.Unix(second, 0), nil, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	checkRows(t, l, `sessions WHERE started_at=86390 AND ended_at IS NULL AND missing=0`, 1)
 	checkRows(t, l, `session_audits`, 0)
 	checkRows(t, l, `traffic_hourly WHERE upload_bytes=7 AND download_bytes=11 AND revision=1 AND acked_revision=0`, 1)
 }

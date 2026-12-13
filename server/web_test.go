@@ -11,19 +11,27 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"uuid"
 
+	"github.com/GentleKingson/ocserv-pilot/internal/storage"
 	"github.com/GentleKingson/ocserv-pilot/ocserv"
 	"github.com/GentleKingson/ocserv-pilot/protocol"
+
+	"github.com/google/uuid"
 )
 
 func TestAdmin(t *testing.T) {
-	db, err := OpenDB(filepath.Join(t.TempDir(), "server.db"))
+	path := filepath.Join(t.TempDir(), "server.db")
+	db, err := OpenDB(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
 	n := NewNodes(db)
+	n.read, err = storage.OpenReader(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer n.read.Close()
 	var c *http.Cookie
 	request := func(path string, data url.Values, want int) *httptest.ResponseRecorder {
 		t.Helper()
@@ -68,18 +76,30 @@ func TestAdmin(t *testing.T) {
 	if len(token) != 43 {
 		t.Fatal("invalid token")
 	}
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec("UPDATE nodes SET name='uncommitted'"); err != nil {
+		t.Fatal(err)
+	}
 	for path := range titles {
 		body := request(path, nil, 200).Body.String()
-		if strings.Contains(body, token) || !strings.Contains(body, "</html>") {
+		if strings.Contains(body, "uncommitted") || strings.Contains(body, token) || !strings.Contains(body, "</html>") {
 			t.Fatalf("invalid page %s", path)
 		}
 	}
-	h := protocol.Heartbeat{Identity: protocol.Identity{NodeID: 1, EpochID: uuid.NewV4().String()}, Ready: true, Version: "test", NodeTime: 1}
+	if err = tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	h := protocol.Heartbeat{Identity: protocol.Identity{NodeID: 1, EpochID: uuid.NewString()}, Ready: true, Version: "test", NodeTime: 1}
 	beat := func() protocol.Receipt {
 		data, e := json.Marshal(h)
 		if e != nil {
 			t.Fatal(e)
 		}
+		data = append(data[:len(data)-1], `, "future":true}`...)
 		r := httptest.NewRequest("POST", "/agent/heartbeat", bytes.NewReader(data))
 		r.Header.Set("Authorization", "Bearer "+token)
 		w := httptest.NewRecorder()
@@ -91,12 +111,18 @@ func TestAdmin(t *testing.T) {
 		return ack
 	}
 	for i, user := range []string{"A", "a", "A"} {
-		h.Online = append(h.Online, protocol.OnlineUser{SessionID: uuid.NewV4().String(), User: ocserv.User{PID: 10 + i, Username: user, State: "connected", Device: "tun0", ConnectedAt: 10}})
+		h.Online = append(h.Online, protocol.OnlineUser{SessionID: uuid.NewString(), User: ocserv.User{PID: 10 + i, Username: user, State: "connected", Device: "tun0", ConnectedAt: 10}})
 	}
+	h.Bans = json.RawMessage(`[{"IP":"invalid"},{"IP":"2001:0DB8::1"},{"IP":7}]`)
 	beat()
+	if bans, err := n.Latest(1).bans(); err != nil || len(bans) != 1 || bans[0].IP != "2001:db8::1" {
+		t.Fatal(bans, err)
+	}
 	f := url.Values{"id": {"1"}, "action": {"user"}, "epoch": {h.EpochID}, "session": {h.Online[0].SessionID}, "group": {n.Latest(1).GroupKey("A")}}
 	request("/operations", f, 403)
 	f.Set("csrf", csrf[1])
+	h.Online[0], h.Online[2] = h.Online[2], h.Online[0]
+	beat()
 	request("/operations", f, 303)
 	h.Online = h.Online[:2]
 	ack := beat()

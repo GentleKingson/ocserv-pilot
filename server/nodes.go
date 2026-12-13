@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -15,12 +16,13 @@ import (
 )
 
 type Nodes struct {
-	db     *sql.DB
-	mu     sync.RWMutex
-	latest map[int64]Snapshot
+	// 写操作持有唯一写连接直到发布快照。页面使用独立的 WAL 读连接。
+	db, read *sql.DB
+	mu       sync.RWMutex
+	latest   map[int64]Snapshot
 }
 
-func NewNodes(db *sql.DB) *Nodes { return &Nodes{db: db, latest: make(map[int64]Snapshot)} }
+func NewNodes(db *sql.DB) *Nodes { return &Nodes{db: db, read: db, latest: make(map[int64]Snapshot)} }
 
 type Snapshot struct {
 	protocol.Heartbeat
@@ -68,19 +70,29 @@ func (n *Nodes) Rotate(id int64) (string, error) {
 }
 
 func (n *Nodes) Revoke(id int64) error {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	if err := n.db.QueryRow(`UPDATE nodes SET token_hash=NULL,last_heartbeat=NULL WHERE id=? RETURNING id`, id).Scan(&id); err != nil {
+	ctx := context.Background()
+	conn, err := n.db.Conn(ctx)
+	if err != nil {
 		return err
 	}
+	defer conn.Close()
+	if err := conn.QueryRowContext(ctx, `UPDATE nodes SET token_hash=NULL,last_heartbeat=NULL WHERE id=? RETURNING id`, id).Scan(&id); err != nil {
+		return err
+	}
+	n.mu.Lock()
 	delete(n.latest, id)
+	n.mu.Unlock()
 	return nil
 }
 
 func (n *Nodes) Confirm(id int64, epoch string) error {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	tx, err := n.db.Begin()
+	ctx := context.Background()
+	conn, err := n.db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
@@ -97,7 +109,9 @@ func (n *Nodes) Confirm(id int64, epoch string) error {
 	if err = tx.Commit(); err != nil {
 		return err
 	}
+	n.mu.Lock()
 	delete(n.latest, id)
+	n.mu.Unlock()
 	return nil
 }
 

@@ -39,7 +39,7 @@ func SampleUsers(ctx context.Context) ([]Sample, error) {
 
 func samples(data []byte, netDir string) ([]Sample, error) {
 	users, err := ocserv.ParseUsers(data)
-	if err != nil {
+	if err != nil && err != ocserv.ErrPartialUsers {
 		return nil, err
 	}
 	result := make([]Sample, len(users))
@@ -48,7 +48,7 @@ func samples(data []byte, netDir string) ([]Sample, error) {
 		s.User = user
 		s.ReadErr = s.read(netDir)
 	}
-	return result, nil
+	return result, err
 }
 
 func (s *Sample) read(netDir string) error {

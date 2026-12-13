@@ -10,9 +10,11 @@ import (
 	"net/http"
 	"strings"
 	"time"
-	"uuid"
 
+	"github.com/GentleKingson/ocserv-pilot/internal/storage"
 	"github.com/GentleKingson/ocserv-pilot/protocol"
+
+	"github.com/google/uuid"
 )
 
 var invalid = errors.New("上报内容无效")
@@ -20,7 +22,7 @@ var conflict = errors.New("版本落后、内容冲突或累计回退，请人�
 
 func validID(s string) bool {
 	u, err := uuid.Parse(s)
-	return err == nil && u != uuid.Nil() && u.String() == s
+	return err == nil && u != uuid.Nil && u.String() == s
 }
 
 func (n *Nodes) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -42,7 +44,9 @@ func (n *Nodes) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<20))
-	dec.DisallowUnknownFields()
+	if body == &b {
+		dec.DisallowUnknownFields()
+	}
 	if dec.Decode(body) != nil || dec.Decode(new(any)) != io.EOF {
 		http.Error(w, invalid.Error(), 400)
 		return
@@ -59,16 +63,7 @@ func (n *Nodes) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch err {
 	case nil:
-		now := time.Now()
-		ack.ServerTime = now.Unix()
-		live := ack.Commands[:0]
-		for _, cmd := range ack.Commands {
-			cmd.TTL = int(time.Unix(cmd.ExpiresAt, 0).Sub(now) / time.Second)
-			if cmd.TTL >= 1 && cmd.TTL <= 60 {
-				live = append(live, cmd)
-			}
-		}
-		ack.Commands = live
+		ack.ServerTime = time.Now().Unix()
 		w.Header().Set("Content-Type", "application/json")
 		if err := json.NewEncoder(w).Encode(ack); err != nil {
 			slog.Error("写入节点确认失败", "error", err)
@@ -88,12 +83,11 @@ func (n *Nodes) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (n *Nodes) heartbeat(ctx context.Context, auth string, h protocol.Heartbeat, ack *protocol.Receipt) error {
-	if !validID(h.EpochID) || h.NodeTime <= 0 || h.Version == "" || h.Clock != nil && h.Clock.RTT < 0 ||
-		len(h.Status) > 0 && h.Status[0] != '{' || len(h.Bans) > 0 && h.Bans[0] != '[' {
+	if !validID(h.EpochID) || h.NodeTime <= 0 || h.Version == "" || h.Clock != nil && h.Clock.RTT < 0 {
 		return invalid
 	}
-	if _, err := (Snapshot{Heartbeat: h}).bans(); err != nil {
-		return err
+	if len(h.Status) > 0 && h.Status[0] != '{' || len(h.Bans) > 0 && h.Bans[0] != '[' {
+		return invalid
 	}
 	seen := make(map[int]bool)
 	sessions := make(map[string]bool)
@@ -108,9 +102,12 @@ func (n *Nodes) heartbeat(ctx context.Context, auth string, h protocol.Heartbeat
 		seen[u.PID] = true
 		sessions[u.SessionID] = true
 	}
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	tx, err := n.db.BeginTx(ctx, nil)
+	conn, err := n.db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
@@ -138,6 +135,8 @@ func (n *Nodes) heartbeat(ctx context.Context, auth string, h protocol.Heartbeat
 	if err = tx.Commit(); err != nil {
 		return err
 	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
 	h.Results = nil
 	s := n.latest[h.NodeID]
 	s.CollectionFailed = h.Online == nil
@@ -253,11 +252,24 @@ func accepted(result sql.Result, err error) error {
 }
 
 // 仅在回环地址接收本机 TLS 反向代理的请求。
-func Run(ctx context.Context, db *sql.DB) error {
+func Run(ctx context.Context, db *sql.DB, path, addr string) error {
 	if ctx.Err() != nil {
 		return nil
 	}
-	srv := &http.Server{Addr: "127.0.0.1:8080", Handler: NewNodes(db), ReadTimeout: 10 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 90 * time.Second}
+	n := NewNodes(db)
+	read, err := storage.OpenReader(path)
+	if err != nil {
+		return err
+	}
+	defer read.Close()
+	n.read = read
+	srv := &http.Server{
+		Addr:         addr,
+		Handler:      n,
+		ReadTimeout:  10 * time.Second,
+		WriteTimeout: 15 * time.Second,
+		IdleTimeout:  90 * time.Second,
+	}
 	done := make(chan error, 1)
 	go func() { done <- srv.ListenAndServe() }()
 	daily := time.NewTicker(24 * time.Hour)

@@ -3,7 +3,9 @@ package agent
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -29,7 +31,7 @@ func Run(ctx context.Context, db *sql.DB, cfg *Config) error {
 	if err != nil {
 		return err
 	}
-	if !info.IsDir() || info.Sys().(*syscall.Stat_t).Uid != 0 || info.Mode().Perm() != 0770 {
+	if info.Sys().(*syscall.Stat_t).Uid != 0 || !ocserv.SafeSpoolMode(info.Mode()) {
 		return errors.New("断线 Spool 权限错误")
 	}
 	l, err := startLedger(db, time.Now().Unix())
@@ -57,12 +59,14 @@ func Run(ctx context.Context, db *sql.DB, cfg *Config) error {
 	sample := func() {
 		var h protocol.Heartbeat
 		users, err := SampleUsers(ctx)
-		if err == nil {
-			err = l.sample(time.Now(), users)
+		partial := err == ocserv.ErrPartialUsers
+		if err == nil || partial && len(users) > 0 {
+			h.Partial = partial
+			err = l.recordSample(time.Now(), users, !partial)
 			if err == nil {
 				h.Online = l.online
 				// 采样过滤了已结算连接时，仍需保留旧快照的去重依据。
-				if cleanupDue && len(users) == len(l.online) {
+				if cleanupDue && !partial && len(users) == len(l.online) {
 					cleanupDue = false
 					if err := l.cleanupSessions(ocserv.Spool); err != nil {
 						slog.Error("会话清理失败", "error", err)
@@ -76,6 +80,9 @@ func Run(ctx context.Context, db *sql.DB, cfg *Config) error {
 					break
 				}
 			}
+		}
+		if partial && err == nil {
+			err = ocserv.ErrPartialUsers
 		}
 		sampleLog.report("在线采样异常", err)
 		select {
@@ -125,13 +132,25 @@ func (w *errorWindow) report(msg string, err error) {
 }
 
 func (l *ledger) cleanupSessions(dir string) error {
-	// 与 drain 串行。包括 Hook 尚未改名的临时文件在内，积压清空前整批保留。
+	// 仅保护仍可能重放的事件，包括 Hook 尚未改名的临时文件。
 	files, err := os.ReadDir(dir)
-	if err != nil || len(files) != 0 {
+	if err != nil {
+		return err
+	}
+	ids := []string{}
+	for _, file := range files {
+		ext := filepath.Ext(file.Name())
+		if ext == ".json" || ext == ".tmp" {
+			ids = append(ids, strings.TrimSuffix(file.Name(), ext))
+		}
+	}
+	pending, err := json.Marshal(ids)
+	if err != nil {
 		return err
 	}
 	_, err = l.db.Exec(`DELETE FROM sessions WHERE ended_at IS NOT NULL AND event_id IS NOT NULL
-        AND NOT EXISTS (SELECT 1 FROM session_audits WHERE session_id=sessions.session_id)`)
+ AND event_id NOT IN (SELECT value FROM json_each(?))
+ AND NOT EXISTS (SELECT 1 FROM session_audits WHERE session_id=sessions.session_id)`, string(pending))
 	return err
 }
 
@@ -141,12 +160,28 @@ func (l *ledger) drain(dir string, owner uint32) error {
 		return err
 	}
 	var first error
+	bad := make(map[string]syscall.Stat_t)
 	for _, f := range files {
 		if !strings.HasSuffix(f.Name(), ".json") {
 			continue
 		}
 		path := filepath.Join(dir, f.Name())
+		info, err := f.Info()
+		if err != nil {
+			if first == nil {
+				first = err
+			}
+			continue
+		}
+		st := *info.Sys().(*syscall.Stat_t)
+		if old, ok := l.bad[path]; ok && old.Ino == st.Ino && old.Dev == st.Dev && old.Ctim == st.Ctim {
+			bad[path] = old
+			continue
+		}
 		e, err := readEvent(path, owner)
+		if errors.Is(err, invalidEvent) || errors.Is(err, syscall.ELOOP) || errors.Is(err, os.ErrPermission) || !info.Mode().IsRegular() {
+			bad[path] = st
+		}
 		if err == nil {
 			err = l.settle(e)
 		}
@@ -157,30 +192,39 @@ func (l *ledger) drain(dir string, owner uint32) error {
 			first = err
 		}
 	}
+	l.bad = bad
 	return first
 }
+
+var invalidEvent = errors.New("断线文件无效")
 
 func readEvent(path string, owner uint32) (ocserv.Disconnect, error) {
 	var empty ocserv.Disconnect
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		return empty, errors.New("断线文件打开失败")
+		return empty, fmt.Errorf("断线文件打开失败: %w", err)
 	}
 	defer f.Close()
 	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Sys().(*syscall.Stat_t).Uid != owner || info.Mode().Perm() != 0640 {
-		return empty, errors.New("断线文件类型或权限错误")
-	}
-	data, err := io.ReadAll(io.LimitReader(f, 65537))
-	if err != nil || len(data) > 65536 {
-		return empty, errors.New("断线文件读取失败或过大")
-	}
-	e, err := ocserv.ParseDisconnect(data)
 	if err != nil {
 		return empty, err
 	}
+	if !info.Mode().IsRegular() || info.Sys().(*syscall.Stat_t).Uid != owner || info.Mode().Perm()&0137 != 0 {
+		return empty, fmt.Errorf("%w: 类型或权限错误", invalidEvent)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, 65537))
+	if err != nil {
+		return empty, fmt.Errorf("断线文件读取失败: %w", err)
+	}
+	if len(data) > 65536 {
+		return empty, fmt.Errorf("%w: 超过 64 KiB", invalidEvent)
+	}
+	e, err := ocserv.ParseDisconnect(data)
+	if err != nil {
+		return empty, fmt.Errorf("%w: %w", invalidEvent, err)
+	}
 	if filepath.Base(path) != e.EventID+".json" {
-		return empty, errors.New("断线文件名与事件不符")
+		return empty, fmt.Errorf("%w: 文件名与事件不符", invalidEvent)
 	}
 	return e, nil
 }

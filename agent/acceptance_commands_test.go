@@ -10,10 +10,11 @@ import (
 	"syscall"
 	"testing"
 	"time"
-	"uuid"
 
 	"github.com/GentleKingson/ocserv-pilot/ocserv"
 	"github.com/GentleKingson/ocserv-pilot/protocol"
+
+	"github.com/google/uuid"
 )
 
 // chroot 内用本测试二进制记录越过 sudo 边界的次数。
@@ -104,7 +105,7 @@ func acceptanceReplay(t *testing.T) {
 	if err := c.db.QueryRow(`SELECT epoch_id FROM meta`).Scan(&c.id.EpochID); err != nil {
 		t.Fatal(err)
 	}
-	cmd := protocol.Command{Identity: c.id, Action: ocserv.Action{Kind: "reload"}, TTL: 5, ID: uuid.NewV4().String()}
+	cmd := protocol.Command{Identity: c.id, Action: ocserv.Action{Kind: "reload"}, TTL: 5, ID: uuid.NewString()}
 	if _, err := os.Stat("/interrupt"); err == nil {
 		checkRows(t, l, "commands WHERE result IS NULL", 1)
 		if err := c.db.QueryRow(`SELECT id FROM commands WHERE result IS NULL`).Scan(&cmd.ID); err != nil {
@@ -126,7 +127,7 @@ func acceptanceReplay(t *testing.T) {
 	if _, err := os.Stat("/calls"); !os.IsNotExist(err) {
 		t.Fatal("late response reached sudo")
 	}
-	cmd.ID = uuid.NewV4().String()
+	cmd.ID = uuid.NewString()
 	for range 2 {
 		if err := c.execute(t.Context(), time.Now(), cmd); err != nil {
 			t.Fatal(err)
@@ -138,7 +139,7 @@ func acceptanceReplay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd.ID = uuid.NewV4().String()
+	cmd.ID = uuid.NewString()
 	go func() {
 		if _, err := listener.Accept(); err == nil {
 			os.Exit(42)

@@ -5,7 +5,8 @@ import (
 	"encoding/json"
 	"os"
 	"testing"
-	"uuid"
+
+	"github.com/google/uuid"
 )
 
 func TestDisconnectSpool(t *testing.T) {

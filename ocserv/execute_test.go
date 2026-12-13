@@ -3,6 +3,14 @@ package ocserv
 import "testing"
 
 func TestExecutionTarget(t *testing.T) {
+	if !decodeExecution([]byte(`{ "Deadline": 1, "Kind": "reload" }`), new(Execution)) {
+		t.Fatal("合法字段顺序被拒绝")
+	}
+	for _, data := range []string{`{"Kind":"reload","Kind":"reload"}`, `{"Kind":"reload","other":1}`, `{"Kind":"reload"} {}`} {
+		if decodeExecution([]byte(data), new(Execution)) {
+			t.Fatal(data)
+		}
+	}
 	data := []byte(`[{"ID":47,"Username":"A","Device":"tun0","State":"connected","raw_connected_at":123}]`)
 	a := Action{Kind: "disconnect", PID: 47, Username: "A", ConnectedAt: 123}
 	if same, err := a.matches(data); err != nil || !same {

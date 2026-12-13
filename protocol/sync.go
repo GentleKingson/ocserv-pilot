@@ -84,10 +84,9 @@ type Receipt struct {
 
 type Command struct {
 	Identity
-	ID        string
-	Action    ocserv.Action
-	ExpiresAt int64 `json:"-"`
-	TTL       int   `json:"ttl_seconds"`
+	ID     string
+	Action ocserv.Action
+	TTL    int `json:"ttl_seconds"`
 }
 
 type Result struct{ ID, Code string }

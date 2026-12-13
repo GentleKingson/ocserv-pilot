@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/netip"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -103,16 +104,49 @@ func run(ctx context.Context, args []string) error {
 		return errors.New("节点配置权限过宽，要求 0600 或 0640")
 	}
 	var cfg struct {
+		Listen   string `json:"listen"`
 		Database string `json:"database"`
 		*agent.Config
 	}
 	dec := json.NewDecoder(f)
 	dec.DisallowUnknownFields()
-	if dec.Decode(&cfg) != nil || dec.Decode(new(any)) != io.EOF || !filepath.IsAbs(cfg.Database) {
-		return errors.New("配置无效：要求单个 JSON 对象，database 必须为绝对路径")
+	if err := dec.Decode(&cfg); err != nil {
+		var fileErr *os.PathError
+		var syntax *json.SyntaxError
+		var mismatch *json.UnmarshalTypeError
+		switch {
+		case errors.As(err, &fileErr):
+			return fmt.Errorf("配置读取失败: %w", fileErr)
+		case errors.Is(err, io.ErrUnexpectedEOF):
+			return errors.New("配置 JSON 不完整")
+		case errors.As(err, &syntax):
+			return fmt.Errorf("配置 JSON 语法错误，字节位置 %d", syntax.Offset)
+		case errors.As(err, &mismatch):
+			return fmt.Errorf("配置字段类型错误，字节位置 %d", mismatch.Offset)
+		case errors.Is(err, io.EOF):
+			return errors.New("配置文件为空")
+		default:
+			return errors.New("配置读取失败或包含未知字段")
+		}
+	}
+	if dec.Decode(new(any)) != io.EOF {
+		return errors.New("配置 JSON 对象后存在多余内容")
+	}
+	if !filepath.IsAbs(cfg.Database) {
+		return errors.New("database 必须为绝对路径")
 	}
 	if role == "server" && cfg.Config != nil {
 		return errors.New("中心配置含节点字段")
+	}
+	if role == "agent" && cfg.Listen != "" {
+		return errors.New("节点配置不支持 listen")
+	}
+	if cfg.Listen == "" {
+		cfg.Listen = "127.0.0.1:8080"
+	}
+	addr, err := netip.ParseAddrPort(cfg.Listen)
+	if err != nil || !addr.Addr().IsLoopback() || addr.Port() == 0 {
+		return errors.New("listen 要求回环 IP 和非零端口")
 	}
 	if diagnose {
 		return serviceChecks(ctx, role, cfg.Database, cfg.Config)
@@ -121,13 +155,14 @@ func run(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	if reset {
-		return errors.Join(server.ResetPassword(db), db.Close())
-	}
+
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if reset {
+		return errors.Join(server.ResetPassword(ctx, db), db.Close())
+	}
 	if role == "server" {
-		return errors.Join(server.Run(ctx, db), db.Close())
+		return errors.Join(server.Run(ctx, db, cfg.Database, cfg.Listen), db.Close())
 	}
 	return errors.Join(agent.Run(ctx, db, cfg.Config), db.Close())
 }

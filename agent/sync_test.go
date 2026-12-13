@@ -6,11 +6,12 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
-	"uuid"
 
 	"github.com/GentleKingson/ocserv-pilot/ocserv"
 	"github.com/GentleKingson/ocserv-pilot/protocol"
 	"github.com/GentleKingson/ocserv-pilot/server"
+
+	"github.com/google/uuid"
 )
 
 func setupSync(t *testing.T) (*ledger, *reporter, *server.Nodes) {
@@ -96,7 +97,7 @@ func TestSyncHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := ocserv.Disconnect{EventID: uuid.NewV4().String(), PID: 3, Username: "A", Device: "tun0", OccurredAt: at + 5, Duration: new(int64(15)), Upload: 99, Download: 13}
+	e := ocserv.Disconnect{EventID: uuid.NewString(), PID: 3, Username: "A", Device: "tun0", OccurredAt: at + 5, Duration: new(int64(15)), Upload: 99, Download: 13}
 	if err = l.settle(e); err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +129,7 @@ func TestSyncHistory(t *testing.T) {
 	checkRows(t, center, "traffic_hourly WHERE revision=2 AND upload_bytes=100 AND download_bytes=13", 1)
 	checkRows(t, center, `session_audits WHERE revision=2 AND json_extract(detail,'$.DiffUp')=-1`, 1)
 	expired := old.Audits[0]
-	expired.SessionID, expired.EndedAt = uuid.NewV4().String(), now-31*86400
+	expired.SessionID, expired.EndedAt = uuid.NewString(), now-31*86400
 	ack, err = c.post(ctx, "/agent/history", protocol.Batch{Identity: c.id, Audits: []protocol.Audit{expired}})
 	if err != nil || len(ack.Audits) != 1 || ack.Audits[0] != expired.AuditKey {
 		t.Fatal("expired audit not acknowledged", err)
@@ -140,7 +141,7 @@ func TestSyncEpoch(t *testing.T) {
 	center, c, n := setupSync(t)
 	ctx := t.Context()
 	h := protocol.Heartbeat{Version: "test", NodeTime: time.Now().Unix(), Clock: &protocol.Clock{Offset: -32, RTT: 2},
-		Online: []protocol.OnlineUser{{SessionID: uuid.NewV4().String(), User: ocserv.User{PID: 1, Username: "a", ConnectedAt: 1, Device: "tun0", State: "connected"}}}}
+		Online: []protocol.OnlineUser{{SessionID: uuid.NewString(), User: ocserv.User{PID: 1, Username: "a", ConnectedAt: 1, Device: "tun0", State: "connected"}}}}
 	beat := func(want bool) {
 		t.Helper()
 		h.Identity = c.id
@@ -177,7 +178,7 @@ func TestSyncEpoch(t *testing.T) {
 	if _, err = c.post(ctx, "/agent/history", b); err != nil {
 		t.Fatal(err)
 	}
-	c.id.EpochID = uuid.NewV4().String()
+	c.id.EpochID = uuid.NewString()
 	beat(false)
 	if err = n.Confirm(c.id.NodeID, c.id.EpochID); err != nil {
 		t.Fatal(err)

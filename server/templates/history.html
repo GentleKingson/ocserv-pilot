@@ -2,11 +2,11 @@
 <section><form class="filters">
 <label>节点<select name="node"><option value="">全部节点</option>{{range .Nodes}}<option value="{{.ID}}" {{if eq $.Node .ID}}selected{{end}}>{{.Name}} #{{.ID}}</option>{{end}}</select></label>
 <label>用户名<input name="user" value="{{.User}}" placeholder="精确匹配"></label>
-<label>开始时间<input type="datetime-local" step="3600" required name="from" value="{{.From}}"></label>
-<label>结束时间（不含）<input type="datetime-local" step="3600" required name="to" value="{{.To}}"></label>
+<label>开始时间<input type="datetime-local" step="60" required name="from" value="{{.From}}"></label>
+<label>结束时间（不含）<input type="datetime-local" step="60" required name="to" value="{{.To}}"></label>
 {{if .Group}}<label>粒度<select name="group"><option value="hour">小时</option><option value="day" {{if eq .Group "day"}}selected{{end}}>日</option><option value="month" {{if eq .Group "month"}}selected{{end}}>月</option></select></label>{{end}}
 <button>查询</button><a href="{{.Path}}">重置</a></form></section>
-{{if .Group}}<div class="columns"><section><h2>分时流量</h2><div class="scroll"><table><thead><tr><th>时间 · UTC</th><th>上传</th><th>下载</th><th>合计</th></tr></thead>
+{{if .Group}}<div class="columns"><section><h2>分时流量</h2><small>按覆盖查询范围的完整 UTC 小时统计</small><div class="scroll"><table><thead><tr><th>时间 · UTC</th><th>上传</th><th>下载</th><th>合计</th></tr></thead>
 <tbody>{{range .Periods}}<tr><td>{{.Label}}</td>{{template "bytes" .}}</tr>{{else}}{{template "empty"}}{{end}}</tbody></table></div></section>
 <section><h2>用户流量排行 <small>前 20 名</small></h2><div class="scroll"><table><thead><tr><th>用户名</th><th>上传</th><th>下载</th><th>合计</th></tr></thead>
 <tbody>{{range .Ranking}}<tr><td><a href="/traffic?user={{.Label}}&from={{$.From}}&to={{$.To}}&group={{$.Group}}{{if $.Node}}&node={{$.Node}}{{end}}">{{.Label}}</a></td>{{template "bytes" .}}</tr>{{else}}{{template "empty"}}{{end}}</tbody></table></div></section></div>

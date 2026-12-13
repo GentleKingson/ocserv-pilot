@@ -2,14 +2,17 @@ package agent
 
 import (
 	"database/sql"
+	"syscall"
 	"time"
-	"uuid"
 
 	"github.com/GentleKingson/ocserv-pilot/protocol"
+
+	"github.com/google/uuid"
 )
 
 // 一个 Agent 库只属于一个世代。起点在首次消费积压文件前固定。
 type ledger struct {
+	bad    map[string]syscall.Stat_t
 	db     *sql.DB
 	since  int64
 	last   map[string]time.Time
@@ -33,16 +36,22 @@ func credit(tx *sql.Tx, user string, at, up, down int64) error {
 	return err
 }
 
-// 仅接受成功解析的整轮列表。时钟和在线快照与持久化基线一起推进。
 func (l *ledger) sample(now time.Time, users []Sample) error {
+	return l.recordSample(now, users, true)
+}
+
+// 不完整快照只更新已识别的连接，不能据此推断其余连接已消失。
+func (l *ledger) recordSample(now time.Time, users []Sample, complete bool) error {
 	tx, err := l.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
 	at := now.Unix()
-	if _, err = tx.Exec(`UPDATE sessions SET missing=missing+1, missing_since=coalesce(missing_since,?) WHERE ended_at IS NULL`, at); err != nil {
-		return err
+	if complete {
+		if _, err = tx.Exec(`UPDATE sessions SET missing=missing+1, missing_since=coalesce(missing_since,?) WHERE ended_at IS NULL`, at); err != nil {
+			return err
+		}
 	}
 	online := make([]protocol.OnlineUser, 0, len(users))
 	last := make(map[string]time.Time, len(users))
@@ -65,7 +74,7 @@ func (l *ledger) sample(now time.Time, users []Sample) error {
 			if settled {
 				continue
 			}
-			id = uuid.NewV4().String()
+			id = uuid.NewString()
 			incomplete = s.ConnectedAt <= l.since
 			_, err = tx.Exec(`INSERT INTO sessions(session_id,pid,username,started_at,device,remote_ip,ipv4,ipv6,incomplete)
                 VALUES(?,?,?,?,?,?,?,?,?)`, id, s.PID, s.Username, s.ConnectedAt, s.Device, s.RemoteIP, s.IPv4, s.IPv6, incomplete)
@@ -110,13 +119,15 @@ func (l *ledger) sample(now time.Time, users []Sample) error {
 		}
 		online = append(online, u)
 	}
-	if _, err = tx.Exec(`INSERT INTO session_audits(session_id,revision,ended_at,reason)
+	if complete {
+		if _, err = tx.Exec(`INSERT INTO session_audits(session_id,revision,ended_at,reason)
         SELECT session_id,1,missing_since,'missing' FROM sessions
         WHERE ended_at IS NULL AND missing>=3 AND missing_since<=?`, at-60); err != nil {
-		return err
-	}
-	if _, err = tx.Exec(`UPDATE sessions SET ended_at=missing_since WHERE ended_at IS NULL AND missing>=3 AND missing_since<=?`, at-60); err != nil {
-		return err
+			return err
+		}
+		if _, err = tx.Exec(`UPDATE sessions SET ended_at=missing_since WHERE ended_at IS NULL AND missing>=3 AND missing_since<=?`, at-60); err != nil {
+			return err
+		}
 	}
 	if err = tx.Commit(); err != nil {
 		return err

@@ -86,8 +86,14 @@ func (p *page) history(db *sql.DB, q url.Values) error {
 			return badInput
 		}
 	}
-	if !from.Before(to) || from.Minute() != 0 || to.Minute() != 0 {
+	if !from.Before(to) {
 		return badInput
+	}
+	if p.Path != "/audits" {
+		from = from.Truncate(time.Hour)
+		if to != to.Truncate(time.Hour) {
+			to = to.Truncate(time.Hour).Add(time.Hour)
+		}
 	}
 	p.From, p.To = from.Format(layout), to.Format(layout)
 	args := []any{from.Unix(), to.Unix(), p.Node, p.Node, p.User, p.User}

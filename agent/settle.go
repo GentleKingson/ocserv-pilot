@@ -2,9 +2,10 @@ package agent
 
 import (
 	"database/sql"
-	"uuid"
 
 	"github.com/GentleKingson/ocserv-pilot/ocserv"
+
+	"github.com/google/uuid"
 )
 
 func (l *ledger) settle(e ocserv.Disconnect) error {
@@ -63,7 +64,7 @@ func (l *ledger) settle(e ocserv.Disconnect) error {
 		reason, revision = "late", 2
 	}
 	if matches == 0 || start == nil {
-		id = uuid.NewV4().String()
+		id = uuid.NewString()
 		_, err = tx.Exec(`INSERT INTO sessions(session_id,pid,username,started_at,device,incomplete) VALUES(?,?,?,?,?,?)`,
 			id, e.PID, e.Username, start, e.Device, unknownBase)
 		if err != nil {

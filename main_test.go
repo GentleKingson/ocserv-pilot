@@ -7,10 +7,11 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"uuid"
 
 	"github.com/GentleKingson/ocserv-pilot/agent"
 	"github.com/GentleKingson/ocserv-pilot/server"
+
+	"github.com/google/uuid"
 )
 
 func TestRoleStartup(t *testing.T) {
@@ -79,7 +80,7 @@ func TestStartupRejectsWrongRoleAndInvalidConfig(t *testing.T) {
 		t.Fatal("agent accepted server database")
 	}
 	config := filepath.Join(dir, "server.json")
-	for _, data := range []string{`{"database":"relative"}`, fmt.Sprintf(`{"database":%q} {}`, path), fmt.Sprintf(`{"database":%q,"unknown":1}`, path)} {
+	for _, data := range []string{`{"database":"relative"}`, fmt.Sprintf(`{"database":%q,"listen":"0.0.0.0:8081"}`, path), fmt.Sprintf(`{"database":%q} {}`, path), fmt.Sprintf(`{"database":%q,"unknown":1}`, path)} {
 		if err := os.WriteFile(config, []byte(data), 0600); err != nil {
 			t.Fatal(err)
 		}

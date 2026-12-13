@@ -41,6 +41,9 @@ SHOTS = {name + ".png" for name in UI if name not in ("login", "refresh", "rotat
 VERSION = r"(\d+\.\d+\.\d+)(?:-([1-9]\d*))?"
 
 
+EVIDENCE_ERRORS = (AssertionError, KeyError, ValueError, TypeError, OSError, IndexError, AttributeError)
+
+
 def lock():
     def api(path):
         return json.loads(sp.check_output(["gh", "api", "repos/GentleKingson/" + path]))
@@ -252,16 +255,7 @@ def run(meta):
     try:
         with tempfile.TemporaryDirectory() as tmp:
             r["status"] = execute(Path(tmp), out, r)
-    except (
-        AssertionError,
-        KeyError,
-        ValueError,
-        TypeError,
-        OSError,
-        IndexError,
-        AttributeError,
-        sp.TimeoutExpired,
-    ) as exc:
+    except (*EVIDENCE_ERRORS, sp.TimeoutExpired) as exc:
         r["error"] = type(exc).__name__
         if r.get("stage") == "complete":
             r["stage"] = "evidence"
@@ -282,7 +276,7 @@ def read(meta, d, a, n):
             assert r["exit"] == 0 and "error" not in r
             validate(directory, r)
         return r
-    except (AssertionError, KeyError, ValueError, TypeError, OSError, AttributeError, IndexError):
+    except EVIDENCE_ERRORS:
         return {"status": "UNVERIFIED", "stage": "缺失或证据不一致", "seconds": 0}
 
 

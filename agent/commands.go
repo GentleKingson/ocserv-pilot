@@ -7,10 +7,11 @@ import (
 	"errors"
 	"os/exec"
 	"time"
-	"uuid"
 
 	"github.com/GentleKingson/ocserv-pilot/ocserv"
 	"github.com/GentleKingson/ocserv-pilot/protocol"
+
+	"github.com/google/uuid"
 )
 
 func (c *reporter) recoverCommands() error {
@@ -54,7 +55,7 @@ func (c *reporter) confirmResults(sent []protocol.Result, ids []string) error {
 
 func (c *reporter) execute(ctx context.Context, start time.Time, cmd protocol.Command) error {
 	id, err := uuid.Parse(cmd.ID)
-	if err != nil || id == uuid.Nil() || id.String() != cmd.ID || cmd.Identity != c.id {
+	if err != nil || id == uuid.Nil || id.String() != cmd.ID || cmd.Identity != c.id {
 		return errors.New("命令身份无效")
 	}
 	// 单条写入独立提交，退出或崩溃均不再领取同一 UUID 的执行权。

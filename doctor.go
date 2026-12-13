@@ -30,6 +30,37 @@ var policy []byte
 //go:embed deploy/disconnect-hook
 var wrapper []byte
 
+func allowedMode(actual, want os.FileMode) bool {
+	if actual.Type() != want.Type() || actual&os.ModeSetuid != 0 || !actual.IsDir() && actual&os.ModeSetgid != 0 {
+		return false
+	}
+	switch want {
+	case os.ModeDir | 0770:
+		return ocserv.SafeSpoolMode(actual)
+	case 0755:
+		return actual.Perm()&0022 == 0 && actual.Perm()&0111 == 0111
+	case 0640:
+		return actual.Perm()&0137 == 0 && actual.Perm()&0440 == 0440
+	case 0644:
+		return actual.Perm()&0133 == 0 && actual.Perm()&0400 != 0
+	case 0440:
+		return actual.Perm()&0137 == 0 && actual.Perm()&0400 != 0
+	default:
+		return actual == want
+	}
+}
+
+// 保留行边界和指令（包括 sudoers 的 #include），忽略排版差异。
+func directives(data []byte) string {
+	var lines []string
+	for line := range strings.Lines(string(data)) {
+		if fields := strings.Fields(line); len(fields) > 0 {
+			lines = append(lines, strings.Join(fields, " "))
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
 func checkPath(path string, uid, gid uint32, mode os.FileMode) error {
 	for p := path; ; p = filepath.Dir(p) {
 		f, err := os.Lstat(p)
@@ -38,7 +69,7 @@ func checkPath(path string, uid, gid uint32, mode os.FileMode) error {
 		}
 		s := f.Sys().(*syscall.Stat_t)
 		if p == path {
-			if s.Uid != uid || s.Gid != gid || f.Mode() != mode {
+			if s.Uid != uid || s.Gid != gid || !allowedMode(f.Mode(), mode) {
 				return fmt.Errorf("%s 要求 %d:%d %s", p, uid, gid, mode)
 			}
 		} else if !f.IsDir() || s.Uid != 0 || f.Mode().Perm()&0022 != 0 {
@@ -64,18 +95,26 @@ func doctor(ctx context.Context, role string) error {
 	uid, e1 := strconv.ParseUint(u.Uid, 10, 32)
 	gid, e2 := strconv.ParseUint(u.Gid, 10, 32)
 	groups, e3 := u.GroupIds()
-	if e1 != nil || e2 != nil || e3 != nil || uid == 0 || gid == 0 || len(groups) != 1 {
+	if e1 != nil || e2 != nil || e3 != nil || uid == 0 || gid == 0 {
 		return errors.New("需要独立非 root 服务账户和专用组")
 	}
 	cred := &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)}
+	for _, group := range groups {
+		g, err := strconv.ParseUint(group, 10, 32)
+		if err != nil || g == 0 {
+			return errors.New("服务账户附加组无效或包含 root")
+		}
+		if g != gid {
+			cred.Groups = append(cred.Groups, uint32(g))
+		}
+	}
 	if err := errors.Join(checkPath(binaryPath, 0, 0, 0755),
 		checkPath("/etc/ocservpilot/"+role+".json", 0, cred.Gid, 0640),
-		checkPath("/var/lib/ocservpilot/"+role, cred.Uid, cred.Gid, os.ModeDir|0700),
 		checkPath("/etc/systemd/system/ocservpilot-"+role+".service", 0, 0, 0644)); err != nil {
 		return err
 	}
 	if role == "agent" {
-		if err := errors.Join(checkPath("/usr/bin/occtl", 0, 0, 0755),
+		if err := errors.Join(checkPath(ocserv.OcctlPath(), 0, 0, 0755),
 			checkPath(ocserv.Spool, 0, cred.Gid, os.ModeDir|0770),
 			checkPath("/etc/ocservpilot/disconnect-hook", 0, 0, 0755),
 			checkPath("/etc/sudoers.d/ocservpilot", 0, 0, 0440)); err != nil {
@@ -83,8 +122,11 @@ func doctor(ctx context.Context, role string) error {
 		}
 		for path, want := range map[string][]byte{"/etc/sudoers.d/ocservpilot": policy, "/etc/ocservpilot/disconnect-hook": wrapper} {
 			got, err := os.ReadFile(path)
-			if err != nil || !bytes.Equal(got, want) {
-				return fmt.Errorf("%s 无法读取或与安装模板不一致", path)
+			if err != nil {
+				return err
+			}
+			if directives(got) != directives(want) {
+				return fmt.Errorf("%s 指令与安装策略不一致", path)
 			}
 		}
 		if err := exec.CommandContext(ctx, "/usr/sbin/visudo", "-c").Run(); err != nil {
@@ -109,8 +151,8 @@ func doctor(ctx context.Context, role string) error {
 }
 
 func serviceChecks(ctx context.Context, role, path string, cfg *agent.Config) error {
-	if path != "/var/lib/ocservpilot/"+role+"/"+role+".db" {
-		return errors.New("数据库路径与分角色安装目录不符")
+	if err := checkPath(filepath.Dir(path), uint32(os.Geteuid()), uint32(os.Getegid()), os.ModeDir|0700); err != nil {
+		return err
 	}
 	if err := unix.Access(filepath.Dir(path), unix.R_OK|unix.W_OK|unix.X_OK); err != nil {
 		return fmt.Errorf("数据库目录: %w", err)
@@ -225,17 +267,46 @@ func journalResult(logs []byte, pids map[string]bool, control string) error {
 	seen := false
 	for line := range bytes.Lines(logs) {
 		var row struct {
-			PID     string `json:"_PID"`
-			Message string `json:"MESSAGE"`
+			PID     string          `json:"_PID"`
+			Message json.RawMessage `json:"MESSAGE"`
 		}
-		if json.Unmarshal(line, &row) != nil || row.PID == "" || row.Message == "" {
+		if json.Unmarshal(line, &row) != nil || row.PID == "" {
 			return errors.New("未验证：sudo journal 格式异常")
 		}
-		if row.PID == control && strings.Contains(row.Message, "command not allowed") &&
-			strings.Contains(row.Message, "USER=ocservpilot ;") && strings.HasSuffix(row.Message, "COMMAND=/usr/bin/true") {
-			seen = true
+		if row.PID != control && !pids[row.PID] {
+			continue
 		}
-		if pids[row.PID] && (strings.Contains(row.Message, "COMMAND=") || strings.Contains(row.Message, "pam_unix(sudo:session)")) {
+		var message string
+		if json.Unmarshal(row.Message, &message) != nil {
+			var raw []byte
+			if json.Unmarshal(row.Message, &raw) != nil {
+				return errors.New("未验证：sudo journal 消息格式异常")
+			}
+			message = string(raw)
+		}
+		message = strings.TrimSpace(message)
+		if message == "" {
+			return errors.New("未验证：sudo journal 消息为空")
+		}
+		if row.PID == control {
+			// 对照进程已确认退出码为 1，校验策略说明非空及结构化目标。
+			prefix, _, _ := strings.Cut(message, ";")
+			_, reason, _ := strings.Cut(prefix, ":")
+			user, command := "", ""
+			for field := range strings.SplitSeq(message, ";") {
+				field = strings.TrimSpace(field)
+				if value, ok := strings.CutPrefix(field, "USER="); ok {
+					user = value
+				}
+				if value, ok := strings.CutPrefix(field, "COMMAND="); ok {
+					command = value
+				}
+			}
+			if strings.TrimSpace(reason) != "" && user == "ocservpilot" && command == "/usr/bin/true" {
+				seen = true
+			}
+		}
+		if pids[row.PID] && (strings.Contains(message, "COMMAND=") || strings.Contains(message, "(sudo:session)")) {
 			return errors.New("采集产生 sudo 成功或 PAM 会话日志")
 		}
 	}

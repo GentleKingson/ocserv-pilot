@@ -4,6 +4,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/GentleKingson/ocserv-pilot/ocserv"
 )
 
 func TestSamples(t *testing.T) {
@@ -23,6 +25,10 @@ func TestSamples(t *testing.T) {
 	got, err := samples([]byte(input), dir)
 	if err != nil || len(got) != 2 || got[0].ReadErr == nil || got[1].ReadErr != nil || got[1].ConnectedAt != 120 || got[1].IfIndex != 9 || got[1].Upload != 4294967297 || got[1].Download != 83 {
 		t.Fatalf("samples: %+v, %v", got, err)
+	}
+	mixed := strings.Replace(input, "pre-auth", "future", 1)
+	if rows, err := samples([]byte(mixed), dir); err != ocserv.ErrPartialUsers || len(rows) != 2 {
+		t.Fatal(rows, err)
 	}
 	for _, bad := range []string{"null", "[", "[{}]", strings.ReplaceAll(input, "tun0", "../lo"), strings.ReplaceAll(input, "raw_connected_at", "time")} {
 		if rows, err := samples([]byte(bad), dir); err == nil || rows != nil {

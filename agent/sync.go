@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"runtime/debug"
+	"strings"
 	"time"
 
 	"github.com/GentleKingson/ocserv-pilot/protocol"
@@ -40,7 +41,7 @@ func newReporter(db *sql.DB, cfg *Config) (*reporter, error) {
 		return nil, errors.New("中心地址必须为 HTTPS 源地址")
 	}
 	raw, err := base64.RawURLEncoding.Strict().DecodeString(cfg.Token)
-	if cfg.NodeID <= 0 || err != nil || len(raw) != 32 || len(cfg.Token) != 43 {
+	if cfg.NodeID <= 0 || err != nil || len(raw) != 32 || strings.ContainsAny(cfg.Token, "\r\n") {
 		return nil, errors.New("节点 ID 或 Token 无效")
 	}
 	c := &reporter{db: db, server: "https://" + u.Host, token: cfg.Token}
@@ -273,9 +274,7 @@ func (c *reporter) pending(ctx context.Context) (protocol.Batch, error) {
 
 func (c *reporter) confirm(ctx context.Context, b protocol.Batch, ack protocol.Receipt) error {
 	bad := errors.New("确认键或版本与发送批次不符")
-	if ack.Identity != b.Identity {
-		return bad
-	}
+
 	hours := make(map[protocol.HourKey]bool)
 	audits := make(map[protocol.AuditKey]bool)
 	for _, h := range b.Hours {

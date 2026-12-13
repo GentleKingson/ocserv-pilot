@@ -3,6 +3,7 @@ package server
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"errors"
@@ -14,31 +15,53 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func ResetPassword(db *sql.DB) (err error) {
+func ResetPassword(ctx context.Context, db *sql.DB) (err error) {
 	fd := int(os.Stdin.Fd())
 	old, err := unix.IoctlGetTermios(fd, unix.TCGETS)
 	if err != nil {
 		return err
 	}
 	hidden := *old
-	hidden.Lflag &^= unix.ECHO | unix.ISIG
-	hidden.Lflag |= unix.ICANON
+	hidden.Lflag &^= unix.ECHO
+	hidden.Lflag |= unix.ICANON | unix.ISIG
 	if err = unix.IoctlSetTermios(fd, unix.TCSETS, &hidden); err != nil {
 		return err
 	}
 	defer func() { err = errors.Join(err, unix.IoctlSetTermios(fd, unix.TCSETS, old)) }()
+	// 只有 CLI 入口读取标准输入。中断时由调用线程恢复终端后退出。
+	type input struct {
+		password []byte
+		err      error
+	}
+	done := make(chan input, 1)
+	go func() {
+		password, err := readPassword()
+		done <- input{password, err}
+	}()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case result := <-done:
+		if result.err != nil {
+			return result.err
+		}
+		return setPassword(db, result.password)
+	}
+}
+
+func readPassword() ([]byte, error) {
 	s := bufio.NewScanner(os.Stdin)
 	fmt.Fprint(os.Stderr, "管理员新密码：")
 	if !s.Scan() || len(s.Bytes()) == 0 || bytes.ContainsRune(s.Bytes(), '\x03') {
-		return errors.New("未输入有效密码")
+		return nil, errors.New("未输入有效密码")
 	}
 	password := bytes.Clone(s.Bytes())
 	fmt.Fprint(os.Stderr, "\n再次输入：")
 	if !s.Scan() || !bytes.Equal(password, s.Bytes()) {
-		return errors.New("两次密码不一致")
+		return nil, errors.New("两次密码不一致")
 	}
 	fmt.Fprintln(os.Stderr)
-	return setPassword(db, password)
+	return password, nil
 }
 
 func setPassword(db *sql.DB, password []byte) error {
@@ -66,7 +89,7 @@ func cookie(w http.ResponseWriter, name, value string, age int) {
 
 func (n *Nodes) login(w http.ResponseWriter, r *http.Request) error {
 	var hash []byte
-	err := n.db.QueryRow(`SELECT password_hash FROM admins WHERE id=1`).Scan(&hash)
+	err := n.read.QueryRow(`SELECT password_hash FROM admins WHERE id=1`).Scan(&hash)
 	if err == sql.ErrNoRows {
 		return pages.ExecuteTemplate(w, "login", page{})
 	}
@@ -108,7 +131,7 @@ func (n *Nodes) session(w http.ResponseWriter, r *http.Request) (string, error) 
 	}
 	hash := sha256.Sum256([]byte(c.Value))
 	var expires int64
-	err = n.db.QueryRow(`SELECT expires_at FROM web_sessions WHERE hash=? AND expires_at>unixepoch()`, hash[:]).Scan(&expires)
+	err = n.read.QueryRow(`SELECT expires_at FROM web_sessions WHERE hash=? AND expires_at>unixepoch()`, hash[:]).Scan(&expires)
 	if err == sql.ErrNoRows {
 		return "", http.ErrNoCookie
 	}

@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"strconv"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/sys/unix"
 )
@@ -50,6 +51,28 @@ func Monotonic() (int64, error) {
 	return ts.Nano(), err
 }
 
+// 特权请求是扁平对象。逐键解码，拒绝重复、未知字段及尾随内容。
+func decodeExecution(data []byte, req *Execution) bool {
+	if !utf8.Valid(data) {
+		return false
+	}
+	d := json.NewDecoder(bytes.NewReader(data))
+	if tok, err := d.Token(); err != nil || tok != json.Delim('{') {
+		return false
+	}
+	fields := map[string]any{"Kind": &req.Kind, "PID": &req.PID, "Username": &req.Username, "ConnectedAt": &req.ConnectedAt, "IP": &req.IP, "Deadline": &req.Deadline}
+	for d.More() {
+		tok, err := d.Token()
+		key, ok := tok.(string)
+		if err != nil || !ok || fields[key] == nil || d.Decode(fields[key]) != nil {
+			return false
+		}
+		delete(fields, key)
+	}
+	tok, err := d.Token()
+	return err == nil && tok == json.Delim('}') && d.Decode(new(any)) == io.EOF && req.Valid()
+}
+
 func Execute() error {
 	if os.Geteuid() != 0 {
 		return errors.New("执行入口要求 root")
@@ -65,13 +88,8 @@ func Execute() error {
 	var req Execution
 	select {
 	case data := <-input:
-		if json.Unmarshal(data, &req) != nil || !req.Valid() {
+		if !decodeExecution(data, &req) {
 			return errors.New("执行请求无效")
-		}
-		// 只接受本机编码器的唯一形式，拒绝重复键、未知字段及附加内容。
-		canonical, err := json.Marshal(req)
-		if err != nil || !bytes.Equal(data, canonical) {
-			return errors.New("执行请求格式无效")
 		}
 	case <-time.After(time.Second):
 		return errors.New("执行请求超时")

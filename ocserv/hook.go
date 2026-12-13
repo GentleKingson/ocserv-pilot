@@ -9,7 +9,8 @@ import (
 	"syscall"
 	"time"
 	"unicode/utf8"
-	"uuid"
+
+	"github.com/google/uuid"
 )
 
 const Spool = "/var/spool/ocservpilot/disconnect"
@@ -37,6 +38,10 @@ type Disconnect struct {
 	Download   int64  `json:"download_bytes"`
 }
 
+func SafeSpoolMode(mode os.FileMode) bool {
+	return mode.IsDir() && mode.Perm()&0077 == 0070 && mode&os.ModeSticky == 0
+}
+
 func Hook() {
 	e, err := disconnectEvent()
 	if err != nil {
@@ -44,7 +49,7 @@ func Hook() {
 		return
 	}
 	info, err := os.Lstat(Spool)
-	if err != nil || !info.IsDir() || info.Mode().Perm() != 0770 || info.Sys().(*syscall.Stat_t).Uid != 0 || os.Geteuid() != 0 {
+	if err != nil || !SafeSpoolMode(info.Mode()) || info.Sys().(*syscall.Stat_t).Uid != 0 || os.Geteuid() != 0 {
 		slog.Error("断线 Spool 不可用或权限错误")
 		return
 	}
@@ -54,7 +59,7 @@ func Hook() {
 }
 
 func disconnectEvent() (Disconnect, error) {
-	e := Disconnect{OccurredAt: time.Now().Unix(), EventID: uuid.NewV4().String(), Username: os.Getenv("USERNAME"), Device: os.Getenv("DEVICE")}
+	e := Disconnect{OccurredAt: time.Now().Unix(), EventID: uuid.NewString(), Username: os.Getenv("USERNAME"), Device: os.Getenv("DEVICE")}
 	pid, err := strconv.ParseUint(os.Getenv("ID"), 10, 31)
 	if err != nil || pid == 0 || os.Getenv("REASON") != "disconnect" || e.Username == "" || !utf8.ValidString(e.Username) || !validDevice(e.Device) {
 		return e, errors.New("身份字段无效")

@@ -14,12 +14,12 @@ stores=()
 nickname="pilot-$GITHUB_RUN_ID-$ATTEMPT"
 trap cleanup EXIT
 trap 'exit 143' TERM
+probes=(agent server ocserv)
 stage build
 [[ $(git rev-parse HEAD) == "$GITHUB_SHA" && $(git -C baseline rev-parse HEAD) == "$(jq -r .baseline <<<"$LOCK")" ]]
-for src in baseline .; do
-    (cd "$src" && sh deploy/package.sh)
-done
-for pkg in agent server ocserv; do
+(cd baseline && sh deploy/package.sh)
+sh deploy/package.sh "$ARCH"
+for pkg in "${probes[@]}"; do
     CGO_ENABLED=0 go test -c -o "$work/$pkg.test" "./$pkg"
 done
 mv "baseline/ocservpilot-linux-$ARCH.tar.gz" "$work/old.tgz"
@@ -122,7 +122,7 @@ stage setup
 tar cf - new.tgz old.tgz package.deb ./*.test -C "$here" guest.py setup.sh tunnel.sh | remote tar xf -
 remote "bash setup.sh $DIST $ARCH $version" || { remote cat report.json >guest.json; exit 1; }
 stage controlled
-for pkg in agent server ocserv; do
+for pkg in "${probes[@]}"; do
     remote "./$pkg.test -test.v=test2json -test.count=1 -test.timeout=180s -test.run='^TestAcceptance'" |
         go tool test2json -t -p "$pkg" >>tests.jsonl
 done

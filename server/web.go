@@ -132,11 +132,11 @@ func (n *Nodes) admin(w http.ResponseWriter, r *http.Request) error {
 	}
 	switch path {
 	case "/":
-		err = p.overview(n.db)
+		err = p.overview(n.read)
 	case "/operations":
-		err = p.operations(n.db, r.URL.Query())
+		err = p.operations(n.read, r.URL.Query())
 	case "/traffic", "/audits":
-		err = p.history(n.db, r.URL.Query())
+		err = p.history(n.read, r.URL.Query())
 	}
 	if err != nil {
 		return err
@@ -178,9 +178,7 @@ func (p *page) TrendJSON() (string, error) {
 }
 
 func (p *page) loadNodes(n *Nodes) error {
-	n.mu.RLock()
-	defer n.mu.RUnlock()
-	rows, err := n.db.Query(`SELECT id,name,token_hash IS NOT NULL,last_heartbeat,coalesce(version,''),clock_offset_seconds,clock_rtt_seconds,
+	rows, err := n.read.Query(`SELECT id,name,token_hash IS NOT NULL,last_heartbeat,coalesce(version,''),clock_offset_seconds,clock_rtt_seconds,
  coalesce((SELECT epoch_id FROM node_epochs WHERE node_id=id AND state='current'),''),
  (SELECT group_concat(epoch_id) FROM node_epochs WHERE node_id=id AND state='pending') FROM nodes ORDER BY id`)
 	if err != nil {
@@ -201,7 +199,9 @@ func (p *page) loadNodes(n *Nodes) error {
 		if offset != nil && rtt != nil {
 			v.Clock = &protocol.Clock{Offset: *offset, RTT: *rtt}
 		}
-		v.Snapshot = n.latest[v.ID]
+		if s := n.Latest(v.ID); v.Authorized && s.EpochID == v.Epoch {
+			v.Snapshot = s
+		}
 		switch {
 		case !v.Authorized:
 			v.State = "已吊销"

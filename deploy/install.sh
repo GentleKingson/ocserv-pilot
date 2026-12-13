@@ -59,8 +59,10 @@ esac
 for p in "$data/$role" "$etc/$role.json" "$spool/disconnect"; do [[ ! -L $p ]] || die "拒绝符号链接: $p"; done
 ./ocservpilot --help >/dev/null
 if [[ $role == agent ]]; then
-    trusted /usr/bin/occtl
-    [[ -x /usr/bin/occtl && -f $conf ]] || die '检查 occtl 与 OCSERV_CONF'
+    occtl=/usr/bin/occtl
+    if [[ ! -e $occtl && ! -L $occtl ]]; then occtl=/usr/sbin/occtl; fi
+    trusted "$occtl"
+    [[ -x $occtl && -f $conf ]] || die '检查 occtl 与 OCSERV_CONF'
     if [[ -e $etc/disconnect-hook ]] && ! cmp -s deploy/disconnect-hook "$etc/disconnect-hook"; then
         die '断线包装脚本与模板不同，请先备份并手动核对串联逻辑'
     fi

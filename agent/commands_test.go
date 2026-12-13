@@ -3,10 +3,11 @@ package agent
 import (
 	"testing"
 	"time"
-	"uuid"
 
 	"github.com/GentleKingson/ocserv-pilot/ocserv"
 	"github.com/GentleKingson/ocserv-pilot/protocol"
+
+	"github.com/google/uuid"
 )
 
 func TestCommandRecovery(t *testing.T) {
@@ -20,8 +21,8 @@ func TestCommandRecovery(t *testing.T) {
 		return ack
 	}
 	beat()
-	for _, ttl := range []int{0, 60, 60} {
-		if _, err := center.db.Exec(`INSERT INTO commands(id,node_id,epoch_id,action,created_at,expires_at) VALUES(?,?,?,'{"Kind":"reload"}',unixepoch(),unixepoch()+?)`, uuid.NewV4().String(), c.id.NodeID, c.id.EpochID, ttl); err != nil {
+	for _, ttl := range []int{0, 1, 60, 60} {
+		if _, err := center.db.Exec(`INSERT INTO commands(id,node_id,epoch_id,action,created_at,expires_at) VALUES(?,?,?,'{"Kind":"reload"}',unixepoch(),unixepoch()+?)`, uuid.NewString(), c.id.NodeID, c.id.EpochID, ttl); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -29,9 +30,13 @@ func TestCommandRecovery(t *testing.T) {
 	if len(batch) != 2 {
 		t.Fatal(batch)
 	}
+	var sent int
+	if err := center.db.QueryRow("SELECT count(*) FROM commands WHERE sent=1").Scan(&sent); err != nil || sent != len(batch) {
+		t.Fatal(sent, err)
+	}
 	late := time.Now().Add(-time.Minute)
 	wrong := batch[0]
-	wrong.EpochID = uuid.NewV4().String()
+	wrong.EpochID = uuid.NewString()
 	if c.execute(t.Context(), late, wrong) == nil {
 		t.Fatal("wrong epoch accepted")
 	}
@@ -57,13 +62,13 @@ func TestCommandRecovery(t *testing.T) {
 	if err := c.results(&h); err != nil || len(h.Results) != 2 || h.Results[0].Code != "unknown" || h.Results[1].Code != "expired" {
 		t.Fatal(err, h.Results)
 	}
-	h.Results = append(h.Results, protocol.Result{ID: uuid.NewV4().String(), Code: "expired"})
+	h.Results = append(h.Results, protocol.Result{ID: uuid.NewString(), Code: "expired"})
 	beat()
 	if ids := beat().Confirmed; len(ids) != 2 {
 		t.Fatal(ids)
 	} else if err := c.confirmResults(h.Results, ids); err != nil {
 		t.Fatal(err)
 	}
-	checkRows(t, center, "commands WHERE sent=0 AND result IS NULL", 1)
+	checkRows(t, center, "commands WHERE sent=0 AND result IS NULL", 2)
 	checkRows(t, &ledger{db: c.db}, "commands WHERE confirmed=1", 2)
 }

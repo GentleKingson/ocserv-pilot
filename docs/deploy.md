@@ -15,6 +15,8 @@ sudo /usr/local/bin/ocservpilot doctor server
 sudo systemctl enable --now ocservpilot-server
 ```
 
+中心配置可选 `"listen":"127.0.0.1:8080"`（默认值），只接受回环 IP 和非零端口。改动后同步更新反向代理并重启中心。流量查询向外取整到覆盖所选区间的 UTC 小时桶，审计查询保留分钟精度。
+
 密码在终端隐藏输入两次。以后重置会撤销全部旧登录。中心账户无 sudo 授权。让 Caddy 或 Nginx 终止 HTTPS，所有路径原样反代到本机 8080，保留 Authorization 和 Cookie，禁用缓存及敏感头日志，请求体上限至少 4 MiB。例如 Caddyfile：
 
 ```text
@@ -27,7 +29,7 @@ pilot.example.com {
 
 ## 节点接入和诊断
 
-先由管理员核对 `use-occtl`、默认控制套接字、`/usr/bin/occtl`、运行网络命名空间和原生断线脚本。运行 `sudo bash deploy/install.sh install agent`。默认检查 `/etc/ocserv/ocserv.conf`，自定义路径用 `sudo OCSERV_CONF=/实际路径 bash deploy/install.sh install agent`，升级、卸载也传同一路径。
+先由管理员核对 `use-occtl`、默认控制套接字、`/usr/bin/occtl`（缺失时使用 `/usr/sbin/occtl`）、运行网络命名空间和原生断线脚本。运行 `sudo bash deploy/install.sh install agent`。默认检查 `/etc/ocserv/ocserv.conf`，自定义路径用 `sudo OCSERV_CONF=/实际路径 bash deploy/install.sh install agent`，升级、卸载也传同一路径。
 
 1. 在 `/etc/ocservpilot/agent.json` 填写 HTTPS 源地址（无子路径）、数字 node_id 和 Token。保留 database；配置为 root:ocservpilot 0640。不要把 Token 放入 URL、命令行或日志。
 2. 没有断线脚本时，管理员在 ocserv 配置设置 `disconnect-script = /etc/ocservpilot/disconnect-hook`。已有脚本时保留原入口，在其正常路径中以原环境调用该包装脚本，保留原有退出码、参数和顺序。检查所有附加配置及脚本后按目标版本手册使变更生效。包装脚本与父目录由 root 控制，Spool 为 root:ocservpilot 0770。现场核对事件落盘、消费和审计。
@@ -44,6 +46,10 @@ doctor 以服务身份实际执行 users、status、bans，用 `sudo -n /usr/bin
 - 从新包执行 `sudo bash deploy/install.sh upgrade server`，`sudo systemctl start ocservpilot-server`，执行中心 doctor 并验证登录。再对 agent 重复。首次启动执行迁移，配置、数据库和世代沿用原值。升级前后比对节点世代、小时累计和待传进度；遇版本回退先核对备份，勿删除库或修改 revision。
 - 先解除所有配置、串联脚本中的 Hook 引用并使变更生效，核对待传数据已确认。执行 `sudo HOOK_DETACHED=yes bash deploy/install.sh uninstall agent` 或 `sudo bash deploy/install.sh uninstall server`。默认保留配置、数据库、Spool 和账户；另一角色仍安装时保留程序。节点永久下线时在中心吊销 Token。
 - 仅在确认可永久丢弃数据后将 `uninstall` 改为 `purge`，删除该角色配置和数据目录，Agent 还删除断线 Spool。账户保留。重装 Agent 会产生新世代。
+
+## 本地回归
+
+日常运行 `CGO_ENABLED=0 go test -count=1 -timeout=50s -skip '^TestAcceptance' ./...`，仅需 Go 和本机回环网络。隔离验收先执行同一组回归，通过后才启动虚拟机。只打包当前架构可运行 `sh deploy/package.sh "$(go env GOARCH)"`。
 
 ## 隔离验收
 

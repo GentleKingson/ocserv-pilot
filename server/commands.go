@@ -5,13 +5,16 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"net/netip"
 	"net/url"
+	"slices"
 	"strconv"
 	"time"
-	"uuid"
 
 	"github.com/GentleKingson/ocserv-pilot/ocserv"
 	"github.com/GentleKingson/ocserv-pilot/protocol"
+
+	"github.com/google/uuid"
 )
 
 type ban struct {
@@ -20,27 +23,40 @@ type ban struct {
 }
 
 func (s Snapshot) bans() ([]ban, error) {
-	var list []ban
+	var rows []json.RawMessage
 	if s.Bans == nil {
 		return nil, nil
 	}
-	if json.Unmarshal(s.Bans, &list) != nil {
+	if json.Unmarshal(s.Bans, &rows) != nil {
 		return nil, invalid
 	}
-	for _, b := range list {
-		if !(ocserv.Action{Kind: "unban", IP: b.IP}).Valid() {
-			return nil, invalid
+	var list []ban
+	for _, row := range rows {
+		var b ban
+		if json.Unmarshal(row, &b) != nil {
+			continue
 		}
+		ip, err := netip.ParseAddr(b.IP)
+		if err != nil || ip.Zone() != "" {
+			continue
+		}
+		b.IP = ip.String()
+		list = append(list, b)
 	}
 	return list, nil
 }
 
 func (s Snapshot) GroupKey(user string) string {
-	h := sha256.New()
+	var ids []string
 	for _, u := range s.Online {
 		if u.Username == user {
-			fmt.Fprint(h, u.SessionID)
+			ids = append(ids, u.SessionID)
 		}
+	}
+	slices.Sort(ids)
+	h := sha256.New()
+	for _, id := range ids {
+		fmt.Fprint(h, id)
 	}
 	return fmt.Sprintf("%x", h.Sum(nil))
 }
@@ -74,7 +90,7 @@ func (s Snapshot) targets(f url.Values, now time.Time) ([]ocserv.Action, error) 
 				continue
 			}
 			group := f.Get("action") == "user"
-			if group && s.GroupKey(selected.Username) != f.Get("group") {
+			if group && (s.Partial || s.GroupKey(selected.Username) != f.Get("group")) {
 				return nil, badInput
 			}
 			var actions []ocserv.Action
@@ -94,15 +110,13 @@ func (n *Nodes) enqueue(f url.Values) error {
 	if err != nil {
 		return badInput
 	}
-	n.mu.RLock()
-	defer n.mu.RUnlock()
-	s := n.latest[id]
 	tx, err := n.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
 	now := time.Now()
+	s := n.Latest(id)
 	actions, err := s.targets(f, now)
 	if err != nil {
 		return err
@@ -115,7 +129,7 @@ func (n *Nodes) enqueue(f url.Values) error {
 		if err != nil {
 			return err
 		}
-		if _, err = tx.Exec(`INSERT INTO commands(id,node_id,epoch_id,action,created_at,expires_at) VALUES(?,?,?,?,?,?)`, uuid.NewV4().String(), id, s.EpochID, string(data), now.Unix(), now.Unix()+60); err != nil {
+		if _, err = tx.Exec(`INSERT INTO commands(id,node_id,epoch_id,action,created_at,expires_at) VALUES(?,?,?,?,?,?)`, uuid.NewString(), id, s.EpochID, string(data), now.Unix(), now.Unix()+60); err != nil {
 			return err
 		}
 	}
@@ -144,7 +158,16 @@ func exchange(tx *sql.Tx, h protocol.Heartbeat, ack *protocol.Receipt) error {
 	if !h.Ready {
 		return nil
 	}
-	rows, err := tx.Query(`UPDATE commands SET sent=1 WHERE id IN (SELECT id FROM commands WHERE node_id=? AND epoch_id=? AND result IS NULL AND expires_at>=unixepoch()+2 ORDER BY expires_at,rowid LIMIT ?) RETURNING id,action,expires_at`, h.NodeID, h.EpochID, protocol.BatchSize)
+	// 向上取整当前时间，等价于向下取整剩余秒数。Agent 从请求发起时扣除在途耗时。
+	now := time.Now()
+	base := now.Unix()
+	if now.Nanosecond() != 0 {
+		base++
+	}
+	rows, err := tx.Query(`UPDATE commands SET sent=1 WHERE id IN (
+ SELECT id FROM commands WHERE node_id=? AND epoch_id=? AND result IS NULL
+ AND expires_at BETWEEN ? AND ? ORDER BY expires_at,rowid LIMIT ?)
+ RETURNING id,action,expires_at-?`, h.NodeID, h.EpochID, base+1, base+60, protocol.BatchSize, base)
 	if err != nil {
 		return err
 	}
@@ -152,7 +175,7 @@ func exchange(tx *sql.Tx, h protocol.Heartbeat, ack *protocol.Receipt) error {
 	for rows.Next() {
 		c := protocol.Command{Identity: h.Identity}
 		var data string
-		if err = rows.Scan(&c.ID, &data, &c.ExpiresAt); err != nil {
+		if err = rows.Scan(&c.ID, &data, &c.TTL); err != nil {
 			return err
 		}
 		if err = json.Unmarshal([]byte(data), &c.Action); err != nil {
@@ -169,7 +192,18 @@ type commandView struct {
 	Created          int64
 }
 
-var outcomes = map[string]string{"success": "成功", "failed": "失败 · occtl 执行失败", "expired": "已过期", "changed": "拒绝 · 连接已变化", "query_failed": "失败 · 无法复核连接", "rejected": "拒绝 · 参数或时限无效", "unknown": "结果未知 · 请人工核对", "pending": "等待下发", "sent": "已下发 · 等待结果", "retired": "已失效 · 世代已退休"}
+var outcomes = map[string]string{
+	"success":      "成功",
+	"failed":       "失败 · occtl 执行失败",
+	"expired":      "已过期",
+	"changed":      "拒绝 · 连接已变化",
+	"query_failed": "失败 · 无法复核连接",
+	"rejected":     "拒绝 · 参数或时限无效",
+	"unknown":      "结果未知 · 请人工核对",
+	"pending":      "等待下发",
+	"sent":         "已下发 · 等待结果",
+	"retired":      "已失效 · 世代已退休",
+}
 
 func (p *page) operations(db *sql.DB, query url.Values) error {
 	for i := range p.Nodes {
@@ -185,7 +219,7 @@ func (p *page) operations(db *sql.DB, query url.Values) error {
 	if query.Has("offset") {
 		var err error
 		offset, err = strconv.Atoi(query.Get("offset"))
-		if err != nil || offset < 0 || offset%50 != 0 {
+		if err != nil || offset < 0 || offset > 1<<31 {
 			return badInput
 		}
 	}
@@ -200,7 +234,7 @@ func (p *page) operations(db *sql.DB, query url.Values) error {
 	}
 	defer rows.Close()
 	if offset > 0 {
-		p.Prev = fmt.Sprintf("?offset=%d", offset-50)
+		p.Prev = fmt.Sprintf("?offset=%d", max(0, offset-50))
 	}
 	for rows.Next() {
 		if len(p.Commands) == 50 {

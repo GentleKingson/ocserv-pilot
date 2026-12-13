@@ -24,6 +24,9 @@ func Open(path, role string, migrations embed.FS) (*sql.DB, error) {
 // OpenExisting 供服务账户诊断，禁止创建数据库或执行迁移。
 func OpenExisting(path string) (*sql.DB, error) { return connect(path, "rw") }
 
+// OpenReader 复用相同的连接设置，只读打开已迁移的 WAL 库。
+func OpenReader(path string) (*sql.DB, error) { return connect(path, "ro") }
+
 func connect(path, mode string) (*sql.DB, error) {
 	u := url.URL{Scheme: "file", Path: path}
 	u.RawQuery = "mode=" + mode + "&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(ON)"

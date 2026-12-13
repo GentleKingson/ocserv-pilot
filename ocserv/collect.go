@@ -28,10 +28,20 @@ func validDevice(s string) bool {
 	return len(s) > 0 && len(s) < 16 && s != "." && s != ".." && !strings.ContainsAny(s, "/:\x00 \t\n\v\f\r") && utf8.ValidString(s)
 }
 
-func ParseUsers(data []byte) ([]User, error) {
+var ErrPartialUsers = errors.New("已跳过未知连接状态")
+
+func decodeUsers(data []byte) ([]User, error) {
 	var rows []User
 	if !utf8.Valid(data) || json.Unmarshal(data, &rows) != nil || rows == nil {
 		return nil, errors.New("occtl 用户列表无效")
+	}
+	return rows, nil
+}
+
+func ParseUsers(data []byte) ([]User, error) {
+	rows, err := decodeUsers(data)
+	if err != nil {
+		return nil, err
 	}
 	online := rows[:0]
 	seen := make(map[int]bool)
@@ -45,11 +55,13 @@ func ParseUsers(data []byte) ([]User, error) {
 			}
 			seen[u.PID] = true
 			online = append(online, u)
+		case "":
+			return nil, errors.New("occtl 缺少连接状态")
 		default:
-			return nil, errors.New("occtl 连接状态未知")
+			err = ErrPartialUsers
 		}
 	}
-	return online, nil
+	return online, err
 }
 
 // Collect 只接受一个以 EOF 结束的动作名，绝不转发调用方提供的参数。
@@ -87,7 +99,8 @@ func Collect() error {
 		return err
 	}
 	if action == "users" {
-		users, err := ParseUsers(data)
+		// 仅输出声明的字段，保留状态供 Agent 判断快照是否完整。
+		users, err := decodeUsers(data)
 		if err != nil {
 			return err
 		}
@@ -101,10 +114,19 @@ func Collect() error {
 	return err
 }
 
+// 两个路径均由系统管理员控制，不使用调用方的 PATH。
+func OcctlPath() string {
+	const primary = "/usr/bin/occtl"
+	if _, err := os.Lstat(primary); errors.Is(err, os.ErrNotExist) {
+		return "/usr/sbin/occtl"
+	}
+	return primary
+}
+
 func occtl(parent context.Context, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "/usr/bin/occtl", args...)
+	cmd := exec.CommandContext(ctx, OcctlPath(), args...)
 	cmd.Dir = "/"
 	cmd.Env = []string{"PATH=/usr/bin:/bin", "LC_ALL=C", "HOME=/root"}
 	return cmd.Output()
