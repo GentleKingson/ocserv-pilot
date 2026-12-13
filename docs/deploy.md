@@ -41,13 +41,13 @@ sudo bash deploy/install.sh install server
 
 `database` 使用绝对路径。`listen` 只接受回环 IP 和非零端口。修改监听地址后，同步修改下方代理目标并重启中心。
 
-用中心服务账户在终端创建管理员。程序拒绝以 root 运行此命令。
+用中心服务账户在终端初始化管理员密码。程序拒绝以 root 运行此命令。
 
 ```sh
 sudo -u ocservpilot-server /usr/local/bin/ocservpilot admin reset-password
 ```
 
-按提示设置账号并输入两次密码，输入时密码隐藏。以后执行同一命令可重置密码并撤销全部旧登录。
+按提示输入两次管理员密码，终端会隐藏输入。登录时只需密码。以后执行同一命令可重置密码并撤销全部旧登录。
 
 ### 配置 HTTPS 反向代理
 
@@ -62,7 +62,6 @@ pilot.example.com {
     request_body {
         max_size 4194304
     }
-    header Cache-Control "no-store"
     reverse_proxy 127.0.0.1:8080
 }
 ```
@@ -90,7 +89,6 @@ server {
         proxy_set_header Authorization $http_authorization;
         proxy_set_header Cookie $http_cookie;
         proxy_cache off;
-        add_header Cache-Control "no-store" always;
     }
 }
 ```
@@ -265,7 +263,7 @@ sudo journalctl -u ocservpilot-agent -n 50 --no-pager
    date -Is
    sudo -u ocservpilot bash <<'CHECK'
    probe() {
-       sudo -n "$@" <<<users >/dev/null &
+       sudo -n "$@" <<<users >/dev/null 2>&1 &
        pid=$!
        wait "$pid"
        printf 'pid=%s exit=%s\n' "$pid" "$?"
