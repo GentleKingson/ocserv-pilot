@@ -39,7 +39,7 @@ async function capture(name) {
   await browser.evaluate(async page => {
     const all = selector => document.querySelectorAll(selector);
     document.querySelector('#live')?.removeAttribute('id');
-    all('details, dialog, .snapshot, input[type=hidden]').forEach(e => e.remove());
+    all('details, dialog, .audit, .snapshot, input[type=hidden]').forEach(e => e.remove());
     all('select[name=node] option').forEach(e => { if (e.value) e.textContent = 'node-1'; });
     all('input[name=user]').forEach(e => { if (e.value) e.value = 'user-2'; });
     all('.bans .node').forEach(e => e.textContent = 'node-1');
@@ -235,12 +235,21 @@ async function run() {
       const samples = [];
       for (const { cells: c } of document.querySelectorAll('tbody tr')) {
         if (c.length !== 7 || c[5].innerText.includes('—')) continue;
-        const base = /基线 (\d+) \/ (\d+)$/.exec(c[6].querySelector('details').textContent);
+        const toggle = c[6].querySelector('.expand');
+        const detail = document.getElementById(toggle.getAttribute('aria-controls'));
+        const height = c[6].parentElement.offsetHeight;
+        toggle.click();
+        const expanded = !detail.hidden && detail.cells[0].colSpan === c.length &&
+          toggle.getAttribute('aria-expanded') === 'true' && c[6].parentElement.offsetHeight === height;
+        toggle.click();
+        if (!expanded || !detail.hidden || toggle.getAttribute('aria-expanded') !== 'false') return null;
+        const base = /基线 (\d+) \/ (\d+)$/.exec(detail.textContent);
         const pair = i => [...c[i].querySelectorAll('span')].map(s => Number(/^(-?\d+) B$/.exec(s.title)?.[1]));
         samples.push({ base: base.slice(1).map(Number), counted: pair(3), final: pair(4), diff: pair(5) });
       }
       return samples;
     });
+    requireThat(rows !== null);
     requireThat(rows.length, 'UNVERIFIED');
     e.samples = rows;
     requireThat(rows.every(r => Object.values(r).every(v => v.length === 2 && v.every(Number.isSafeInteger)) &&

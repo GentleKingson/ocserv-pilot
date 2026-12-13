@@ -10,7 +10,7 @@
 {{if .Group}}
 <section class="trend">
 <div class="row"><h2>流量趋势 <small>按覆盖查询范围的完整 UTC 小时统计</small></h2><div class="ranges"><button data-hours="24">最近 24 小时</button><button data-hours="168">最近 7 天</button><button data-hours="720">最近 30 天</button></div></div>
-{{$total:=.PeriodTotal}}{{with $total}}<div class="metrics"><div>总流量<b>{{size .Total}}</b></div><div class="up">↑ 上传<b>{{size .Up}}</b></div><div class="down">↓ 下载<b>{{size .Down}}</b></div></div>
+{{$total:=.PeriodTotal}}{{with $total}}<div class="metrics"><div>总流量<b>{{size .Total}}</b></div><div><span class="legend"><span class="up">上传</span></span><b>{{size .Up}}</b></div><div><span class="legend"><span class="down">下载</span></span><b>{{size .Down}}</b></div></div>
 <div class="plot"><canvas data-group="{{$.Group}}" data-values="{{$.TrendJSON}}" aria-label="所选范围上传与下载"></canvas></div>
 {{else}}<p class="empty">该范围内没有流量记录</p>{{end}}</section>
 <div class="columns"><section><h2>分时流量</h2><div class="scroll"><table><thead><tr><th>时间 · UTC</th><th>上传</th><th>下载</th><th>合计</th></tr></thead>
@@ -21,11 +21,14 @@
 </tr>{{else}}<tr><td colspan="5" class="empty">该范围内没有流量记录</td></tr>{{end}}</tbody></table></div></section></div>
 {{else}}<section><div class="row"><h2>已结束会话 <small>保留 30 天 · 按断线时间查询</small></h2><small>悬停查看精确字节　<span class="up">↑ 上传在上</span>　<span class="down">↓ 下载在下</span></small></div>
 <div class="scroll"><table class="audits"><thead><tr><th>节点 / 用户</th><th>开始 / 结束</th><th>来源 IP / VPN IP</th><th>累计</th><th>最终</th><th>差额</th><th>结算原因</th></tr></thead><tbody>
-{{range .Audits}}<tr><td>{{.Name}}<br>{{.Username}}</td><td>{{with .StartedAt}}{{stamp .}}{{else}}—{{end}}<br>{{stamp .EndedAt}}</td><td>{{or .RemoteIP "—"}}<br>{{if or .IPv4 .IPv6}}{{.IPv4}} {{.IPv6}}{{else}}—{{end}}</td>
+{{range $i, $audit := .Audits}}<tr><td>{{.Name}}<br>{{.Username}}</td><td>{{with .StartedAt}}{{stamp .}}{{else}}—{{end}}<br>{{stamp .EndedAt}}</td><td>{{or .RemoteIP "—"}}<br>{{if or .IPv4 .IPv6}}{{.IPv4}} {{.IPv6}}{{else}}—{{end}}</td>
 <td><span class="up" title="{{.CountedUp}} B">{{size .CountedUp}}</span><br><span class="down" title="{{.CountedDown}} B">{{size .CountedDown}}</span></td>
 <td>{{with .FinalUp}}<span class="up" title="{{.}} B">{{size .}}</span>{{else}}—{{end}}<br>{{with .FinalDown}}<span class="down" title="{{.}} B">{{size .}}</span>{{else}}—{{end}}</td>
 <td>{{with .DiffUp}}<span class="up" title="{{.}} B">{{size .}}</span>{{else}}—{{end}}<br>{{with .DiffDown}}<span class="down" title="{{.}} B">{{size .}}</span>{{else}}—{{end}}</td>
-<td><span title="{{.Reason}}">{{reason .Reason}}</span> {{if .Incomplete}}<span class="tag partial">数据不完整</span>{{end}}{{if .CounterReset}}<span class="tag partial">计数重置</span>{{end}}{{if .Mismatch}}<span class="tag danger">差额异常</span>{{end}}<details class="audit"><summary>连接详情</summary><div>PID {{.PID}} · {{.Device}}<br>世代 {{.Epoch}}<br>会话 {{.SessionID}}<br>字节数（上传 / 下载）<br>累计 {{.CountedUp}} / {{.CountedDown}}<br>最终 {{or .FinalUp "—"}} / {{or .FinalDown "—"}}<br>差额 {{or .DiffUp "—"}} / {{or .DiffDown "—"}}<br>基线 {{.BaseUp}} / {{.BaseDown}}</div></details></td></tr>
+<td><span title="{{.Reason}}">{{reason .Reason}}</span> {{if .Incomplete}}<span class="tag partial">数据不完整</span>{{end}}{{if .CounterReset}}<span class="tag partial">计数重置</span>{{end}}{{if .Mismatch}}<span class="tag danger">差额异常</span>{{end}}<button type="button" class="plain expand" aria-expanded="false" aria-controls="audit-{{$i}}">连接详情</button></td></tr>
+<tr class="audit" id="audit-{{$i}}" hidden><td colspan="7"><div class="audit-detail">
+<div><span>连接信息</span>PID {{.PID}} · {{.Device}}<br>世代 {{.Epoch}}<br>会话 {{.SessionID}}</div>
+<div><span>字节数（上传 / 下载）</span>累计 {{.CountedUp}} / {{.CountedDown}}<br>最终 {{or .FinalUp "—"}} / {{or .FinalDown "—"}}<br>差额 {{or .DiffUp "—"}} / {{or .DiffDown "—"}}<br>基线 {{.BaseUp}} / {{.BaseDown}}</div></div></td></tr>
 {{else}}<tr><td colspan="7" class="empty">暂无已结束会话</td></tr>{{end}}</tbody></table></div>
 {{if .Prev}}<a href="{{.Prev}}">上一页</a>{{end}} {{if .Next}}<a href="{{.Next}}">下一页</a>{{end}}</section>{{end}}{{end}}
 {{define "bytes"}}<td class="up" title="{{.Up}} B">{{size .Up}}</td><td class="down" title="{{.Down}} B">{{size .Down}}</td><td title="{{.Total}} B">{{size .Total}}</td>{{end}}

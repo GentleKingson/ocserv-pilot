@@ -34,13 +34,14 @@ function draw() {
   const dataset = (label, field, color) => ({
     label,
     borderColor: color,
-    backgroundColor: color + "0e",
+    backgroundColor: color + "0a",
     pointBackgroundColor: color,
     fill: true,
     tension: 0,
     spanGaps: false,
     borderWidth: 2,
-    pointRadius: 0,
+    // Keep isolated samples visible even when adjacent buckets are absent.
+    pointRadius: ({ dataIndex: i }) => !values[i - 1] && !values[i + 1] ? 2 : 0,
     pointHoverRadius: 4,
     data: values.map((v) => v?.[field] ?? null),
   });
@@ -54,28 +55,36 @@ function draw() {
   };
   const max = values.reduce((n, v) => Math.max(n, v?.Up ?? 0, v?.Down ?? 0), 0);
   const unit = 1024 ** Math.max(0, Math.floor(Math.log2(max || 1) / 10));
-  const step = Math.ceil(max / unit / 5) * unit;
+  // Allow quarter-unit ticks near a unit boundary without fractional bytes.
+  const quantum = Math.max(1, unit / 4);
+  const step = Math.ceil(max / quantum / 5) * quantum;
   chart = new Chart(canvas, {
     type: "line",
     data: {
       labels,
       datasets: [
-        dataset("上传", "Up", css.getPropertyValue("--orange").trim()),
-        dataset("下载", "Down", css.getPropertyValue("--blue").trim()),
+        dataset("上传", "Up", css.getPropertyValue("--chart-up").trim()),
+        dataset("下载", "Down", css.getPropertyValue("--chart-down").trim()),
       ],
     },
     options: {
       animation: false,
+      color: css.getPropertyValue("--muted").trim(),
+      font: { family: getComputedStyle(canvas).fontFamily },
+      layout: { padding: { top: 6, right: 8 } },
       maintainAspectRatio: false,
       interaction: { mode: "index", intersect: false },
       plugins: {
         legend: { display: false },
         tooltip: {
+          usePointStyle: true,
+          padding: 10,
           callbacks: { label: (c) => c.dataset.label + " " + size(c.raw) },
         },
       },
       scales: {
         x: {
+          border: { display: false },
           grid: { display: false },
           ticks: { maxRotation: 0, maxTicksLimit: 8, callback(i) {
             return group === "hour" ? labels[i].slice(values.length > 24 ? 5 : -5) : labels[i];
@@ -83,8 +92,9 @@ function draw() {
         },
         y: {
           beginAtZero: true,
-          ticks: { stepSize: step || 1, maxTicksLimit: 6, callback: size },
-          grid: { color: "#edf0f4" },
+          border: { display: false },
+          ticks: { padding: 8, stepSize: step || 1, maxTicksLimit: 6, callback: size },
+          grid: { color: "rgba(0,0,0,0.07)" },
         },
       },
     },
