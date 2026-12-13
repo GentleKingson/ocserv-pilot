@@ -6,58 +6,85 @@ function draw() {
   const canvas = $("canvas");
   if (!canvas) return;
   const buckets = JSON.parse(canvas.dataset.values);
-  const group = canvas.dataset.group;
-  const labels = [], values = [];
-  if (group) {
-    // Periods is newest first. Break the line at gaps without allocating
-    // one entry per missing hour for unbounded date ranges.
-    const suffix = { hour: ":00Z", day: "T00:00Z", month: "-01T00:00Z" };
-    let next;
-    for (const bucket of buckets.reverse()) {
-      const date = new Date(bucket.Label.replace(" ", "T") + suffix[group]);
-      if (next && date.getTime() !== next) {
-        labels.push("…");
-        values.push(null);
-      }
-      labels.push(bucket.Label);
-      values.push(bucket);
-      next = group === "month" ? date.setUTCMonth(date.getUTCMonth() + 1) :
-        date.setUTCHours(date.getUTCHours() + (group === "day" ? 24 : 1));
-    }
-  } else {
-    buckets.forEach((bucket, i) => {
-      labels.push(String((Number(canvas.dataset.hour) + i + 1) % 24).padStart(2, "0") + ":00");
-      values.push(bucket);
-    });
+  if (!buckets.some(Boolean)) {
+    const empty = document.createElement("p");
+    empty.className = "empty";
+    empty.textContent = "最近 24 小时没有流量记录";
+    canvas.replaceWith(empty);
+    chart = null;
+    return;
   }
+  const group = canvas.dataset.group;
+  const hour = 3600000;
+  const period = group || "hour";
+  const format = ms => new Date(ms).toISOString().slice(0, { hour: 16, day: 10, month: 7 }[period]).replace("T", " ");
+  const timestamp = label => Date.parse(label.replace(" ", "T") +
+    { hour: ":00Z", day: "T00:00Z", month: "-01T00:00Z" }[period]);
+  const floor = ms => period === "hour" ? Math.floor(ms / hour) * hour : timestamp(format(ms));
+  const end = Number($("#time").dataset.now) * 1000;
+  const start = group ? floor(Date.parse(canvas.dataset.from + "Z")) : floor(end) - 23 * hour;
+  const last = group ? floor(Date.parse(canvas.dataset.to + "Z") - 1) : floor(end);
+  const advance = at => {
+    if (period !== "month") return at + (period === "day" ? 24 : 1) * hour;
+    const date = new Date(at);
+    return date.setUTCMonth(date.getUTCMonth() + 1);
+  };
+  const values = [], times = [];
+  // One null breaks a line of any duration. Coordinates retain elapsed UTC time.
+  let next = start;
+  for (const bucket of group ? buckets.reverse() : buckets) {
+    const at = group ? timestamp(bucket.Label) : next;
+    if (at > next) {
+      times.push(next);
+      values.push(null);
+    }
+    times.push(at);
+    values.push(bucket);
+    next = advance(at);
+  }
+  const labels = times.map(format);
+  const single = start === last;
+  const half = (advance(start) - start) / 2;
+  const tick = ms => {
+    const label = format(ms);
+    if (last - start >= 365 * 24 * hour) return label;
+    if (period === "hour" && last - start < 24 * hour) return label.slice(11);
+    return period === "month" ? label : label.slice(5);
+  };
   const css = getComputedStyle(document.documentElement);
   const dataset = (label, field, color) => ({
     label,
     borderColor: color,
-    backgroundColor: color + "0a",
+    backgroundColor: color,
+    borderDash: field === "Up" ? [5, 3] : [],
     pointBackgroundColor: color,
-    fill: true,
+    fill: false,
     tension: 0,
     spanGaps: false,
     borderWidth: 2,
     // Keep isolated samples visible even when adjacent buckets are absent.
-    pointRadius: ({ dataIndex: i }) => !values[i - 1] && !values[i + 1] ? 2 : 0,
+    pointRadius: ({ dataIndex: i }) => values[i]?.[field] === 0 || (!values[i - 1] && !values[i + 1]) ? 3 : 0,
     pointHoverRadius: 4,
-    data: values.map((v) => v?.[field] ?? null),
+    data: values.map((v, i) => group ? { x: times[i], y: v?.[field] ?? null } : v?.[field] ?? null),
   });
-  const size = (n) => {
-    const i = n > 0 ? Math.max(0, Math.floor(Math.log2(n) / 10)) : 0;
-    return (
-      +(n / 1024 ** i).toFixed(2) +
-      " " +
-      ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"][i]
-    );
-  };
+  const magnitude = n => Math.max(0, Math.floor(Math.log2(n || 1) / 10));
+  const size = (n, i = magnitude(n)) =>
+    +(n / 1024 ** i).toFixed(2) + " " + ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"][i];
   const max = values.reduce((n, v) => Math.max(n, v?.Up ?? 0, v?.Down ?? 0), 0);
-  const unit = 1024 ** Math.max(0, Math.floor(Math.log2(max || 1) / 10));
+  const scaleIndex = magnitude(max);
+  const unit = 1024 ** scaleIndex;
   // Allow quarter-unit ticks near a unit boundary without fractional bytes.
   const quantum = Math.max(1, unit / 4);
   const step = Math.ceil(max / quantum / 5) * quantum;
+  // Never snap across a missing bucket to an unrelated measurement.
+  Chart.Interaction.modes.bucket = (chart, event, options) => {
+    const items = Chart.Interaction.modes.index(chart, event, options);
+    if (!items.length) return items;
+    const x = chart.scales.x.getValueForPixel(event.x);
+    const at = group ? x : start + x * hour;
+    const radius = period === "month" ? 16 * 24 * hour : period === "day" ? 12 * hour : hour / 2;
+    return Math.abs(times[items[0].index] - at) <= radius ? items : [];
+  };
   chart = new Chart(canvas, {
     type: "line",
     data: {
@@ -73,27 +100,41 @@ function draw() {
       font: { family: getComputedStyle(canvas).fontFamily },
       layout: { padding: { top: 6, right: 8 } },
       maintainAspectRatio: false,
-      interaction: { mode: "index", intersect: false },
+      interaction: { mode: "bucket", axis: "x", intersect: false },
       plugins: {
         legend: { display: false },
         tooltip: {
           usePointStyle: true,
-          padding: 10,
-          callbacks: { label: (c) => c.dataset.label + " " + size(c.raw) },
+          padding: 12, cornerRadius: 6, bodySpacing: 6, boxPadding: 5,
+          callbacks: {
+            title: items => labels[items[0].dataIndex] + " UTC",
+            label: c => c.dataset.label + "  " + size(c.parsed.y),
+          },
         },
       },
       scales: {
         x: {
           border: { display: false },
           grid: { display: false },
-          ticks: { maxRotation: 0, maxTicksLimit: 8, callback(i) {
-            return group === "hour" ? labels[i].slice(values.length > 24 ? 5 : -5) : labels[i];
-          } },
+          type: group ? "linear" : "category",
+          min: group ? start - (single ? half : 0) : 0,
+          max: group ? last + (single ? half : 0) : 23,
+          afterBuildTicks(scale) {
+            if (!group) return;
+            const count = Math.min(7, Math.max(1, Math.floor(scale.width / (period === "hour" ? 132 : 90))));
+            const ticks = new Set([start]);
+            for (let i = 1; i < count; i++) ticks.add(floor(start + (last - start) * i / count));
+            ticks.add(last);
+            scale.ticks = [...ticks].map(value => ({ value }));
+          },
+          ticks: { maxRotation: 0, padding: 8, maxTicksLimit: 8,
+            callback: i => tick(group ? i : times[i]) },
         },
         y: {
           beginAtZero: true,
+          suggestedMax: max || 1,
           border: { display: false },
-          ticks: { padding: 8, stepSize: step || 1, maxTicksLimit: 6, callback: size },
+          ticks: { padding: 8, stepSize: step || 1, maxTicksLimit: 6, callback: n => size(n, scaleIndex) },
           grid: { color: "rgba(0,0,0,0.07)" },
         },
       },
@@ -169,18 +210,48 @@ function expand(button, open) {
   button.ownerDocument.getElementById(button.getAttribute("aria-controls")).hidden = !open;
 }
 
+let feedbackTimer;
+function feedback(message) {
+  clearTimeout(feedbackTimer);
+  $("#feedback").textContent = message;
+  feedbackTimer = setTimeout(() => { $("#feedback").textContent = ""; }, 3000);
+}
+
 async function copyCommand(button) {
   const code = button.querySelector("code");
-  const short = button.dataset.id.slice(0, 8) + "…";
   try {
     await navigator.clipboard.writeText(button.dataset.id);
-    code.textContent = "已复制";
-    setTimeout(() => { code.textContent = short; }, 1500);
+    feedback("已复制完整命令 ID");
   } catch {
+    feedback("复制失败，请手动复制完整命令 ID");
     code.textContent = button.dataset.id;
     window.getSelection().selectAllChildren(code);
   }
 }
+
+function positionMenu() {
+  const menu = $(".menu[open]");
+  if (!menu) return;
+  const rect = menu.querySelector("summary").getBoundingClientRect();
+  const form = menu.querySelector("form");
+  const bounds = menu.closest(".scroll").getBoundingClientRect();
+  if (rect.bottom < Math.max(0, bounds.top) || rect.top > Math.min(innerHeight, bounds.bottom)) {
+    menu.open = false;
+    return;
+  }
+  form.style.left = Math.max(8, rect.right - form.offsetWidth) + "px";
+  form.style.top = (rect.bottom + form.offsetHeight + 8 < innerHeight ?
+    rect.bottom + 4 : rect.top - form.offsetHeight - 4) + "px";
+}
+window.addEventListener("resize", positionMenu);
+document.addEventListener("scroll", positionMenu, true);
+document.addEventListener("toggle", e => {
+  if (e.target.matches(".menu[open]")) positionMenu();
+}, true);
+document.addEventListener("focusin", e => {
+  const menu = $(".menu[open]");
+  if (menu && !menu.contains(e.target) && !submitting) menu.open = false;
+});
 
 document.addEventListener("click", e => {
   const copy = e.target.closest(".copy");
@@ -227,15 +298,18 @@ async function refresh() {
     if (res.redirected) return location.replace("/login");
     if (!res.ok) throw Error();
     const doc = new DOMParser().parseFromString(await res.text(), "text/html");
-    if (busy()) return;
+    if (document.hidden || busy()) return;
     const live = $("#live"), next = doc.querySelector("#live");
+    if (!next || !doc.querySelector("#time")) throw Error();
     const focus = document.activeElement;
     const sortIndex = focus.matches(".sort") ? focus.parentElement.cellIndex : -1;
     const detail = focus.closest("details[id]");
     const action = focus.closest('form[action="/operations"], .epoch form');
     const keyed = focus.matches(".expand,.copy") ? focus.id : "";
-    const scroller = focus.matches(".scroll") && live.contains(focus);
-    if (live.contains(focus) && sortIndex < 0 && !detail && !action && !keyed && !scroller) return;
+    const session = focus.closest("tr")?.querySelector(".menu")?.id;
+    const links = root => [...root.querySelectorAll("a")].filter(a =>
+      a.href === focus.href && a.closest("tr")?.querySelector(".menu")?.id === session);
+    const linkIndex = focus.matches("a") && live.contains(focus) ? links(live).indexOf(focus) : -1;
     const x = scrollX, y = scrollY;
     const offsets = [...live.querySelectorAll(".scroll")].map(el => [el.scrollLeft, el.scrollTop, el === focus]);
     for (const open of live.querySelectorAll('.expand[aria-expanded="true"]')) {
@@ -245,14 +319,16 @@ async function refresh() {
     if (search) {
       const select = search.elements.node;
       const options = doc.querySelector("#search select");
-      if (options.length !== select.length && focus !== select) {
-        options.value = select.value;
+      if (!select.isEqualNode(options)) {
+        const selected = select.value;
         select.replaceChildren(...options.children);
+        select.value = selected;
+        if (select.selectedIndex < 0) select.selectedIndex = 0;
       }
     }
     chart?.destroy();
     live.replaceWith(next);
-    $("#time").textContent = doc.querySelector("#time").textContent;
+    $("#time").replaceWith(doc.querySelector("#time"));
     connections();
     draw();
     next.querySelectorAll(".scroll").forEach((el, i) => {
@@ -260,6 +336,7 @@ async function refresh() {
       el.scrollTo(left, top);
       if (focused) el.focus({ preventScroll: true });
     });
+    if (linkIndex >= 0) links(next)[linkIndex]?.focus({ preventScroll: true });
     if (keyed) document.getElementById(keyed)?.focus({ preventScroll: true });
     if (sortIndex >= 0) next.querySelectorAll(".sort")[sortIndex].focus({preventScroll:true});
     if (detail && focus.matches("summary")) {
@@ -272,6 +349,7 @@ async function refresh() {
     }
     scrollTo(x, y);
   } catch {
+    $("#time").classList.add("warn");
     $("#time").textContent = "刷新失败，当前数据已陈旧";
   } finally {
     refreshing = false;
@@ -295,8 +373,10 @@ token?.addEventListener("close", () => {
   token.querySelector("pre").textContent = "";
   refresh();
 });
-async function confirmAction(message) {
+async function confirmAction(button, message) {
   const dialog = $("#confirm");
+  dialog.querySelector("h2").textContent = "确认" + button.textContent;
+  dialog.querySelector("[value=ok]").textContent = button.textContent;
   dialog.querySelector("p").textContent = message;
   dialog.returnValue = "";
   dialog.showModal();
@@ -319,8 +399,8 @@ document.addEventListener("submit", async event => {
   submitting = true;
   try {
     if (operations) {
-      if (!button.dataset.confirm || !await confirmAction(
-        `节点 #${data.get("id")}：确认${button.dataset.confirm}？指令将异步下发。`)) return;
+      if (!button.dataset.confirm || !await confirmAction(button,
+        `节点 #${data.get("id")}：确认${button.dataset.confirm}？指令将在 60 秒内有效，请在命令记录核对结果。`)) return;
       const action = document.createElement("input");
       action.type = "hidden";
       action.name = "action";
@@ -330,7 +410,7 @@ document.addEventListener("submit", async event => {
       action.remove();
       return;
     }
-    if (warning && !await confirmAction(`节点 #${data.get("id")}：${warning}继续操作？`)) return;
+    if (warning && !await confirmAction(button, `节点 #${data.get("id")}${data.has("epoch") ? " · 新世代 " + data.get("epoch") : ""}：${warning}`)) return;
     if (register.open) register.querySelector(".secondary").disabled = true;
     button.disabled = true;
     $("#error").textContent = "";
@@ -342,6 +422,8 @@ document.addEventListener("submit", async event => {
     if (text) {
       token.querySelector("pre").textContent = text;
       token.showModal();
+    } else {
+      feedback(`节点 #${data.get("id")} 已完成${button.textContent}`);
     }
   } catch {
     if (register?.open) register.close();

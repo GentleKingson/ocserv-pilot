@@ -22,20 +22,20 @@ body {
   margin: 0 0 0 var(--sidebar);
   background: var(--paper);
   color: var(--ink);
-  font: 14px/20px system-ui, sans-serif;
+  font: 14px/20px system-ui, "Noto Sans CJK SC", sans-serif;
   font-variant-numeric: tabular-nums;
 }
 h1,h2,p { margin: 0 }
 h1 { font-size: 24px; line-height: 32px; font-weight: 600 }
 h2 { font-size: 16px; font-weight: 600; overflow-wrap: anywhere }
-small,nav small { color: var(--muted); font-size: 14px; font-weight: 400 }
+small { color: var(--muted); font-size: 13px; font-weight: 400 }
 h2 small { margin-left: 10px }
 a,summary,.plain { color: var(--link); text-decoration: none; text-underline-offset: 3px; cursor: pointer }
 td a { text-decoration: underline; text-decoration-color: #bbb; text-underline-offset: 3px }
 a:hover,summary:hover,.plain:hover { text-decoration: underline }
 .icon {
-  width: 18px;
-  height: 18px;
+  width: 16px;
+  height: 16px;
   fill: none;
   stroke: currentColor;
   stroke-width: 1.7;
@@ -55,7 +55,7 @@ aside {
 strong,nav a,header,header span,header form,.row,.sync,button,.notice,.metrics span,.legend,footer {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
 }
 strong { font-size: 18px; font-weight: 600 }
 aside strong { height: 60px; padding: 0 20px; border-bottom: var(--line) }
@@ -69,7 +69,7 @@ nav a {
   border-radius: var(--radius);
 }
 nav a:hover { background: #ededee; text-decoration: none }
-nav [aria-current] { color: var(--ink); background: var(--selected); font-weight: 500 }
+nav [aria-current] { color: var(--ink); background: var(--selected); font-weight: 600 }
 header,.row { justify-content: space-between }
 header {
   height: 60px;
@@ -89,8 +89,8 @@ section,dialog,input,select,button {
   background: var(--paper);
   min-width: 0;
 }
-section,dialog { border-radius: 10px }
-section > .row,section > h2 { padding: 15px 20px }
+section,dialog { border-radius: 10px; box-shadow: 0 1px 2px #00000008 }
+section > .row,section > h2 { padding: 12px 20px }
 button,input,select { font: inherit; color: inherit; border-color: var(--control); height: 32px; padding: 0 10px }
 button {
   padding: 0 16px;
@@ -109,13 +109,13 @@ button:disabled { cursor: progress; opacity: .6 }
 .plain,.sort,.plain:hover,.sort:hover { background: none; border: none; height: auto; padding: 0 }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px }
 .filters { display: flex; align-items: end; flex-wrap: wrap; gap: 12px; padding: 0 0 6px }
-label { display: grid; gap: 6px; font-weight: 500; font-size: 14px; min-width: 0 }
+label { display: grid; gap: 6px; font-weight: 500; font-size: 13px; min-width: 0 }
 input:hover,select:hover { border-color: #a3a3a3 }
 .filters label { flex: 1 1 110px }
 .filters label:has([type=datetime-local]) { flex-basis: 215px }
 .filters label:has([name=group]) { flex: 0 0 82px }
 .filters a { padding: 6px 4px }
-input,select { font-weight: 400; width: 100% }
+input,select { font-size: 14px; font-weight: 400; width: 100% }
 .ranges { display: flex }
 .ranges button { border-radius: 0; margin-left: -1px }
 .ranges button:first-child { border-radius: var(--radius) 0 0 var(--radius) }
@@ -128,12 +128,12 @@ input,select { font-weight: 400; width: 100% }
 #confirm button[value=ok] { background: #b32424 }
 #confirm button[value=ok]:hover { background: #931919 }
 .notice a { white-space: nowrap; margin-left: auto }
-.metrics { display: flex; padding: 14px 0 }
-.metrics > * { flex: 1; padding: 0 22px; color: var(--muted); font-size: 14px }
+.metrics { display: flex; padding: 18px 0 }
+.metrics > * { flex: 1; padding: 0 20px; color: var(--muted); font-size: 13px }
 .metrics > * + * { border-left: var(--line) }
-.metrics a:hover span { color: var(--ink) }
-.metrics b,.totals b { display: block; font-size: 24px; line-height: 32px; color: var(--ink); font-weight: 500; margin-top: 4px }
-.metrics b small { font-size: 14px }
+.metrics a:hover { color: var(--ink); text-decoration: none; background: var(--rail) }
+.metrics b,.totals b { display: block; font-size: 24px; line-height: 32px; color: var(--ink); font-weight: 600; letter-spacing: -.025em; margin-top: 6px }
+.metrics b small,.totals b small { font-size: 14px; letter-spacing: normal }
 .summary,.columns { display: grid; grid-template-columns: minmax(0,1fr) minmax(285px,26%); gap: var(--gap); align-items: stretch }
 .columns { grid-template-columns: minmax(0, 46fr) minmax(0, 54fr); align-items: start }
 .totals { display: grid }
@@ -141,27 +141,48 @@ input,select { font-weight: 400; width: 100% }
 .totals h2 { color: var(--muted); font-size: 14px; font-weight: 500 }
 .totals div + div { border-top: var(--line) }
 .totals b { margin: 3px 0 6px }
-.plot { height: 218px; padding: 0 18px 12px; position: relative }
+.plot:has(.empty) { display: grid; place-items: center }
+.plot { min-width: 0; overflow: hidden; height: 226px; padding: 0 18px 12px; position: relative }
 .trend .metrics { border-top: var(--line); padding: 12px 0 }
 .trend b { font-size: 20px }
 .legend { color: var(--muted); gap: 18px }
 .legend > span { display: inline-block }
-.legend span:before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; vertical-align: 1px; margin-right: 6px }
-.legend .up:before { background: var(--chart-up) }
-.legend .down:before { background: var(--chart-down) }
+.legend span:before { content: ""; display: inline-block; width: 18px; vertical-align: 4px; margin-right: 6px }
+.legend .up:before { border-top: 2px dashed var(--chart-up) }
+.legend .down:before { border-top: 2px solid var(--chart-down) }
 .scroll { overflow: auto; max-height: 72vh; scroll-padding-top: 42px; border-radius: 0 0 10px 10px }
 table { width: 100%; border-collapse: collapse; font-size: 14px; text-align: left }
 th,td { padding: 12px 16px; overflow-wrap: anywhere }
-th { position: sticky; top: 0; z-index: 2; background: var(--paper); border-bottom: var(--line); font-weight: 600; white-space: nowrap; color: #424242 }
+th { position: sticky; top: 0; z-index: 2; background: var(--rail); box-shadow: inset 0 1px var(--border), inset 0 -1px var(--border); font-size: 13px; font-weight: 500; white-space: nowrap; color: #424242 }
 tbody tr + tr { border-top: 1px solid #f1f1f1 }
 tbody tr:hover { background: #fafafa }
-td small { font-size: 13px }
+td small { font-size: 12px }
+td a + small { display: block; line-height: 17px }
+code,pre,.address,#connections td:nth-child(2),#connections td:nth-child(3),.audits td:nth-child(3) {
+  font: 13px/20px ui-monospace, "Liberation Mono", monospace;
+}
+#feedback:empty { display: none }
+#feedback { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); z-index: 5; padding: 10px 16px; background: var(--ink); color: white; border-radius: var(--radius); width: max-content; max-width: 94% }
+#impact { line-height: 24px; color: #454545 }
+#connections td:is(:first-child,:nth-child(9)) { white-space: normal; min-width: 92px; max-width: 200px }
+.audits td:nth-child(2),.columns section:first-child td:first-child:not(.empty) { white-space: nowrap }
+.audits td { line-height: 22px }
+.audit-detail > div { min-width: 0 }
+.audit-detail > div + div { border-left: var(--line); padding-left: 20px; font: 13px/24px ui-monospace, "Liberation Mono", monospace }
+.audit-detail code { user-select: all }
+.audit-detail span { letter-spacing: .02em }
+.epoch code, .copy code { overflow-wrap: anywhere; white-space: normal }
+.snapshot { overflow-wrap: anywhere }
+#connections td:has(.menu[open]) { z-index: 3 }
+#connections td:last-child:not(.empty) { position: sticky; right: 0; background: white }
+#connections th:last-child { right: 0 }
+#connections :is(th,td):last-child:not(.empty) { border-left: var(--line) }
 .plain { font-weight: 400 }
 .empty { text-align: center; padding: 28px; color: var(--muted) }
 .tag {
   display: inline-flex;
   align-items: center;
-  font-size: 13px;
+  font-size: 12px;
   padding: 1px 8px;
   gap: 6px;
   background: #efefef;
@@ -182,7 +203,7 @@ td small { font-size: 13px }
 .copy { font-size: 14px; gap: 6px }
 .copy .icon { width: 15px; height: 15px }
 .copy code { user-select: all; min-width: 9ch; text-align: left }
-.epoch .action { display: flex; gap: 10px; align-items: center; margin-top: 10px }
+.epoch .action { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 10px }
 .snapshots > a { display: inline-block; margin: 0 18px 14px }
 .snapshot:not([hidden]) { display: inline-block; padding: 0 0 14px 18px; color: var(--muted); font-size: 12px }
 #connections :is(th,td) { padding: 11px 10px }
@@ -197,11 +218,10 @@ td small { font-size: 13px }
 [aria-sort=descending] .sort:after { content: "↓"; color: inherit }
 .menu summary { list-style: none; font-weight: 400; color: var(--muted); width: 34px; text-align: center; border-radius: 4px; padding: 3px }
 .menu summary:hover,.menu[open] summary { background: var(--selected); text-decoration: none }
-.menu button:hover { background: var(--rail) }
 .audits .expand { margin-top: 4px }
 .audit td { background: var(--rail); padding: 16px }
 .audit-detail { display: grid; grid-template-columns: 1.4fr 1fr; gap: 16px; line-height: 24px }
-.audit-detail span { display: block; color: var(--muted) }
+.audit-detail span { display: block; color: var(--muted); font: 500 13px/20px system-ui; margin-bottom: 6px }
 .bans td { padding-block: 7px }
 .bans .secondary { height: 28px }
 .bans .node { font-weight: 500 }
@@ -211,28 +231,24 @@ dialog h2 { font-size: 18px; margin-bottom: 12px }
 dialog p { overflow-wrap: anywhere }
 footer,dialog form[method=dialog]:not(:has(footer)) { margin-top: 22px; display: flex; justify-content: end }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px; background: var(--rail); border-radius: var(--radius) }
-.login { margin: 0; min-height: 100vh; display: grid; place-items: center; background: var(--rail) }
-.login section { width: min(410px,92%); padding: 36px }
+.login { grid-template-columns: minmax(0,1fr); margin: 0; min-height: 100vh; display: grid; place-items: center; background: var(--rail) }
+.login section { width: min(410px,92%); padding: clamp(20px,5vw,36px); box-shadow: 0 4px 20px #00000008 }
 .login h1 { font-size: 22px; margin: 28px 0 18px }
 .login button,.login input { width: 100%; height: 40px }
 .login form { display: grid; gap: 20px }
-/* Keep actions inside the scroll viewport, including on the last row. */
-.menu { position: relative; width: max-content }
+.menu { width: max-content }
 .menu[open] form {
-  background: white;
+  position: fixed;
+  display: grid;
+  z-index: 4;
+  background: var(--paper);
   border: var(--line);
-  position: absolute;
-  top: 50%;
-  right: 100%;
-  transform: translateY(-50%);
-  display: flex;
-  width: max-content;
-  padding: 3px;
-  border-radius: 9px;
-  z-index: 1;
+  border-radius: 8px;
+  padding: 4px;
+  box-shadow: 0 4px 16px #0002;
 }
-.menu button { width: auto; padding: 5px 10px }
-.menu button + button { border-left: var(--line) }
+.menu button { padding: 7px 12px; justify-content: start }
+.menu button:hover { background: var(--rail); text-decoration: none }
 .stale td,td.stale,td.address.stale + td { background: var(--rail); color: var(--muted) }
 .stale a { color: inherit; text-decoration: underline }
 .num, #connections :is(th,td):nth-child(n+4):nth-child(-n+8),
@@ -260,11 +276,9 @@ progress::-moz-progress-bar { background: var(--link) }
 .columns td,.columns th { padding: 9px 12px }
 .ranking td:not(.empty),.ranking th { padding-inline: 10px }
 .columns td:first-child:not(.empty) { min-width: 100px }
-.summary .plot { height: 198px }
-.overview ~ section td { padding-block: 10px }
+.summary .plot { height: 212px }
+.overview ~ section td { padding-block: 8px }
 .overview ~ section th { padding-block: 8px }
-.overview ~ section,dialog { border-radius: 10px }
-section > .row,.summary .row { padding-block: 12px }
 
 /* Keep a single scroll area on pages with one long table. */
 @media (min-width: 1051px) and (min-height: 680px) {
@@ -286,18 +300,24 @@ section > .row,.summary .row { padding-block: 12px }
   aside strong { padding: 0 14px }
   th,td { padding: 9px 12px }
   .metrics > * { padding: 0 15px }
-  .metrics b { font-size: 22px }
+  .metrics b { font-size: 21px }
   #connections :is(th,td) { padding: 10px 6px }
   .share { grid-template-columns: 48px 44px }
 }
+@media (max-width: 1230px) {
+  .columns { grid-template-columns: minmax(0,1fr) }
+}
 @media (max-width: 1050px) {
   .audit-detail { grid-template-columns: 1fr }
-  .summary,.columns { grid-template-columns: minmax(0,1fr) }
+  .audit-detail > div + div { border: none; padding: 0 }
+  .summary { grid-template-columns: minmax(0,1fr) }
   .totals { grid-template-columns: 1fr 1fr }
   .totals div + div { border-top: 0; border-left: var(--line) }
   .metrics { flex-wrap: wrap; row-gap: 14px }
   .metrics > * { min-width: 125px }
   .row,.sync,.notice { flex-wrap: wrap }
+  .sync { gap: 8px }
+  h2 small { display: block; margin: 4px 0 0 }
 }
 @media (max-width: 760px) {
   :root { --sidebar: 0px; --gutter: 14px; --gap: 12px }
@@ -308,6 +328,10 @@ section > .row,.summary .row { padding-block: 12px }
   header { height: 40px; justify-content: end }
   .totals { display: block }
   .totals div + div { border-left: 0; border-top: var(--line) }
-  td { min-width: 96px }
+  td:not(:last-child) { min-width: 96px }
+  .ranges { font-size: 12px }
+  .metrics > * { padding-inline: 12px }
+  .trend .row { padding-inline: 12px }
+  .sync small { flex-basis: 100% }
   .ranges button { padding: 0 6px }
 }

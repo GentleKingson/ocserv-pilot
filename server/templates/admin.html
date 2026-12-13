@@ -52,7 +52,7 @@
 {{if eq .Path "/"}}{{template "overview" .}}{{end}}
 {{if eq .Path "/online"}}{{template "online" .}}{{else if eq .Path "/operations"}}{{template "operations" .}}{{else}}{{template "nodes" .}}{{end}}
 </div>{{end}}</main>
-<dialog id="confirm"><form method="dialog"><h2>确认操作</h2><p></p><footer><button class="secondary" value="cancel" autofocus>取消</button><button value="ok">确认</button></footer></form></dialog>
+<p role="status" id="feedback"></p><dialog id="confirm" aria-labelledby="confirm-title" aria-describedby="impact"><form method="dialog"><h2 id="confirm-title">确认操作</h2><p id="impact"></p><footer><button class="secondary" value="cancel" autofocus>取消</button><button value="ok">确认</button></footer></form></dialog>
 </body></html>{{end}}
 
 {{define "overview"}}
@@ -60,18 +60,19 @@
 <a href="/nodes"><span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h18v7H3z M3 14h18v7H3z M7 6.5h1M7 17.5h1"/></svg> 在线节点</span><b>{{.Online}} <small>/ {{len .Nodes}}</small></b></a>
 <a href="/online"><span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M2 21q0-7 7-7t7 7 M17 4q6 3 0 7m1 4q4 1 4 6"/></svg> 在线用户</span><b>{{.Users}}</b></a>
 <a href="/online"><span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7 0l4-4a5 5 0 0 0-7-7l-2 2 M14 11a5 5 0 0 0-7 0l-4 4a5 5 0 0 0 7 7l2-2"/></svg> 连接数</span><b>{{.Connections}}</b></a>
-<div><span class="up"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21V3l-7 7m7-7 7 7"/></svg> 上传速率</span><b>{{if .ValidRates}}{{rate .Up}}/s{{else}}—{{end}}</b></div>
-<div><span class="down"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18l-7-7m7 7 7-7"/></svg> 下载速率</span><b>{{if .ValidRates}}{{rate .Down}}/s{{else}}—{{end}}</b></div>
+<div><span class="up"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21V3l-7 7m7-7 7 7"/></svg> 上传速率</span><b>{{if .ValidRates}}{{template "value" (printf "%s/s" (rate .Up))}}{{else}}—{{end}}</b></div>
+<div><span class="down"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18l-7-7m7 7 7-7"/></svg> 下载速率</span><b>{{if .ValidRates}}{{template "value" (printf "%s/s" (rate .Down))}}{{else}}—{{end}}</b></div>
 </section>
 {{if or .Incomplete (ne .ValidRates .Connections) (ne .Online (len .Nodes))}}
 <div class="notice"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 1 21h22ZM12 10v4m0 3v.5"/></svg> {{if ne .Online (len .Nodes)}}部分节点未在线。{{end}}{{if .Incomplete}}部分采集数据缺失。{{end}}实时合计仅含有效快照，{{.ValidRates}} / {{.Connections}} 条连接有可用速率。<a href="/nodes">查看节点</a></div>{{end}}
 <div class="summary"><section><div class="row"><h2>流量趋势 <small>最近 24 小时 · UTC · 空缺表示未上报</small></h2>{{template "legend"}}</div>
-<div class="plot"><canvas data-hour="{{.Now.Hour}}" data-values="{{.TrendJSON}}" aria-label="逐小时上传与下载"></canvas></div>
+<div class="plot"><canvas data-values="{{.TrendJSON}}" aria-label="逐小时上传与下载"></canvas></div>
 </section>
 <section class="totals"><div><h2>今日流量</h2>{{template "total" .Today}}</div><div><h2>本月流量</h2>{{template "total" .Month}}</div></section></div>
 {{end}}
 {{define "legend"}}<span class="legend"><span class="up">上传</span><span class="down">下载</span></span>{{end}}
-{{define "total"}}{{with .}}<b>{{size .Total}}</b><span class="up">↑ {{size .Up}}</span>　<span class="down">↓ {{size .Down}}</span>{{else}}<b>暂无数据</b>{{end}}{{end}}
+{{define "value"}}{{with parts .}}{{index . 0}} <small>{{index . 1}}</small>{{end}}{{end}}
+{{define "total"}}{{with .}}<b>{{template "value" (size .Total)}}</b><span class="up">↑ {{size .Up}}</span>　<span class="down">↓ {{size .Down}}</span>{{else}}<b>暂无数据</b>{{end}}{{end}}
 
 {{define "nodes"}}<section><div class="row"><h2>{{if eq .Path "/"}}节点健康{{else}}已注册节点{{end}} <small>{{len .Nodes}} 个节点</small></h2>{{if eq .Path "/"}}<a href="/nodes">管理节点 →</a>{{end}}</div>
 <div class="scroll"><table><thead><tr>
@@ -84,7 +85,7 @@
 <td><a href="/traffic?node={{.ID}}">{{.Name}}</a> <small>#{{.ID}}</small></td>
 <td>{{template "state" .}}</td>
 {{if eq $.Path "/"}}<td class="num">{{if .Fresh}}{{len .Online}}{{else}}—{{end}}</td>{{end}}
-<td>{{or .Version "—"}}</td>
+<td><code>{{or .Version "—"}}</code></td>
 <td>{{with .Last}}<time title="{{stamp .}} UTC">{{relative $.Now .}}</time>{{else}}—{{end}}</td>
 <td class="num">{{with .Clock}}{{if .Warning}}<span class="warn">时钟偏差过大</span> {{end}}{{printf "%+.2f s" .Offset}}{{else}}—{{end}}</td>
 {{if eq $.Path "/nodes"}}
@@ -110,7 +111,7 @@
 <th><button class="sort">用户名</button></th><th><button class="sort">来源 IP</button></th><th><button class="sort">VPN IP</button></th><th><button class="sort">时长</button></th><th><button class="sort">累计上传</button></th><th><button class="sort">累计下载</button></th><th><button class="sort">上传速率</button></th><th><button class="sort">下载速率</button></th><th><button class="sort">节点</button></th><th>操作</th></tr></thead><tbody>
 {{range .Nodes}}{{$node:=.}}{{range .Online}}
 <tr {{if not $node.Fresh}}class="stale"{{end}} data-node="{{$node.ID}}" data-user="{{.Username}}"><td><a href="/traffic?node={{$node.ID}}&user={{.Username}}">{{.Username}}</a> <small>#{{.PID}}</small></td>
-<td>{{or .RemoteIP "—"}}</td><td>{{if or .IPv4 .IPv6}}{{.IPv4}} {{.IPv6}}{{else}}—{{end}}</td>
+<td>{{or .RemoteIP "—"}}</td><td>{{if or .IPv4 .IPv6}}{{.IPv4}}{{if and .IPv4 .IPv6}}<br>{{end}}{{.IPv6}}{{else}}—{{end}}</td>
 <td {{if $node.Fresh}}data-value="{{elapsed $node.NodeTime .ConnectedAt}}"{{end}}>{{if $node.Fresh}}{{duration $node.NodeTime .ConnectedAt}}{{else}}—{{end}}</td>
 {{if and $node.Fresh .CountedUp}}<td class="up" title="{{.CountedUp}} B">{{size .CountedUp}}</td><td class="down" title="{{.CountedDown}} B">{{size .CountedDown}}</td>{{else}}<td>—</td><td>—</td>{{end}}
 {{if and $node.Fresh .RateValid}}<td data-value="{{.UpRate}}" class="up">{{rate .UpRate}}/s</td><td data-value="{{.DownRate}}" class="down">{{rate .DownRate}}/s</td>{{else}}<td>—</td><td>—</td>{{end}}

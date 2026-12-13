@@ -189,6 +189,21 @@ async function run() {
       return ok && bytes.every((v, i) => !i || bytes[i-1] >= v);
     });
     requireThat(e.filtered);
+    e.refreshState = await evaluate(async () => {
+      const node = document.querySelector('#search').elements.node;
+      const name = node.options[1].text;
+      node.options[1].text = 'outdated';
+      node.selectedIndex = 1;
+      const id = node.value;
+      node.dispatchEvent(new Event('input', { bubbles: true }));
+      const link = document.querySelector('tr[data-node]:not([hidden]) a');
+      link.focus();
+      await refresh();
+      return !link.isConnected && document.activeElement.href === link.href &&
+        node.value === id && node.options[1].text === name &&
+        !!document.querySelector('th[aria-sort=descending]');
+    });
+    requireThat(e.refreshState);
     await capture('online');
   });
   await check('traffic', async e => {
@@ -227,6 +242,27 @@ async function run() {
     requireThat(e.filtered && JSON.stringify([e.dates, e.daily, e.ranking]) === JSON.stringify([
       [days[1].date, days[0].date], expected, [expected[0].map((v, i) => v + expected[1][i])],
     ]));
+    e.timeline = await evaluate(() => {
+      const canvas = document.querySelector('canvas');
+      const original = { ...canvas.dataset };
+      const points = [10, 1, 0].map(h => ({
+        Label: '2026-01-01 ' + String(h).padStart(2, '0') + ':00', Up: h, Down: h,
+      }));
+      Object.assign(canvas.dataset, { from: '2026-01-01T00:00', to: '2026-01-01T12:00',
+        group: 'hour', values: JSON.stringify(points) });
+      Chart.getChart(canvas).destroy();
+      draw();
+      const chart = Chart.getChart(canvas);
+      const [zero, one, gap, ten] = chart.getDatasetMeta(0).data;
+      const ok = !zero.skip && zero.y === chart.scales.y.getPixelForValue(0) && gap.skip &&
+        Math.abs((ten.x - zero.x) / (one.x - zero.x) - 10) < 0.001 &&
+        chart.scales.x.max === Date.UTC(2026, 0, 1, 11);
+      chart.destroy();
+      Object.assign(canvas.dataset, original);
+      draw();
+      return ok;
+    });
+    requireThat(e.timeline);
     await capture('traffic');
   });
   await check('audits', async e => {
