@@ -60,6 +60,7 @@ jobs:
         with:
           name: packages-${{ github.run_attempt }}
           path: dist/
+          compression-level: 0
           if-no-files-found: error
           retention-days: 30
 

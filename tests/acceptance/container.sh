@@ -96,4 +96,4 @@ podman cp "$work/." "$name:/root/"
 stage setup
 inside bash setup.sh "$DIST" "$ARCH" "$version"
 stage acceptance
-inside python3 guest.py run 2>&1 | sed -nuE '/^\[[0-9]+s\] [a-z-]+$/p; /^[A-Za-z]+ guest[.]py:\[[0-9, ]+\]$/p'
+inside python3 guest.py run 2>&1 | sed -nuE '/^sync-[a-z]+: [0-9]+[.][0-9]{2}s$/p; /^\[[0-9]+s\] [a-z-]+$/p; /^[A-Za-z]+ guest[.]py:\[[0-9, ]+\]$/p'

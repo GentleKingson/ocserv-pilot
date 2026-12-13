@@ -40,13 +40,13 @@ def run(*args, data=None, timeout=90):
     return sp.check_output(args, input=data, text=True, stderr=sp.STDOUT, timeout=timeout).strip()
 
 
-def wait(probe, seconds=100):
+def wait(probe, seconds=100, *, interval=1):
     end = time.monotonic() + seconds
     while time.monotonic() < end:
         value = probe()
         if value:
             return value
-        time.sleep(1)
+        time.sleep(interval)
     raise TimeoutError
 
 
@@ -59,7 +59,8 @@ def service(action, *names):
                     ["occtl", "--json", "show", "status"], check=False, capture_output=True, timeout=10
                 ).returncode
                 == 0
-            )
+            ),
+            interval=0.2,
         )
 
 
@@ -109,7 +110,7 @@ def login():
             if not isinstance(exc.reason, ConnectionRefusedError):
                 raise
 
-    page = wait(ready)
+    page = wait(ready, interval=0.2)
     request("/login", {"csrf": csrf(page), "password": Path("password").read_text().strip()})
     page = request("/nodes")
     assert "添加节点" in page
@@ -187,7 +188,10 @@ def totals():
 
 
 def synced():
-    if list(SPOOL.iterdir()) or sql("agent", "SELECT 1 FROM sessions WHERE ended_at IS NULL"):
+    pending = """SELECT 1 FROM sessions WHERE ended_at IS NULL
+                 UNION ALL SELECT 1 FROM traffic_hourly WHERE revision != acked_revision
+                 UNION ALL SELECT 1 FROM session_audits LIMIT 1"""
+    if list(SPOOL.iterdir()) or sql("agent", pending):
         return False
     s = snapshot()
     if s["pending"] or any(h[-1] != h[-2] for h in s["hours"]):
@@ -197,6 +201,12 @@ def synced():
         [a[2]] for a in s["audits"]
     ]
     return True
+
+
+def wait_sync(phase):
+    started = time.monotonic()
+    wait(synced, 150)
+    print(f"sync-{phase}: {time.monotonic() - started:.2f}s", flush=True)
 
 
 def lifecycle(action, current):
@@ -297,7 +307,7 @@ def connect():
         "--non-inter --passwd-on-stdin --cafile=/root/ca.crt --no-system-trust "
         '--interface=tun0 --script=/root/tunnel.sh --user="$(cat username)" 192.0.2.1 <vpn-password',
     )
-    wait(lambda: "dev tun0" in run("ip", "-n", "client", "route", "show", "198.51.100.0/24"))
+    wait(lambda: "dev tun0" in run("ip", "-n", "client", "route", "show", "198.51.100.0/24"), interval=0.2)
     (row,) = occtl("users")
     assert row["State"] == "connected" and row["Username"] == user and row["Device"]
     assert (
@@ -359,7 +369,7 @@ def traffic(server, direction):
 def transfer(direction):
     Path("listening").unlink(missing_ok=True)
     with sp.Popen(["python3", "guest.py", "listen", direction]) as proc:
-        wait(lambda: Path("listening").exists(), 20)
+        wait(lambda: Path("listening").exists(), 20, interval=0.05)
         run(*NS, "python3", "guest.py", "send", direction)
         assert proc.wait(65) == 0
 
@@ -383,7 +393,7 @@ def sample(direction):
     service("stop", "nginx", AGENT)
     (counted,) = sql("agent", query, pid, idx, up, down)
     service("stop", "client")
-    (path,) = wait(lambda: list(SPOOL.glob("*.json")))
+    (path,) = wait(lambda: list(SPOOL.glob("*.json")), interval=0.1)
     assert run("stat", "-c", "%U:%G:%a", path) == "root:ocservpilot:640"
     event = json.loads(path.read_text())
     native = Path(f"/run/native/{pid}").read_text().splitlines()
@@ -403,7 +413,7 @@ def sample(direction):
     final = [event["upload_bytes"], event["download_bytes"]]
     assert final[primary] >= 524288
     service("start", AGENT)
-    wait(lambda: not path.exists())
+    wait(lambda: not path.exists(), interval=0.1)
     (audit,) = sql(
         "agent",
         "SELECT reason,final_up,final_down,diff_up,diff_down,mismatch FROM session_audits JOIN sessions USING(session_id) WHERE event_id=?",
@@ -442,7 +452,7 @@ def disconnect():
     assert run("journalctl", "-q", "-t", "sudo", "-o", "cat", "--since", f"@{start}").count(command) == 1
     wait(lambda: not occtl("users"))
     wait(lambda: sql("agent", "SELECT event_id FROM sessions WHERE session_id=? AND event_id IS NOT NULL", session))
-    wait(synced, 150)
+    wait_sync("disconnect")
     assert all(end - start >= 524288 for start, end in zip(before, totals()))
 
 
@@ -490,10 +500,10 @@ def exercise():
     time.sleep(2)
     sample("up")
     service("start", "nginx")
-    wait(synced, 150)
+    wait_sync("upload")
     sample("down")
     lifecycle("same-version" if old == current else "upgrade", current)
-    wait(synced, 150)
+    wait_sync("lifecycle")
     lifecycle("reinstall", current)
     disconnect()
     purge()
