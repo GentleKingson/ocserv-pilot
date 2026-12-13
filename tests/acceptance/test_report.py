@@ -59,6 +59,35 @@ class Diagnostics(unittest.TestCase):
                 self.assertEqual(result["boot"], {"step": "qemu", "source": source, "reason": reason})
                 self.assertNotIn("private", json.dumps(result))
 
+    def test_cstp_negotiation(self):
+        row = {"ID": 42}
+        selected = "selected CSTP compression method oc-lz4"
+        with tempfile.TemporaryDirectory() as tmp, patch.object(guest, "report", {}), patch.object(guest, "CSTP", Path(tmp) / "cstp-method"):
+            def check(enabled, options, message):
+                env = dict(reason="connect", INTERNAL_IP4_ADDRESS="10.77.0.2", CISCO_SPLIT_INC_0_ADDR="198.51.100.0",
+                           CISCO_SPLIT_INC_0_MASKLEN="24", TUNDEV="tun0", CISCO_CSTP_OPTIONS=options)
+                subprocess.run(["bash", "-c", 'ip() { :; }; source "$1"', str(Path(tmp) / "tunnel.sh"),
+                                report.HERE / "tunnel.sh"], env=env, check=True, timeout=5)
+                logs = "\n".join(json.dumps({"_PID": pid, "MESSAGE": text})
+                                 for pid, text in [("43", selected), ("42", message)])
+                with patch.object(guest, "run", side_effect=["", logs]):
+                    return guest.compression(row, enabled, 100)
+
+            plain = "X-CSTP-Address=private"
+            encoded = plain + "\nX-CSTP-Content-Encoding=oc-lz4"
+            self.assertEqual(check(False, plain, "Link MTU is 1300 bytes")["server"], "off")
+            self.assertEqual(check(True, encoded, selected), {"client": "oc-lz4", "server": "oc-lz4", "occtl": "missing"})
+            self.assertEqual(guest.CSTP.read_text(), "oc-lz4\n")
+            with self.assertRaises(guest.Missing):
+                check(True, encoded, "Link MTU is 1300 bytes")
+            with self.assertRaises(guest.Missing):
+                check(False, "", "Link MTU is 1300 bytes")
+            with self.assertRaises(AssertionError):
+                check(True, encoded, selected.replace("oc-lz4", "lzs"))
+            row["CSTP compression"] = "lzs"
+            with self.assertRaises(AssertionError):
+                check(True, encoded, selected)
+
     def test_fresh_connection_times(self):
         row = {"State": "connected", "Username": "test", "Device": "vpns0", "ID": 42,
                "Remote IP": "192.0.2.2", "IPv4": "10.77.0.2"}
@@ -69,6 +98,8 @@ class Diagnostics(unittest.TestCase):
                 patch.object(guest, "user", "test", create=True),
                 patch.object(guest, "occtl", side_effect=[[], [row]]),
                 patch.object(guest, "run", side_effect=commands),
+                patch.object(guest, "CSTP"),
+                patch.object(guest, "compression"),
                 patch.object(guest.time, "time", side_effect=[100.8, 102.1]),
             ):
                 if connected == 99 or session == 103:

@@ -138,6 +138,12 @@ def validate(directory, report):
     ]
     for s in g["samples"]:
         assert s["compression"] in (("lzs", "oc-lz4") if s["mode"] == "on" else ("off",))
+        evidence = s["negotiation"]
+        assert evidence["client"] == evidence["server"] == s["compression"]
+        if evidence["occtl"] == "missing":
+            assert s["fields"]["CSTP compression"] == "missing"
+        else:
+            assert s["mode"] == "on" and evidence["occtl"] == s["compression"] and s["fields"]["CSTP compression"] == "str"
         assert abs(s["skew"]) <= 2 and s["fields"]["ID"] == "int" and s["hook"] == "root:ocservpilot:640"
         assert s["ifindex"] > 0 and s["duration"] >= 0 and s["nativeCounters"] == "decimal strings"
         assert s["reason"] == ("short" if s["kind"] == "short" else "disconnect")

@@ -26,6 +26,7 @@ HOOK = "disconnect-script = /etc/ocserv/capture\n"
 NS = ["ip", "netns", "exec", "client"]
 BASE = "https://localhost:8443"
 REPORT = Path("report.json")
+CSTP = Path("/root/cstp-method")
 web = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
 report = {"checks": {}, "samples": [], "operations": []}
 
@@ -410,8 +411,32 @@ def occtl(*query):
     return json.loads(run("occtl", "--json", "show", *query))
 
 
+def compression(row, compressed, started):
+    # With DTLS disabled ocserv 1.6.1 can report session info before CSTP negotiation.
+    client = CSTP.read_text().strip() if CSTP.exists() else "missing"
+    run("journalctl", "--sync")
+    lines = run("journalctl", "-q", "-u", "ocserv", "-o", "json", "--since", f"@{started}")
+    messages = [r["MESSAGE"] for r in map(json.loads, lines.splitlines()) if r.get("_PID") == str(row["ID"])]
+    methods = {m[1] for line in messages if (m := re.search(r"selected CSTP compression method (\S+)", line))}
+    assert len(methods) <= 1 and methods <= {"oc-lz4", "lzs"}
+    server = next(iter(methods), "off" if messages and not compressed else "missing")
+    observed = row.get("CSTP compression", "missing")
+    if "CSTP compression" in row:
+        assert observed in ("oc-lz4", "lzs")
+    assert client in ("missing", "off", "oc-lz4", "lzs")
+    evidence = {"client": client, "server": server, "occtl": observed}
+    report["negotiation"] = evidence
+    assert len(set(evidence.values()) - {"missing"}) <= 1
+    if not compressed:
+        assert not methods and observed == "missing" and client in ("off", "missing")
+    if "missing" in (client, server):
+        raise Missing
+    return report.pop("negotiation")
+
+
 def connect(compressed):
     assert not occtl("users")
+    CSTP.unlink(missing_ok=True)
     started = int(time.time())
     run(
         "systemd-run",
@@ -438,10 +463,7 @@ def connect(compressed):
     observed = int(time.time())
     assert started <= row["raw_connected_at"] <= observed
     assert started <= row["raw_session_started_at"] <= observed
-    if compressed and row.get("CSTP compression") not in ("oc-lz4", "lzs"):
-        raise Missing
-    if not compressed:
-        assert "CSTP compression" not in row
+    row["negotiation"] = compression(row, compressed, started)
     return row
 
 
@@ -563,7 +585,8 @@ def sample(mode, kind):
         {
             "mode": mode,
             "kind": kind,
-            "compression": row.get("CSTP compression", "off"),
+            "compression": row["negotiation"]["client"],
+            "negotiation": row["negotiation"],
             "fields": {k: type(row[k]).__name__ if k in row else "missing" for k in fields},
             "duration": event["duration_seconds"],
             "nativeCounters": "decimal strings",
