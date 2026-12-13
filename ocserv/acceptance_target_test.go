@@ -51,7 +51,6 @@ func TestAcceptanceTarget(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("chroot requires -exec 'sudo -n'")
 	}
-	t.Run("Identity", TestExecutionTarget)
 	root := t.TempDir()
 	if err := os.MkdirAll(root+"/usr/bin", 0700); err != nil {
 		t.Fatal(err)

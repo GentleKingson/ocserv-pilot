@@ -14,7 +14,6 @@ import (
 )
 
 func TestAcceptanceViews(t *testing.T) {
-	t.Run("MonthBoundary", TestDashboardHistory)
 	db, err := OpenDB(filepath.Join(t.TempDir(), "center.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -64,7 +63,6 @@ func TestAcceptanceViews(t *testing.T) {
 }
 
 func TestAcceptanceTargets(t *testing.T) {
-	t.Run("Enqueue", TestAdmin)
 	now := time.Now()
 	s := Snapshot{Received: now, OnlineAt: now}
 	s.EpochID = uuid.NewString()

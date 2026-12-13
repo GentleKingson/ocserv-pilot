@@ -86,7 +86,6 @@ func TestAcceptanceCommands(t *testing.T) {
 			t.Fatalf("expected one success and one interrupted execution, got %d bytes: %v", len(calls), err)
 		}
 	}
-	t.Run("Recovery", TestCommandRecovery)
 	center, c, nodes := setupSync(t)
 	start := time.Unix(1000, 0)
 	for _, offset := range []int64{-32, 31, 32} {

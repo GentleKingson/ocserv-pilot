@@ -1,39 +1,70 @@
 name: OcservPilot DEB 验收与发布
 on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 候选版本 X.Y.Z（须高于上一正式版）
+        required: true
+        default: '0.1.0'
+        type: string
   push:
     tags: ['v*']
 permissions:
   contents: read
+
 jobs:
-  lock:
+  build:
     runs-on: ubuntu-24.04
     outputs:
-      lock: ${{ steps.resolve.outputs.lock }}
+      version: ${{ steps.versions.outputs.version }}
+      baseline: ${{ steps.versions.outputs.baseline }}
+      ocserv: ${{ steps.versions.outputs.ocserv }}
       artifact: ${{ steps.packages.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - id: versions
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          version=$INPUT_VERSION
+          if [[ $GITHUB_EVENT_NAME == push ]]; then version=${GITHUB_REF_NAME#v}; fi
+          pattern='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+          [[ $version =~ $pattern ]] || { echo '版本必须为 X.Y.Z，正式标签须为 vX.Y.Z'; exit 1; }
+          previous=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | select(.draft or .prerelease | not) | .tag_name' | sed -n '1p')
+          baseline=${previous#v}
+          if [[ -z $previous && $version == 0.1.0 ]]; then
+            baseline=$version
+          else
+            [[ $previous == v* && $baseline =~ $pattern ]] && dpkg --compare-versions "$baseline" lt "$version" ||
+              { echo '缺少上一正式版或版本未递增'; exit 1; }
+          fi
+          ocserv=$(gh api repos/GentleKingson/ocserv-pkg/releases/latest --jq .tag_name)
+          [[ $ocserv =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[1-9][0-9]*)?$ ]]
+          printf 'version=%s\nbaseline=%s\nocserv=%s\n' "$version" "$baseline" "$ocserv" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
       - name: 核心回归
-        run: CGO_ENABLED=0 go test -count=1 -timeout=50s -skip '^TestAcceptance' ./...
-      - id: resolve
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 tests/acceptance/report.py lock >> "$GITHUB_OUTPUT"
-      - run: python3 -m unittest discover -s tests/acceptance
-      - run: sh deploy/package.sh "${GITHUB_REF_NAME#v}"
+          CGO_ENABLED: '0'
+        run: |
+          go test -count=1 -timeout=50s -skip '^TestAcceptance(Commands|Target)$' ./...
+          go test -count=1 -timeout=50s -exec 'sudo -n' -run '^TestAcceptance(Commands|Target)$' ./agent ./ocserv
+      - run: sh deploy/package.sh "${{ steps.versions.outputs.version }}"
       - uses: actions/upload-artifact@v4
         id: packages
         with:
-          name: packages
+          name: packages-${{ github.run_attempt }}
           path: dist/
           if-no-files-found: error
           retention-days: 30
-  first:
-    needs: lock
+
+  acceptance:
+    needs: build
     strategy:
       fail-fast: false
       matrix:
@@ -45,90 +76,36 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: ./tests/acceptance
-        env:
-          LOCK: ${{ needs.lock.outputs.lock }}
-          ARTIFACT_ID: ${{ needs.lock.outputs.artifact }}
-          DIST: ${{ matrix.dist }}
-          ARCH: ${{ matrix.arch }}
-          ATTEMPT: '1'
-  select:
-    if: always() && needs.lock.result == 'success'
-    needs: [first, lock]
-    runs-on: ubuntu-24.04
-    outputs:
-      retry: ${{ steps.select.outputs.retry }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          pattern: vm-*-1
-          path: evidence
-      - id: select
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          merge-multiple: true
+          path: dist
+      - run: bash tests/acceptance/vm.sh
         env:
-          LOCK: ${{ needs.lock.outputs.lock }}
-        run: python3 tests/acceptance/report.py select >> "$GITHUB_OUTPUT"
-  retry:
-    needs: [lock, select]
-    if: always() && needs.select.result == 'success' && needs.select.outputs.retry != '[]'
-    strategy:
-      fail-fast: false
-      matrix:
-        include: ${{ fromJSON(needs.select.outputs.retry) }}
-    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
-    timeout-minutes: 145
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: ./tests/acceptance
-        env:
-          LOCK: ${{ needs.lock.outputs.lock }}
-          ARTIFACT_ID: ${{ needs.lock.outputs.artifact }}
           DIST: ${{ matrix.dist }}
           ARCH: ${{ matrix.arch }}
-          ATTEMPT: '2'
-  gate:
-    needs: [lock, first, select, retry]
-    if: always()
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: vm-*
-          path: evidence
-      - if: always()
-        env:
-          LOCK: ${{ needs.lock.outputs.lock }}
-        run: python3 tests/acceptance/report.py gate
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: summary
-          path: |
-            summary.json
-            junit.xml
-          retention-days: 30
-          if-no-files-found: error
+          CURRENT: ${{ needs.build.outputs.version }}
+          BASELINE: ${{ needs.build.outputs.baseline }}
+          OCSERV: ${{ needs.build.outputs.ocserv }}
+
   release:
-    needs: [lock, gate]
-    if: ${{ !cancelled() && needs.lock.result == 'success' && needs.gate.result == 'success' }}
+    needs: [build, acceptance]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     permissions:
       contents: write
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@v4
         with:
-          artifact-ids: ${{ needs.lock.outputs.artifact }}
+          artifact-ids: ${{ needs.build.outputs.artifact }}
           merge-multiple: true
       - name: 发布已验收的 DEB
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          sha256sum --check --strict SHA256SUMS
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes *.deb SHA256SUMS
+          [[ $(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF" --jq .sha) == "$GITHUB_SHA" ]]
+          packages=(ocservpilot-{agent,server}_"${GITHUB_REF_NAME#v}"_{amd64,arm64}.deb)
+          sha256sum "${packages[@]}" | diff - SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes "${packages[@]}" SHA256SUMS

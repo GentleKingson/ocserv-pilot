@@ -72,9 +72,9 @@ sudo systemctl enable --now ocservpilot-agent
 
 ```sh
 CGO_ENABLED=0 go build .
-CGO_ENABLED=0 go test -count=1 -timeout=50s -skip '^TestAcceptance' ./...
+CGO_ENABLED=0 go test -count=1 -timeout=50s -skip '^TestAcceptance(Commands|Target)$' ./...
 ```
 
-升级、卸载与排错见[部署手册](docs/deploy.md)。开发者可按[验收指南](https://github.com/GentleKingson/ocserv-pilot/blob/main/tests/acceptance/README.md)运行隔离测试和查阅报告。
+升级、卸载与排错见[部署手册](docs/deploy.md)。开发者可按[验收指南](https://github.com/GentleKingson/ocserv-pilot/blob/main/tests/acceptance/README.md)手动验收并查看各环境日志。
 
 项目采用 [Apache License 2.0](LICENSE)。内嵌 Chart.js 的许可见 [Chart.LICENSE.md](server/static/Chart.LICENSE.md)。

@@ -11,11 +11,6 @@ import (
 )
 
 func TestAcceptanceTraffic(t *testing.T) {
-	t.Run("Settlement", TestTrafficSettlement)
-	t.Run("SpoolRestart", TestTrafficSpoolRestart)
-	t.Run("LostAck", TestSyncHistory)
-	t.Run("Rotation", TestSyncEpoch)
-
 	center, c, _ := setupSync(t)
 	ctx := t.Context()
 	now := time.Now().UTC()

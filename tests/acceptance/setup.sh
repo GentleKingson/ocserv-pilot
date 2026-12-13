@@ -2,7 +2,7 @@
 # Disposable guest only. Never run against an installed node.
 set -euo pipefail
 [[ $PWD == /root && -f package.deb && -f versions ]]
-trap 'printf "{\"stage\":\"setup\",\"line\":%d,\"exit\":%d}\n" "$LINENO" "$?" >report.json' ERR
+trap 'echo "setup.sh:$LINENO failed" >&2' ERR
 # shellcheck source=/dev/null
 source /etc/os-release
 [[ $VERSION_CODENAME == "$1" && $(dpkg --print-architecture) == "$2" ]]

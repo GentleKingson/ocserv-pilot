@@ -1,44 +1,28 @@
-# OcservPilot 验收指南
+# OcservPilot DEB 验收
+
+在 [Actions](https://github.com/GentleKingson/ocserv-pilot/actions/workflows/acceptance.yml) 选择 **Run workflow**，填写候选版本 `X.Y.Z`。手动运行只验收，即使选择 Tag 也不会发布。推送正式标签 `vX.Y.Z` 会运行同一套流程，通过后自动发布。
+
+## 三阶段
+
+1. **build** 运行一次 Go 回归，确定上一正式 Release 和 ocserv 版本。首次无正式版时只接受 `0.1.0`，后续版本必须递增，草稿与预发布不作基线。[打包脚本](../../deploy/package.sh) 生成双架构 Server、Agent 四个 DEB 和 `SHA256SUMS`，作为同一份 Artifact 保留 30 天。
+2. **acceptance** 按构建输出的 Artifact ID 下载并核对四个包的摘要。Debian 12/13、Ubuntu 22.04/24.04 各跑 amd64（KVM）与 arm64（TCG）。每个任务校验[镜像](images)、ocserv 包和所需旧版 DEB，在隔离虚拟机内用 APT 安装。
+3. **release** 仅正式标签推送且八项全部成功时执行。只有此任务有仓库写权限。复核标签提交和同一 Artifact 的摘要后，发布四个 DEB 和摘要文件。
+
+失败时在对应矩阵任务查看阶段、异常类型和行号。其余环境继续执行。修复临时环境问题后使用 **Re-run failed jobs**。变更代码或需要重新构建时发起新的验收。禁止上传虚拟机磁盘、原始日志、密码或 Token。
+
+## 隔离验收范围
+
+- 检查首装默认停用、管理员初始化、HTTPS 登录建节点、服务启动与心跳。真实 OpenConnect 连接上传下载，核对 TUN、断线 Hook、流量入账及两端同步。
+- 保留已同步历史和离线待传数据，验证运行中拒绝覆盖。首版停服同版重装，后续从上一正式版先升级 Server 再升级 Agent。核对包版本、配置、开机状态、数据库、节点世代及补传。
+- 解除 Hook 后卸载并重装，验证保留数据。用候选包检查双向传输、两端 doctor、账户与 sudo 边界、按会话踢线和结果回传。检查凭据保护、Hook 卸载保护和两角色独立清除。
+
+`setup.sh` 和 `guest.py` 会修改网络、证书、服务和系统包，仅在一次性虚拟机运行。部署约定见[部署手册](../../docs/deploy.md)。
 
 ## 本地回归
 
-准备 [go.mod](../../go.mod) 指定的 Go 工具链和可用的回环网络，在源码根目录运行与 CI 相同的核心回归。
+使用 [go.mod](../../go.mod) 指定的工具链，在仓库根目录运行。第二条仅在允许免密 sudo 的隔离 Linux 环境执行，两个 chroot 用例需要 root。
 
 ```sh
-CGO_ENABLED=0 go test -count=1 -timeout=50s -skip '^TestAcceptance' ./...
+CI=true CGO_ENABLED=0 timeout 60s go test -count=1 -timeout=50s -skip '^TestAcceptance(Commands|Target)$' ./...
+CI=true CGO_ENABLED=0 timeout 60s go test -count=1 -timeout=50s -exec 'sudo -n' -run '^TestAcceptance(Commands|Target)$' ./agent ./ocserv
 ```
-
-只检查控制台时可运行以下用例。它通过 HTTP 处理器覆盖登录、六页渲染、节点创建、命令及结果确认。
-
-```sh
-CGO_ENABLED=0 go test -count=1 -timeout=50s ./server -run '^TestAdmin$'
-```
-
-## 发布与八环境验收
-
-推送正式版标签（首版 `v0.1.0`）会触发[单一工作流](../../.github/workflows/acceptance.yml)。`lock` 运行核心回归，锁定 ocserv 正式版并构建双架构双角色 DEB。初跑和重试均下载同一个 `packages` Artifact，校验摘要后在隔离虚拟机内通过 APT 安装。Debian 12/13 和 Ubuntu 22.04/24.04 各跑 amd64（KVM）与 arm64（TCG）。
-
-首版测试同版本重装，后续版本下载并校验上一正式版 DEB，验证先升级 Server 再升级 Agent。所有版本验证运行中拒绝升级、保留数据卸载与重装、Hook 保护和独立清除。浏览器与 Token 轮换通过后才清除。八个环境通过 `gate` 后，只有 `release` 可写入 GitHub Releases，发布同一批四个包与 `SHA256SUMS`。
-
-`setup.sh` 和 `guest.py` 会改变网络、证书、配置和服务，仅在隔离虚拟机中执行。更新[镜像清单](images)时核对官方摘要，原始版本见 [ocserv-pkg 清单](https://github.com/GentleKingson/ocserv-pkg/blob/4fcd137c018889ea7e7072831c66587c4ae0cb89/tests/acceptance/images)。
-
-## 判定与产物
-
-以 `gate` 为准。八个环境都通过才算成功。缺少环境或最终出现 `FAIL`、`BLOCKED`、`UNVERIFIED` 都会导致整体验收失败。
-
-仅下载连接故障或缺少 KVM 设备等明确的环境故障可换新 Runner 重跑一次。脚本要求阶段为 `runner`、`package`、`image` 或 `boot`，状态为 `BLOCKED` 且退出码为 75。校验失败、产品错误和证据缺失直接排查首轮结果。
-
-在运行页的 **Artifacts** 下载以下产物，保留期均为 30 天。
-
-| 产物 | 用途 |
-| --- | --- |
-| `summary` | 从 `summary.json` 定位失败环境和阶段，`junit.xml` 供测试报告工具读取 |
-| `vm-系统-架构-次数` | 每轮的脱敏 `report.json` 和六页截图，按架构和轮次复查 |
-
-## 复核结果
-
-- **安装与权限**。按[部署手册](../../docs/deploy.md)复核同机隔离、升级、保留数据卸载与重装、两端诊断、sudo 授权与 PAM 日志。
-- **真实连接**。`guest` 记录真实链路。核对 occtl 和断线字段、TUN 方向、短连接及重连。流量数组依次为上传、下载，`ratio` 为有符号差额除以已计值，未采样时为 `null`。压缩下载和重连用相同可压缩内容比较。
-- **受控用例**。`controlled` 在目标机执行静态 Go 测试，chroot 内的记录器统计特权调用。复查断网补传、迟到断线、命令过期、重复投递和目标变化。
-- **浏览器**。经 HTTPS 核对总览趋势与 10 秒刷新、节点时钟与 Token 轮换、活跃连接累计与速率、流量跨日聚合和排行、连接日志差额、运维列表与结果。跨日数据由历史同步接口构造。
-- **运维操作**。仅使用可丢弃的测试连接和封禁，逐项检查按连接及用户名踢出、解除指定 IP 封禁、`occtl reload` 的实际效果与日志。只保存脱敏证据。
