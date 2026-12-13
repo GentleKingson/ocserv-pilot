@@ -178,6 +178,9 @@ func TestDashboardHistory(t *testing.T) {
 	if err = p.history(db, url.Values{"from": {"2026-01-31T23:00"}, "to": {"2026-02-01T01:00"}, "group": {"month"}, "user": {"A"}}); err != nil {
 		t.Fatal(err)
 	}
+	if total := p.PeriodTotal(); total == nil || total.Up != 18 || total.Down != 15 {
+		t.Fatal("wrong filtered totals", total)
+	}
 	if len(p.Periods) != 2 || p.Periods[0].Up != 14 || len(p.Ranking) != 1 || p.Ranking[0].Down != 15 {
 		t.Fatal(p.Periods, p.Ranking)
 	}

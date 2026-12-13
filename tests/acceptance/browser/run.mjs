@@ -39,10 +39,11 @@ async function capture(name) {
   await browser.evaluate(async page => {
     const all = selector => document.querySelectorAll(selector);
     document.querySelector('#live')?.removeAttribute('id');
-    all('details, dialog, input[type=hidden]').forEach(e => e.remove());
+    all('details, dialog, .snapshot, input[type=hidden]').forEach(e => e.remove());
     all('select[name=node] option').forEach(e => { if (e.value) e.textContent = 'node-1'; });
     all('input[name=user]').forEach(e => { if (e.value) e.value = 'user-2'; });
-    all('h2:has(.tag)').forEach(e => e.firstChild.textContent = 'node-1 ');
+    all('.bans .node').forEach(e => e.textContent = 'node-1');
+    all('.bans .address').forEach(e => e.textContent = 'peer-1');
     for (const row of all('tbody tr')) {
       const c = row.cells;
       if (c.length === 1) {
@@ -58,6 +59,7 @@ async function capture(name) {
           c[0].textContent = 'user-1';
           c[1].textContent = 'peer-1';
           c[2].textContent = 'vpn-1';
+          c[8].textContent = 'node-1';
           break;
         case 'traffic':
           if (row.closest('section') === document.querySelector('.columns section:last-child')) c[0].textContent = 'user-2';
@@ -68,8 +70,7 @@ async function capture(name) {
             !s.trim() || s === '—' ? '—' : i ? 'vpn-1' : 'peer-1').join(' / ');
           break;
         case 'operations':
-          if (c.length === 3) c[0].textContent = 'peer-1';
-          else {
+          if (!row.closest('.bans')) {
             c[1].textContent = 'node-1';
             if (c[2].textContent.startsWith('踢出')) c[2].textContent = '踢出 user-1';
             else if (c[2].textContent !== '请求重载配置') c[2].textContent = '解封 peer-1';
@@ -160,7 +161,7 @@ async function run() {
     await navigate('/online');
     const sample = await evaluate(() => {
       for (const { cells: c } of document.querySelectorAll('tbody tr')) {
-        if (c.length !== 9) continue;
+        if (c.length !== 10) continue;
         const bytes = [4, 5].map(i => Number(/^(\d+) B$/.exec(c[i].title)?.[1]));
         const rates = [6, 7].map(i => /^(\d+(?:\.\d+)?) (?:[KMGTPE]i)?B\/s$/.exec(c[i].innerText));
         if (bytes.every(Number.isSafeInteger) && bytes.some(n => n > 0) && rates.every(Boolean) && rates.some(r => +r[1] > 0))
@@ -169,6 +170,25 @@ async function run() {
     });
     requireThat(sample, 'UNVERIFIED');
     Object.assign(e, sample);
+    e.filtered = await evaluate(() => {
+      const row = document.querySelector('tr[data-node]');
+      const { node, user, ip } = document.querySelector('#search').elements;
+      node.value = row.dataset.node;
+      user.value = row.dataset.user;
+      ip.value = row.cells[1].textContent;
+      ip.dispatchEvent(new Event('input', { bubbles: true }));
+      const visible = [...document.querySelectorAll('tr[data-node]:not([hidden])')];
+      const ok = visible.includes(row) && visible.every(r => r.dataset.node === node.value &&
+        r.dataset.user.toLowerCase().includes(user.value.toLowerCase()) &&
+        [1, 2].some(i => r.cells[i].textContent.includes(ip.value)));
+      node.value = user.value = ip.value = '';
+      const sort = document.querySelectorAll('.sort')[4];
+      sort.click();
+      sort.click();
+      const bytes = [...document.querySelectorAll('tr[data-node]')].map(r => parseInt(r.cells[4].title) || 0);
+      return ok && bytes.every((v, i) => !i || bytes[i-1] >= v);
+    });
+    requireThat(e.filtered);
     await capture('online');
   });
   await check('traffic', async e => {
@@ -225,7 +245,7 @@ async function run() {
   await check('operations', async e => {
     await navigate('/operations');
     Object.assign(e, await evaluate(() => {
-      const actions = [...document.querySelectorAll('#live section:last-of-type tbody tr')]
+      const actions = [...document.querySelectorAll('#live > section:last-of-type tbody tr')]
         .filter(r => r.cells[3]?.innerText === '成功').map(r => r.cells[2].innerText);
       return { disconnect: actions.filter(a => a.startsWith('踢出 ')).length,
         unban: actions.filter(a => a.startsWith('解封 ')).length, reload: actions.filter(a => a === '请求重载配置').length };
@@ -245,13 +265,14 @@ async function run() {
   });
   await check('rotate', async e => {
     await navigate('/nodes');
-    await Promise.all([
-      wait('Page.javascriptDialogOpening').then(([dialog]) => {
-        e.confirmed = dialog.params.type === 'confirm' && dialog.params.message.includes('轮换后旧 Token 立即失效');
-        return call('Page.handleJavaScriptDialog', { accept: e.confirmed });
-      }),
-      evaluate(() => document.querySelector('button[value=rotate]').click()),
-    ]);
+    e.confirmed = await evaluate(() => {
+      document.querySelector('.menu summary').click();
+      document.querySelector('button[value=rotate]').click();
+      const dialog = document.querySelector('#confirm[open]');
+      if (!dialog?.textContent.includes('轮换后旧 Token 立即失效')) return false;
+      dialog.querySelector('[value=ok]').click();
+      return true;
+    });
     requireThat(e.confirmed);
     const token = await evaluate(() => new Promise(resolve => {
       const poll = () => {
@@ -266,7 +287,7 @@ async function run() {
     requireThat(token);
     writeFileSync(tokenFile, token + '\n', { flag: 'wx', mode: 0o600 });
     e.cleared = await evaluate(() => new Promise(resolve => {
-      const dialog = document.querySelector('dialog');
+      const dialog = document.querySelector('#token');
       dialog.addEventListener('close', () => resolve(!dialog.querySelector('pre').textContent));
       dialog.querySelector('button').click();
     }));

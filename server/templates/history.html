@@ -1,19 +1,26 @@
+{{define "nodeFilter"}}<label>节点<select name="node"><option value="">全部节点</option>{{range .Nodes}}<option value="{{.ID}}" {{if eq $.Node .ID}}selected{{end}}>{{.Name}} #{{.ID}}</option>{{end}}</select></label>{{end}}
 {{define "history"}}
-<section><form class="filters">
-<label>节点<select name="node"><option value="">全部节点</option>{{range .Nodes}}<option value="{{.ID}}" {{if eq $.Node .ID}}selected{{end}}>{{.Name}} #{{.ID}}</option>{{end}}</select></label>
+<form class="filters">
+{{template "nodeFilter" .}}
 <label>用户名<input name="user" value="{{.User}}" placeholder="精确匹配"></label>
-<label>开始时间<input type="datetime-local" step="60" required name="from" value="{{.From}}"></label>
+<label>开始时间（UTC）<input type="datetime-local" step="60" required name="from" value="{{.From}}"></label>
 <label>结束时间（不含）<input type="datetime-local" step="60" required name="to" value="{{.To}}"></label>
 {{if .Group}}<label>粒度<select name="group"><option value="hour">小时</option><option value="day" {{if eq .Group "day"}}selected{{end}}>日</option><option value="month" {{if eq .Group "month"}}selected{{end}}>月</option></select></label>{{end}}
-<button>查询</button><a href="{{.Path}}">重置</a></form></section>
-{{if .Group}}<div class="columns"><section><h2>分时流量</h2><small>按覆盖查询范围的完整 UTC 小时统计</small><div class="scroll"><table><thead><tr><th>时间 · UTC</th><th>上传</th><th>下载</th><th>合计</th></tr></thead>
+<button>查询</button><a href="{{.Path}}">重置</a></form>
+{{if .Group}}
+<section class="trend">
+<div class="row"><h2>流量趋势 <small>按覆盖查询范围的完整 UTC 小时统计</small></h2><div class="ranges"><button data-hours="24">最近 24 小时</button><button data-hours="168">最近 7 天</button><button data-hours="720">最近 30 天</button></div></div>
+{{with .PeriodTotal}}<div class="metrics"><div>总流量<b>{{size .Total}}</b></div><div class="up">↑ 上传<b>{{size .Up}}</b></div><div class="down">↓ 下载<b>{{size .Down}}</b></div></div>
+<div class="plot"><canvas data-group="{{$.Group}}" data-values="{{$.TrendJSON}}" aria-label="所选范围上传与下载"></canvas></div>
+{{else}}<p class="empty">该范围内没有流量记录</p>{{end}}</section>
+<div class="columns"><section><h2>分时流量</h2><div class="scroll"><table><thead><tr><th>时间 · UTC</th><th>上传</th><th>下载</th><th>合计</th></tr></thead>
 <tbody>{{range .Periods}}<tr><td>{{.Label}}</td>{{template "bytes" .}}</tr>{{else}}{{template "empty"}}{{end}}</tbody></table></div></section>
-<section><h2>用户流量排行 <small>前 20 名</small></h2><div class="scroll"><table><thead><tr><th>用户名</th><th>上传</th><th>下载</th><th>合计</th></tr></thead>
+<section class="ranking"><h2>用户流量排行 <small>前 20 名</small></h2><div class="scroll"><table><thead><tr><th>用户名</th><th>上传</th><th>下载</th><th>合计</th></tr></thead>
 <tbody>{{range .Ranking}}<tr><td><a href="/traffic?user={{.Label}}&from={{$.From}}&to={{$.To}}&group={{$.Group}}{{if $.Node}}&node={{$.Node}}{{end}}">{{.Label}}</a></td>{{template "bytes" .}}</tr>{{else}}{{template "empty"}}{{end}}</tbody></table></div></section></div>
-{{else}}<section><h2>最近 30 天已结束会话</h2><p><small>按断线时间查询。每列上行为上传，下行为下载，单位为字节。</small></p>
+{{else}}<section><div class="row"><h2>已结束会话 <small>保留 30 天 · 按断线时间查询</small></h2><small>单位 B　<span class="up">↑ 上传在上</span>　<span class="down">↓ 下载在下</span></small></div>
 <div class="scroll"><table><thead><tr><th>节点 / 用户</th><th>开始 / 结束</th><th>来源 IP / VPN IP</th><th>累计</th><th>最终</th><th>差额</th><th>结算原因</th></tr></thead><tbody>
-{{range .Audits}}<tr><td>{{.Name}}<br>{{.Username}}</td><td>{{with .StartedAt}}{{stamp .}}{{else}}—{{end}}<br>{{stamp .EndedAt}}</td><td>{{or .RemoteIP "—"}}<br>{{.IPv4}} {{.IPv6}}</td><td>{{.CountedUp}}<br>{{.CountedDown}}</td><td>{{or .FinalUp "—"}}<br>{{or .FinalDown "—"}}</td><td>{{or .DiffUp "—"}}<br>{{or .DiffDown "—"}}</td><td>{{.Reason}}{{if .Incomplete}} · 数据不完整{{end}}{{if .CounterReset}} · 计数重置{{end}}{{if .Mismatch}} · 差额异常{{end}}<details><summary>连接详情</summary>PID {{.PID}} · {{.Device}}<br>世代 {{.Epoch}}<br>会话 {{.SessionID}}<br>基线 {{.BaseUp}} / {{.BaseDown}}</details></td></tr>
+{{range .Audits}}<tr><td>{{.Name}}<br>{{.Username}}</td><td>{{with .StartedAt}}{{stamp .}}{{else}}—{{end}}<br>{{stamp .EndedAt}}</td><td>{{or .RemoteIP "—"}}<br>{{if or .IPv4 .IPv6}}{{.IPv4}} {{.IPv6}}{{else}}—{{end}}</td><td><span class="up">{{.CountedUp}}</span><br><span class="down">{{.CountedDown}}</span></td><td>{{with .FinalUp}}<span class="up">{{.}}</span>{{else}}—{{end}}<br>{{with .FinalDown}}<span class="down">{{.}}</span>{{else}}—{{end}}</td><td>{{with .DiffUp}}<span class="up">{{.}}</span>{{else}}—{{end}}<br>{{with .DiffDown}}<span class="down">{{.}}</span>{{else}}—{{end}}</td><td>{{.Reason}} {{if .Incomplete}}<span class="tag partial">数据不完整</span>{{end}}{{if .CounterReset}}<span class="tag partial">计数重置</span>{{end}}{{if .Mismatch}}<span class="tag danger">差额异常</span>{{end}}<details class="audit"><summary>连接详情</summary><div>PID {{.PID}} · {{.Device}}<br>世代 {{.Epoch}}<br>会话 {{.SessionID}}<br>基线 {{.BaseUp}} / {{.BaseDown}}</div></details></td></tr>
 {{else}}<tr><td colspan="7" class="empty">暂无已结束会话</td></tr>{{end}}</tbody></table></div>
 {{if .Prev}}<a href="{{.Prev}}">上一页</a>{{end}} {{if .Next}}<a href="{{.Next}}">下一页</a>{{end}}</section>{{end}}{{end}}
-{{define "bytes"}}<td title="{{.Up}} B">{{size .Up}}</td><td title="{{.Down}} B">{{size .Down}}</td><td title="{{.Total}} B">{{size .Total}}</td>{{end}}
+{{define "bytes"}}<td class="up" title="{{.Up}} B">{{size .Up}}</td><td class="down" title="{{.Down}} B">{{size .Down}}</td><td title="{{.Total}} B">{{size .Total}}</td>{{end}}
 {{define "empty"}}<tr><td colspan="4" class="empty">该范围内没有流量记录</td></tr>{{end}}

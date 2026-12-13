@@ -22,6 +22,7 @@ var assets embed.FS
 var pages = template.Must(template.New("").Funcs(template.FuncMap{
 	"size": func(v int64) string { return units(float64(v)) }, "rate": units,
 	"stamp":    func(v int64) string { return time.Unix(v, 0).UTC().Format("2006-01-02 15:04:05") },
+	"elapsed":  func(now, start int64) int64 { return now - start },
 	"duration": func(now, start int64) string { return (time.Duration(now-start) * time.Second).String() },
 }).ParseFS(assets, "templates/*"))
 
@@ -173,8 +174,24 @@ type page struct {
 }
 
 func (p *page) TrendJSON() (string, error) {
+	if p.Group != "" {
+		data, err := json.Marshal(p.Periods)
+		return string(data), err
+	}
 	data, err := json.Marshal(p.Trend)
 	return string(data), err
+}
+
+func (p *page) PeriodTotal() *volume {
+	if len(p.Periods) == 0 {
+		return nil
+	}
+	var total volume
+	for _, v := range p.Periods {
+		total.Up += v.Up
+		total.Down += v.Down
+	}
+	return &total
 }
 
 func (p *page) loadNodes(n *Nodes) error {
