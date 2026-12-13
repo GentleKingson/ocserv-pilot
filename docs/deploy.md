@@ -36,7 +36,7 @@ pilot.example.com {
 
 doctor 由 root 校验安装文件并切换到服务账户读取配置、现有数据库和 sysfs。Agent 用空历史批次验证 TLS、Token、世代与中心时间，不注册世代、不触发运维。扣除半程延迟后偏差超过 30 秒只告警。无在线连接时字段和 TUN 标为未验证，接入真实客户端后复查。
 
-doctor 以服务身份实际执行 users、status、bans，另用 `sudo -n /usr/bin/true` 作拒绝对照，可能触发系统拒绝通知。管理员按窗口和 PID 查 journal。检查失败或日志缺对照返回非零；只有 auth.log 时按 [M2 步骤 3](m2-validation.md) 人工复核。doctor 不执行踢人、解封或重载。
+doctor 以服务身份实际执行 users、status、bans，用 `sudo -n /usr/bin/true` 检查额外 root 命令被拒。该请求可能在认证阶段退出，因此另用 `sudo -n -u ocservpilot /usr/bin/true` 作同账户策略拒绝对照，可能触发系统拒绝通知。管理员按窗口和 PID 查 journal。检查失败或日志缺对照返回非零；只有 auth.log 时按 [M2 步骤 3](m2-validation.md) 人工复核。doctor 不执行踢人、解封或重载。
 
 ## 升级、卸载和清除
 

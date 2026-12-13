@@ -316,6 +316,8 @@ def permissions():
         (collect, "bad", False),
         (collect + ["extra"], "users", False),
         (["/usr/bin/occtl", "show", "users"], "", False),
+        (["/usr/bin/true"], "", False),
+        (["-u", ACCOUNT, "/usr/bin/true"], "", False),
     ]:
         with sp.Popen(
             ["sudo", "-n", *args],
@@ -338,21 +340,21 @@ def permissions():
     logs = journal(start)
     for pid in pids[:3]:
         assert not any("COMMAND=" in m or "pam_unix(sudo:session)" in m for m in logs.get(pid, []))
-    for pid, command in zip(pids[-2:], ("privileged collect extra", "/usr/bin/occtl show users")):
-        if not any(command in m for m in logs.get(pid, [])):
-            raise Missing
+    control = pids[-1]
+    for message in logs.get(control, []):
+        if "command not allowed" in message and f"USER={ACCOUNT} ;" in message and message.endswith("COMMAND=/usr/bin/true"):
+            excerpt = message[message.index("COMMAND=/usr/bin/true"):]
+            break
+    else:
+        raise Missing
     report["permissions"] = {
         "modes": modes,
         "start": start,
         "end": int(time.time()),
         "silent": pids[:3],
-        "denied": pids[-2:],
-        "excerpts": [
-            m[m.index("COMMAND=") :]
-            for pid in pids[-2:]
-            for m in logs[pid]
-            if m.endswith(("privileged collect extra", "/usr/bin/occtl show users")) and "COMMAND=" in m
-        ],
+        "denied": dict(zip(("stdin", "extra", "occtl", "true"), pids[3:-1], strict=True)),
+        "control": control,
+        "excerpt": excerpt,
         "doctor": re.findall(
             r"\d+ 条在线连接身份字段与 TUN 计数可读|HTTPS 认证通过，节点相对中心偏差 [+-]\d+\.\d+s，RTT \d+\.\d+s",
             doctor.stdout,

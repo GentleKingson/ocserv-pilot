@@ -24,6 +24,6 @@ Debian 12、Debian 13、Ubuntu 22.04、Ubuntu 24.04 各自执行并单独记录�
 
 1. 记录 `/etc/os-release`、`ocserv --version`、`occtl --version`、`sudo -V`，确认 `use-occtl`、默认控制套接字和同一网络命名空间。核对 `/usr/bin/occtl`、`/usr/local/bin/ocservpilot`、`/etc/ocservpilot/disconnect-hook` 和父目录由 root 控制，服务账户不可写。已有 disconnect-script 时人工串联并保留原脚本退出语义。Spool 为 `root:ocservpilot 0770`，父目录仅 root 可写。
 2. `visudo -cf deploy/sudoers/ocservpilot` 通过后由管理员安装候选文件为 root:root 0440，执行 `visudo -c`、`sudo -l -U ocservpilot`。以实际服务账户执行 `printf 'users\n' | sudo -n /usr/local/bin/ocservpilot privileged collect`，另测 `status`、`bans`。检查额外 argv、未知 stdin、直接 sudo occtl 均被拒。勿扩大授权。
-3. 由管理员记录测试起止时间，在服务账户下连续执行三次 users，后台启动每次 sudo 并保存 `$!` 和退出码。按窗口和 sudo PID 核对 `journalctl -t sudo` 或 `/var/log/auth.log`，排除切换账户的外层日志。成功采集无 COMMAND 成功记录和 `pam_unix(sudo:session)` 开关记录，拒绝对照仍有日志。无读取权限、无日志对照或查询失败均记未验证。
+3. 由管理员记录测试起止时间，在服务账户下连续执行三次 users，再执行 `sudo -n /usr/bin/true` 和 `sudo -n -u ocservpilot /usr/bin/true`，两次都须返回 1。后台启动每次 sudo 并保存 `$!` 和退出码。按窗口和 sudo PID 核对 `journalctl -t sudo` 或 `/var/log/auth.log`，排除切换账户的外层日志。成功采集无 COMMAND 成功记录和 `pam_unix(sudo:session)` 开关记录，同账户对照须有 `command not allowed`、`USER=ocservpilot` 和 `COMMAND=/usr/bin/true`。无读取权限、无日志对照或查询失败均记未验证。
 4. 真实连接下本机对照原始 `occtl --json show users`、服务账户读取的 ifindex 和 `statistics/{rx,tx}_bytes`、断线 JSON。逐项记录上述字段的类型、缺失、时间差和方向。分别跑压缩开关下单向上传、下载、短连接、重连，记录最后采样和最终计数、分方向有符号差及比例。仅归档脱敏白名单，用户名和 IP 一致替换，禁止保存原始会话标识。按样本校准异常标记，暂保留方案建议 `max(4096 字节, 已计值的 1%)`，不改入账公式。
 5. 核对事件文件 `root:ocservpilot 0640`，在测试目录不可写时核对 Hook 返回 0 且错误脱敏。服务运行期间用 `stat` 核对双方数据库及存在的 `-wal`、`-shm` 属对应服务账户。无在线连接时连接字段、方向和压缩均记未验证。

@@ -122,11 +122,9 @@ def validate(directory, report):
         g["hook"]["exit"] == 0 and 0 < g["hook"]["seconds"] < 2 and g["hook"]["error"] == "read-only file system"
     )
     p = g["permissions"]
-    assert len(p["silent"]) == 3 and len(set(p["silent"] + p["denied"])) == 5 and len(p["doctor"]) == 2
-    assert p["excerpts"] == [
-        "COMMAND=/usr/local/bin/ocservpilot privileged collect extra",
-        "COMMAND=/usr/bin/occtl show users",
-    ]
+    assert len(p["silent"]) == 3 and set(p["denied"]) == {"stdin", "extra", "occtl", "true"} and len(p["doctor"]) == 2
+    assert len({*p["silent"], *p["denied"].values(), p["control"]}) == 8
+    assert p["excerpt"] == "COMMAND=/usr/bin/true"
     for role, owner in [("agent", "ocservpilot"), ("server", "ocservpilot-server")]:
         for suffix in ("", ".db", ".db-wal", ".db-shm"):
             assert p["modes"][role + suffix] == f"{owner}:{owner}:{'600' if suffix else '700'}"

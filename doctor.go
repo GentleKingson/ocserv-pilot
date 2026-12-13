@@ -174,10 +174,14 @@ func checkJournal(ctx context.Context, cred *syscall.Credential) error {
 	start := time.Now().Unix()
 	pids := make(map[string]bool)
 	var control string
-	for _, action := range []string{"users", "status", "bans", "control"} {
+	for _, action := range []string{"users", "status", "bans", "root", "control"} {
 		args := []string{"-n", binaryPath, "privileged", "collect"}
-		if action == "control" {
+		switch action {
+		case "root":
 			args = []string{"-n", "/usr/bin/true"}
+		case "control":
+			// sudo -n 请求 root 时可能在认证阶段退出，同账户请求才直接检验策略拒绝日志。
+			args = []string{"-n", "-u", "ocservpilot", "/usr/bin/true"}
 		}
 		probe, cancel := context.WithTimeout(ctx, 7*time.Second)
 		cmd := exec.CommandContext(probe, "/usr/bin/sudo", args...)
@@ -190,11 +194,13 @@ func checkJournal(ctx context.Context, cred *syscall.Credential) error {
 			return fmt.Errorf("sudo %s 未完成: %w", action, err)
 		}
 		pid := strconv.Itoa(cmd.Process.Pid)
-		if action == "control" {
-			if err == nil {
-				return errors.New("服务账户可额外执行 sudo true，请检查授权")
+		if action == "root" || action == "control" {
+			if cmd.ProcessState.ExitCode() != 1 {
+				return fmt.Errorf("sudo true %s 拒绝检查失败，退出码 %d", action, cmd.ProcessState.ExitCode())
 			}
-			control = pid
+			if action == "control" {
+				control = pid
+			}
 		} else if err != nil {
 			return fmt.Errorf("sudo collect %s 失败，日志静默未验证: %w", action, err)
 		} else {
@@ -225,7 +231,8 @@ func journalResult(logs []byte, pids map[string]bool, control string) error {
 		if json.Unmarshal(line, &row) != nil || row.PID == "" || row.Message == "" {
 			return errors.New("未验证：sudo journal 格式异常")
 		}
-		if row.PID == control && strings.Contains(row.Message, "COMMAND=/usr/bin/true") {
+		if row.PID == control && strings.Contains(row.Message, "command not allowed") &&
+			strings.Contains(row.Message, "USER=ocservpilot ;") && strings.HasSuffix(row.Message, "COMMAND=/usr/bin/true") {
 			seen = true
 		}
 		if pids[row.PID] && (strings.Contains(row.Message, "COMMAND=") || strings.Contains(row.Message, "pam_unix(sudo:session)")) {
