@@ -98,6 +98,9 @@ func TestSyncHistory(t *testing.T) {
 	if err = c.syncHistory(ctx); err == nil {
 		t.Fatal("offline sync succeeded")
 	}
+	if _, ok := err.(retryHistory); !ok {
+		t.Fatalf("offline sync cannot retry on heartbeat: %v", err)
+	}
 	c.server = endpoint
 	checkRows(t, l, "traffic_hourly WHERE acked_revision=0", 1)
 	if _, err = c.post(ctx, "/agent/heartbeat", protocol.Heartbeat{Identity: c.id, NodeTime: now, Version: "test"}); err != nil {

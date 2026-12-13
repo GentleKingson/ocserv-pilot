@@ -10,10 +10,13 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"runtime/debug"
+	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/GentleKingson/ocserv-pilot/protocol"
@@ -30,6 +33,7 @@ type reporter struct {
 	id            protocol.Identity
 	server, token string
 	http          http.Client
+	heartbeatOK   chan struct{}
 }
 
 func newReporter(db *sql.DB, cfg *Config) (*reporter, error) {
@@ -44,7 +48,7 @@ func newReporter(db *sql.DB, cfg *Config) (*reporter, error) {
 	if cfg.NodeID <= 0 || err != nil || len(raw) != 32 || strings.ContainsAny(cfg.Token, "\r\n") {
 		return nil, errors.New("节点 ID 或 Token 无效")
 	}
-	c := &reporter{db: db, server: "https://" + u.Host, token: cfg.Token}
+	c := &reporter{db: db, server: "https://" + u.Host, token: cfg.Token, heartbeatOK: make(chan struct{})}
 	c.id.NodeID = cfg.NodeID
 	c.http.Timeout = 8 * time.Second
 	c.http.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
@@ -73,6 +77,30 @@ func estimateClock(start, end time.Time, serverTime int64) *protocol.Clock {
 	return &protocol.Clock{Offset: float64(midpoint)/1000 - float64(serverTime), RTT: end.Sub(start).Seconds()}
 }
 
+// 仅暂时性传输错误允许在下一次成功心跳后提前补传。
+type retryHistory struct {
+	error
+	after time.Time
+}
+
+func transportError(err error) error {
+	var netErr net.Error
+	if errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ECONNRESET) ||
+		errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		(errors.As(err, &netErr) && netErr.Timeout()) {
+		return retryHistory{error: err}
+	}
+	return err
+}
+
+func retryAfter(value string) time.Time {
+	if seconds, err := strconv.ParseUint(value, 10, 32); err == nil {
+		return time.Now().Add(time.Duration(seconds) * time.Second)
+	}
+	at, _ := http.ParseTime(value)
+	return at
+}
+
 func (c *reporter) post(ctx context.Context, path string, body any) (protocol.Receipt, error) {
 	var ack protocol.Receipt
 	data, err := json.Marshal(body)
@@ -87,21 +115,23 @@ func (c *reporter) post(ctx context.Context, path string, body any) (protocol.Re
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return ack, err
+		return ack, transportError(err)
 	}
 	defer resp.Body.Close()
-	data, err = io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return ack, err
-	}
 	switch resp.StatusCode {
 	case 200:
+	case 429, 502, 503, 504:
+		return ack, retryHistory{fmt.Errorf("中心响应 HTTP %d", resp.StatusCode), retryAfter(resp.Header.Get("Retry-After"))}
 	case 403:
 		return ack, errors.New("节点世代待确认或已退休")
 	case 409:
 		return ack, errors.New("版本落后、冲突或累计回退，请人工核对节点数据库")
 	default:
 		return ack, fmt.Errorf("中心响应 HTTP %d", resp.StatusCode)
+	}
+	data, err = io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return ack, transportError(err)
 	}
 	if len(data) == 1<<20 || json.Unmarshal(data, &ack) != nil || ack.Identity != c.id || ack.ServerTime <= 0 {
 		return ack, errors.New("中心确认无效")
@@ -172,6 +202,10 @@ func (c *reporter) heartbeats(ctx context.Context, beats, extra <-chan protocol.
 			ack, err := c.post(ctx, "/agent/heartbeat", h)
 			end := time.Now()
 			if err == nil {
+				select {
+				case c.heartbeatOK <- struct{}{}:
+				default:
+				}
 				clock = estimateClock(start, end, ack.ServerTime)
 				err = c.confirmResults(h.Results, ack.Confirmed)
 				if len(ack.Confirmed) < len(h.Results) {
@@ -200,12 +234,28 @@ func (c *reporter) history(ctx context.Context) {
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
 	var log errorWindow
-	for {
-		log.report("历史同步失败", c.syncHistory(ctx))
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
+	var fast bool
+	for ctx.Err() == nil {
+		err := c.syncHistory(ctx)
+		log.report("历史同步失败", err)
+		retry, temporary := err.(retryHistory)
+		var recovered <-chan struct{}
+		if temporary && !fast {
+			recovered = c.heartbeatOK
+		}
+	wait:
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				fast = false
+			case <-recovered:
+				fast = true
+			}
+			if !time.Now().Before(retry.after) {
+				break wait
+			}
 		}
 	}
 }
