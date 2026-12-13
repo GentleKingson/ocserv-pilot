@@ -13,7 +13,7 @@
 {{$total:=.PeriodTotal}}{{with $total}}<div class="metrics"><div>总流量<b>{{template "value" (size .Total)}}</b></div><div><span class="legend"><span class="up">上传</span></span><b>{{template "value" (size .Up)}}</b></div><div><span class="legend"><span class="down">下载</span></span><b>{{template "value" (size .Down)}}</b></div></div>
 <div class="plot"><canvas data-from="{{$.From}}" data-to="{{$.To}}" data-group="{{$.Group}}" data-values="{{$.TrendJSON}}" aria-label="所选范围上传与下载"></canvas></div>
 {{else}}<p class="empty">所选时段暂无流量数据</p>{{end}}</section>
-<div class="columns"><section><h2>流量明细</h2><div class="scroll"><table><thead><tr><th>时间 · UTC</th><th>上传</th><th>下载</th><th>合计</th></tr></thead>
+<div class="columns"><section><h2>流量明细</h2><div class="scroll"><table><thead><tr><th>时间（UTC）</th><th>上传</th><th>下载</th><th>合计</th></tr></thead>
 <tbody>{{range .Periods}}<tr><td>{{.Label}}</td>{{template "bytes" .}}</tr>{{else}}{{template "empty"}}{{end}}</tbody></table></div></section>
 <section class="ranking"><h2>用户排行 <small>Top 20</small></h2><div class="scroll"><table><thead><tr><th>用户名</th><th>上传</th><th>下载</th><th>合计</th><th>占总流量</th></tr></thead>
 <tbody>{{range .Ranking}}<tr><td><a href="/traffic?user={{.Label}}&from={{$.From}}&to={{$.To}}&group={{$.Group}}{{if $.Node}}&node={{$.Node}}{{end}}">{{.Label}}</a></td>{{template "bytes" .}}

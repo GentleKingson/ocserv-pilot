@@ -63,8 +63,9 @@
 <div><span class="up"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21V3l-7 7m7-7 7 7"/></svg> 上传速率</span><b>{{if .ValidRates}}{{template "value" (printf "%s/s" (rate .Up))}}{{else}}—{{end}}</b></div>
 <div><span class="down"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18l-7-7m7 7 7-7"/></svg> 下载速率</span><b>{{if .ValidRates}}{{template "value" (printf "%s/s" (rate .Down))}}{{else}}—{{end}}</b></div>
 </section>
-{{if or .Incomplete (ne .ValidRates .Connections) (ne .Online (len .Nodes))}}
-<div class="notice"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 1 21h22ZM12 10v4m0 3v.5"/></svg> 部分节点离线或数据不完整。{{if .Connections}}实时速率仅统计正常上报的连接（{{.ValidRates}} / {{.Connections}}）。{{end}}<a href="/nodes">查看节点</a></div>{{end}}
+{{$nodeIssue := or .Incomplete (ne .Online (len .Nodes))}}
+{{if or $nodeIssue (ne .ValidRates .Connections)}}
+<div class="notice"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 1 21h22ZM12 10v4m0 3v.5"/></svg> {{if $nodeIssue}}部分节点离线或数据不完整。{{end}}{{if .Connections}}已获取 {{.ValidRates}} / {{.Connections}} 条连接的实时速率。{{end}}<a href="/nodes">查看节点</a></div>{{end}}
 <div class="summary"><section><div class="row"><h2>流量趋势 <small>过去 24 小时（UTC）· 空白处无数据</small></h2>{{template "legend"}}</div>
 <div class="plot"><canvas data-values="{{.TrendJSON}}" aria-label="逐小时上传与下载"></canvas></div>
 </section>
@@ -98,7 +99,7 @@
 {{$node:=.}}{{range .Pending}}
 <form class="action" method="post" data-node-name="{{$node.Name}}">{{template "csrf" $.CSRF}}
 <input type="hidden" name="id" value="{{$node.ID}}"><input type="hidden" name="epoch" value="{{.}}">
-待切换 <code>{{.}}</code><button name="action" value="confirm" data-title="启用新世代？">启用新世代</button></form>
+待确认 <code>{{.}}</code><button name="action" value="confirm" data-title="启用新世代？">启用新世代</button></form>
 {{end}}</td>{{end}}</tr>
 {{else}}<tr><td colspan="{{if eq .Path "/"}}6{{else}}7{{end}}" class="empty">尚未添加任何节点</td></tr>{{end}}
 </tbody></table></div></section>{{end}}
@@ -106,7 +107,7 @@
 
 {{define "online"}}
 <section><div class="row"><h2>活跃连接 <small id="count"></small></h2><small>{{.Connections}} 条连接 · {{.Users}} 位用户</small></div>
-<div class="snapshots">{{range .Nodes}}{{if or (not .Fresh) .Partial}}<span class="snapshot" data-node="{{.ID}}">{{.Name}} {{template "state" .}} {{if not .OnlineAt.IsZero}}{{stamp .OnlineAt.Unix}} UTC{{end}}</span>{{end}}{{else}}<a href="/nodes">前往添加节点</a>{{end}}</div>
+<div class="snapshots">{{range .Nodes}}{{if or (not .Fresh) .Partial}}<span class="snapshot" data-node="{{.ID}}">{{.Name}} {{template "state" .}} {{if not .OnlineAt.IsZero}}{{stamp .OnlineAt.Unix}} UTC{{end}}</span>{{end}}{{else}}<a href="/nodes">添加节点 →</a>{{end}}</div>
 <div class="scroll"><table id="connections"><thead><tr>
 <th><button class="sort">用户名</button></th><th><button class="sort">客户端 IP</button></th><th><button class="sort">VPN IP</button></th><th><button class="sort">时长</button></th><th><button class="sort">已上传</button></th><th><button class="sort">已下载</button></th><th><button class="sort">上传速率</button></th><th><button class="sort">下载速率</button></th><th><button class="sort">节点</button></th><th>操作</th></tr></thead><tbody>
 {{range .Nodes}}{{$node:=.}}{{range .Online}}
@@ -121,5 +122,5 @@
 <button class="plain warn" name="action" value="disconnect" data-title="断开连接？" data-confirm="断开 {{.Username}} 的连接（PID {{.PID}}）">断开连接</button>
 {{if not $node.Partial}}<button class="plain warn" name="action" value="user" data-title="断开该用户全部连接？" data-confirm="断开 {{.Username}} 当前的全部连接">断开该用户全部连接</button>{{end}}</form></details>{{else}}—{{end}}</td></tr>
 {{end}}{{end}}
-<tr id="noMatch"><td colspan="10" class="empty">{{if not .Nodes}}尚未添加任何节点{{else if or .Incomplete (ne .Online (len .Nodes))}}无匹配连接（部分节点数据暂不可用）{{else if not .Connections}}当前无活跃连接{{else}}无匹配连接{{end}}</td></tr>
+<tr id="noMatch"><td colspan="10" class="empty">{{if not .Nodes}}尚未添加任何节点{{else if not .Connections}}当前无活跃连接{{else if or .Incomplete (ne .Online (len .Nodes))}}无匹配连接（部分节点数据暂不可用）{{else}}无匹配连接{{end}}</td></tr>
 </tbody></table></div></section>{{end}}

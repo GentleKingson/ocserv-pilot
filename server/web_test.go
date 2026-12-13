@@ -114,7 +114,13 @@ func TestAdmin(t *testing.T) {
 		h.Online = append(h.Online, protocol.OnlineUser{SessionID: uuid.NewString(), User: ocserv.User{PID: 10 + i, Username: user, State: "connected", Device: "tun0", ConnectedAt: 10}})
 	}
 	h.Bans = json.RawMessage(`[{"IP":"invalid"},{"IP":"2001:0DB8::1"},{"IP":7}]`)
+	if !strings.Contains(request("/online", nil, 200).Body.String(), "当前无活跃连接") {
+		t.Fatal("missing empty state before first heartbeat")
+	}
 	beat()
+	if body := request("/", nil, 200).Body.String(); strings.Contains(body, "部分节点离线") || !strings.Contains(body, "0 / 3 条连接") {
+		t.Fatal("first rate sample reported as a node issue")
+	}
 	if bans, err := n.Latest(1).bans(); err != nil || len(bans) != 1 || bans[0].IP != "2001:db8::1" {
 		t.Fatal(bans, err)
 	}

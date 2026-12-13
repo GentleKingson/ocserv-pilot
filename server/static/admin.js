@@ -396,7 +396,7 @@ document.addEventListener("submit", async event => {
   try {
     if (operations) {
       if (!button.dataset.confirm || !await confirmAction(button,
-        `将在节点 ${node} 上${button.dataset.confirm}。指令 60 秒内有效，提交后可在操作记录中查看结果。`)) return;
+        `将在节点 ${node} 上${button.dataset.confirm}。命令 60 秒内有效，提交后可在操作记录中查看结果。`)) return;
       const action = document.createElement("input");
       action.type = "hidden";
       action.name = "action";
