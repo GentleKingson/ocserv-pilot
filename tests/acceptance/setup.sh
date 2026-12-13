@@ -65,10 +65,13 @@ EOF
 chmod 700 /etc/ocserv/capture tunnel.sh
 ip netns add client
 ip link add wan type veth peer name peer netns client
-ip address add 192.0.2.1/24 dev wan
+# ocserv exempts local subnets from ban scoring. Route only the two endpoints.
+ip address add 192.0.2.1/32 dev wan
 ip link set wan up
+ip route add 192.0.2.2/32 dev wan
 ip address add 198.51.100.1/32 dev lo
 ip -n client link set lo up
 ip -n client link set peer up
-ip -n client address add 192.0.2.2/24 dev peer
+ip -n client address add 192.0.2.2/32 dev peer
+ip -n client route add 192.0.2.1/32 dev peer
 if ip -n client route get 198.51.100.1; then exit 1; fi
