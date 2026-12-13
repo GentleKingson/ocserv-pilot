@@ -9,7 +9,7 @@ function draw() {
   if (!buckets.some(Boolean)) {
     const empty = document.createElement("p");
     empty.className = "empty";
-    empty.textContent = "最近 24 小时没有流量记录";
+    empty.textContent = "暂无流量数据";
     canvas.replaceWith(empty);
     chart = null;
     return;
@@ -161,7 +161,7 @@ function connections() {
       ![1, 2].some(i => row.cells[i].textContent.toLowerCase().includes(ip.value.toLowerCase()));
     if (!row.hidden) count++;
   }
-  $("#count").textContent = count + " 条记录" + (rows.some(r => !r.hidden && r.matches(".stale")) ? "（含陈旧快照）" : "");
+  $("#count").textContent = `共 ${count} 条` + (rows.some(r => !r.hidden && r.matches(".stale")) ? "（含未更新的连接）" : "");
   $("#noMatch").hidden = count > 0;
   if (column < 0) return;
   table.querySelector("[aria-sort]")?.removeAttribute("aria-sort");
@@ -221,11 +221,11 @@ async function copyCommand(button) {
   const code = button.querySelector("code");
   try {
     await navigator.clipboard.writeText(button.dataset.id);
-    feedback("已复制完整命令 ID");
+    feedback("已复制命令 ID");
   } catch {
-    feedback("复制失败，请手动复制完整命令 ID");
     code.textContent = button.dataset.id;
     window.getSelection().selectAllChildren(code);
+    feedback("自动复制失败，已选中文本，请手动复制");
   }
 }
 
@@ -350,7 +350,7 @@ async function refresh() {
     scrollTo(x, y);
   } catch {
     $("#time").classList.add("warn");
-    $("#time").textContent = "刷新失败，当前数据已陈旧";
+    $("#time").textContent = "刷新失败，当前显示上次更新的数据";
   } finally {
     refreshing = false;
   }
@@ -375,7 +375,7 @@ token?.addEventListener("close", () => {
 });
 async function confirmAction(button, message) {
   const dialog = $("#confirm");
-  dialog.querySelector("h2").textContent = "确认" + button.textContent;
+  dialog.querySelector("h2").textContent = button.dataset.title;
   dialog.querySelector("[value=ok]").textContent = button.textContent;
   dialog.querySelector("p").textContent = message;
   dialog.returnValue = "";
@@ -391,16 +391,12 @@ document.addEventListener("submit", async event => {
   if (submitting || !event.submitter) return;
   const button = event.submitter;
   const data = new URLSearchParams(new FormData(form, button));
-  const warning = {
-    rotate: "轮换后旧 Token 立即失效。",
-    revoke: "吊销后节点将停止上报。",
-    confirm: "确认后旧世代将永久退休。",
-  }[data.get("action")];
+  const node = form.dataset.nodeName;
   submitting = true;
   try {
     if (operations) {
       if (!button.dataset.confirm || !await confirmAction(button,
-        `节点 #${data.get("id")}：确认${button.dataset.confirm}？指令将在 60 秒内有效，请在命令记录核对结果。`)) return;
+        `将在节点 ${node} 上${button.dataset.confirm}。指令 60 秒内有效，提交后可在操作记录中查看结果。`)) return;
       const action = document.createElement("input");
       action.type = "hidden";
       action.name = "action";
@@ -410,24 +406,33 @@ document.addEventListener("submit", async event => {
       action.remove();
       return;
     }
-    if (warning && !await confirmAction(button, `节点 #${data.get("id")}${data.has("epoch") ? " · 新世代 " + data.get("epoch") : ""}：${warning}`)) return;
+    const warning = {
+      rotate: `将为节点 ${node} 生成新 Token，旧 Token 会立即失效。`,
+      revoke: `节点 ${node} 将立即失去上报权限，需轮换 Token 才能恢复。`,
+      confirm: `将节点 ${node} 切换至新世代 ${data.get("epoch")}。旧世代的历史数据将保留，之后不再接收新数据。`,
+    }[button.value];
+    if (warning && !await confirmAction(button, warning)) return;
     if (register.open) register.querySelector(".secondary").disabled = true;
     button.disabled = true;
     $("#error").textContent = "";
     const res = await fetch("/nodes", { method: "POST", body: data });
     if (res.redirected) return location.replace("/login");
-    if (!res.ok) throw Error();
     const text = await res.text();
     if (register.open) register.close();
+    if (!res.ok) {
+      $("#error").textContent = res.headers.get("Content-Type")?.startsWith("text/plain")
+        ? text.trim() : "服务端处理失败，请稍后重试";
+      return;
+    }
     if (text) {
       token.querySelector("pre").textContent = text;
       token.showModal();
     } else {
-      feedback(`节点 #${data.get("id")} 已完成${button.textContent}`);
+      feedback(button.value === "revoke" ? `已吊销 ${node} 的 Token` : `已为 ${node} 启用新世代`);
     }
   } catch {
     if (register?.open) register.close();
-    $("#error").textContent = "未能确认操作结果，请刷新页面后核对。";
+    $("#error").textContent = "请求未收到响应，请刷新页面确认状态。";
   } finally {
     submitting = false;
     button.disabled = false;

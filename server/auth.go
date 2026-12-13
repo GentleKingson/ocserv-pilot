@@ -109,7 +109,7 @@ func (n *Nodes) login(w http.ResponseWriter, r *http.Request) error {
 	if len(password) > 72 || bcrypt.CompareHashAndPassword(hash, password) != nil {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.WriteHeader(401)
-		return pages.ExecuteTemplate(w, "login", page{CSRF: nonce.Value, Error: "密码错误，请重新输入。"})
+		return pages.ExecuteTemplate(w, "login", page{CSRF: nonce.Value, Error: "密码不正确，请重试。"})
 	}
 	token, digest := issue()
 	// 校验期间可能已重置密码。

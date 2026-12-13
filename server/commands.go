@@ -188,21 +188,24 @@ func exchange(tx *sql.Tx, h protocol.Heartbeat, ack *protocol.Receipt) error {
 
 type commandView struct {
 	ocserv.Action
-	ID, Name, Status, Tone string
-	Created                int64
+	ID, Name string
+	Created  int64
+	commandOutcome
 }
 
-var outcomes = map[string]string{
-	"success":      "成功",
-	"failed":       "失败 · occtl 执行失败",
-	"expired":      "已过期",
-	"changed":      "拒绝 · 连接已变化",
-	"query_failed": "失败 · 无法复核连接",
-	"rejected":     "拒绝 · 参数或时限无效",
-	"unknown":      "结果未知 · 请人工核对",
-	"pending":      "等待下发",
-	"sent":         "已下发 · 等待结果",
-	"retired":      "已失效 · 世代已退休",
+type commandOutcome struct{ Status, Detail, Tone string }
+
+var outcomes = map[string]commandOutcome{
+	"success":      {"成功", "", "fresh"},
+	"failed":       {"失败", "occtl 执行失败", "danger"},
+	"expired":      {"已过期", "", ""},
+	"changed":      {"已跳过", "目标连接已变化", "danger"},
+	"query_failed": {"失败", "无法复核目标连接", "danger"},
+	"rejected":     {"已拒绝", "参数或有效期无效", "danger"},
+	"unknown":      {"状态未知", "请人工核对节点状态", "partial"},
+	"pending":      {"排队中", "", "waiting"},
+	"sent":         {"已下发", "等待结果", "waiting"},
+	"retired":      {"已失效", "节点世代已变更", ""},
 }
 
 func (p *page) operations(db *sql.DB, query url.Values) error {
@@ -249,17 +252,7 @@ func (p *page) operations(db *sql.DB, query url.Values) error {
 		if err = json.Unmarshal([]byte(data), &v.Action); err != nil {
 			return err
 		}
-		v.Status = outcomes[code]
-		switch code {
-		case "success":
-			v.Tone = "fresh"
-		case "pending", "sent":
-			v.Tone = "waiting"
-		case "failed", "query_failed", "rejected", "changed":
-			v.Tone = "danger"
-		case "unknown":
-			v.Tone = "partial"
-		}
+		v.commandOutcome = outcomes[code]
 		p.Commands = append(p.Commands, v)
 	}
 	return rows.Err()

@@ -29,15 +29,15 @@ var pages = template.Must(template.New("").Funcs(template.FuncMap{
 	"reason": func(code string) string {
 		switch code {
 		case "disconnect":
-			return "断线结算"
+			return "正常断开"
 		case "missing":
-			return "连续采样缺失"
+			return "未收到断开通知"
 		case "late":
-			return "迟到断线补正"
+			return "延迟补录"
 		case "ambiguous":
-			return "连接匹配不确定"
+			return "匹配冲突"
 		case "short":
-			return "短连接"
+			return "短时连接"
 		}
 		return code
 	},
@@ -79,9 +79,9 @@ func units(v float64) string {
 	return fmt.Sprintf("%.2f ZiB", v)
 }
 
-var forbidden = errors.New("表单已失效，请刷新页面")
-var badInput = errors.New("请检查节点、时间范围和查询条件")
-var titles = map[string]string{"/": "总览", "/nodes": "节点管理", "/online": "在线连接", "/traffic": "流量统计", "/audits": "会话审计", "/operations": "运维管理"}
+var forbidden = errors.New("页面已过期，请刷新后重试")
+var badInput = errors.New("请求参数无效，请检查后重试")
+var titles = map[string]string{"/": "总览", "/nodes": "节点", "/online": "活跃连接", "/traffic": "流量分析", "/audits": "连接日志", "/operations": "运维"}
 
 func (n *Nodes) web(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'")
@@ -101,7 +101,7 @@ func (n *Nodes) web(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, badInput.Error(), 400)
 	default:
 		slog.Error("管理请求失败", "error", err)
-		http.Error(w, "管理请求失败", 500)
+		http.Error(w, "服务端处理失败，请稍后重试", 500)
 	}
 }
 
@@ -113,7 +113,7 @@ func (n *Nodes) admin(w http.ResponseWriter, r *http.Request) error {
 			return badInput
 		}
 	} else if r.Method != "GET" {
-		http.Error(w, "不支持的请求", 405)
+		http.Error(w, "不支持该请求方式", 405)
 		return nil
 	}
 	if path == "/login" {
@@ -129,7 +129,7 @@ func (n *Nodes) admin(w http.ResponseWriter, r *http.Request) error {
 	}
 	if r.Method == "POST" && path == "/operations" {
 		if err = n.enqueue(r.PostForm); err == badInput {
-			http.Error(w, "目标或快照已失效，请返回并刷新后重新确认。", 400)
+			http.Error(w, "目标状态已变化，请返回刷新后重试。", 400)
 			return nil
 		} else if err != nil {
 			return err
@@ -263,19 +263,19 @@ func (p *page) loadNodes(n *Nodes) error {
 		case !v.Authorized:
 			v.State = "已吊销"
 		case v.Received.IsZero():
-			v.State = "等待快照"
+			v.State = "待接入"
 		case v.Offline(p.Now):
-			v.State = "离线 · 陈旧"
+			v.State = "离线"
 		default:
 			p.Online++
 			if v.CollectionFailed || p.Now.Sub(v.OnlineAt) >= 30*time.Second {
-				v.State = "采集失败 · 陈旧"
+				v.State = "采集异常"
 				p.Incomplete = true
 			} else {
 				v.Fresh = true
 				v.State = "在线"
 				if v.Partial {
-					v.State = "部分采集"
+					v.State = "部分数据"
 					p.Incomplete = true
 				}
 				for _, u := range v.Online {

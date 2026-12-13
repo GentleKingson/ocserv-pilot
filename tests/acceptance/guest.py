@@ -139,7 +139,7 @@ def login():
         raise
     request("/login", {"csrf": csrf(page), "password": Path("password").read_text().strip()})
     page = request("/nodes")
-    assert "注册节点" in page
+    assert "添加节点" in page
     return csrf(page)
 
 

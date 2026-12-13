@@ -1,37 +1,37 @@
 {{define "target"}}<input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="epoch" value="{{.Epoch}}">{{end}}
 {{define "operations"}}
-<section><div class="row"><h2>节点运维</h2><small>仅有效快照可解除封禁</small></div>
+<section><div class="row"><h2>节点操作与封禁</h2><small>仅可解除在线节点最新列表中的封禁</small></div>
 <div class="scroll"><table class="bans">
-<thead><tr><th>节点</th><th>状态</th><th>封禁快照 · UTC</th><th>配置</th><th>封禁 IP</th><th class="num">分值</th><th>操作</th></tr></thead>
+<thead><tr><th>节点</th><th>状态</th><th>更新时间（UTC）</th><th>配置</th><th>封禁 IP</th><th class="num">封禁分值</th><th>操作</th></tr></thead>
 <tbody>
 {{range .Nodes}}
 {{$node:=.}}{{$rows:=or (len .BanList) 1}}
 <tr>
 <td class="node" rowspan="{{$rows}}">{{.Name}}</td>
 <td rowspan="{{$rows}}">{{template "state" .}}</td>
-<td rowspan="{{$rows}}">{{if .BansAt.IsZero}}等待快照{{else}}{{stamp .BansAt.Unix}}{{if not .BansFresh}} <span class="tag partial">已陈旧</span>{{end}}{{end}}</td>
+<td rowspan="{{$rows}}">{{if .BansAt.IsZero}}等待上报{{else}}{{stamp .BansAt.Unix}}{{if not .BansFresh}} <span class="tag partial">未更新</span>{{end}}{{end}}</td>
 <td rowspan="{{$rows}}">{{if not (.Offline $.Now)}}
-<form action="/operations" method="post">{{template "csrf" $.CSRF}}{{template "target" .}}
-<button name="action" class="secondary" value="reload" data-confirm="请求 ocserv 重载配置">重载配置</button></form>
+<form action="/operations" method="post" data-node-name="{{.Name}}">{{template "csrf" $.CSRF}}{{template "target" .}}
+<button name="action" class="secondary" value="reload" data-title="重载 ocserv 配置？" data-confirm="重载 ocserv 配置">重载配置</button></form>
 {{else}}—{{end}}</td>
 {{range $i,$ban:=.BanList}}
 {{if $i}}</tr><tr>{{end}}
 <td class="address {{if not $node.BansFresh}}stale{{end}}">{{.IP}}</td><td class="num">{{.Score}}</td>
 <td>{{if $node.BansFresh}}
-<form action="/operations" method="post">{{template "csrf" $.CSRF}}{{template "target" $node}}
+<form action="/operations" method="post" data-node-name="{{$node.Name}}">{{template "csrf" $.CSRF}}{{template "target" $node}}
 <input type="hidden" name="ip" value="{{.IP}}">
-<button class="plain" name="action" value="unban" data-confirm="解除 {{.IP}} 的封禁">解除封禁</button></form>
+<button class="plain" name="action" value="unban" data-title="解除 IP 封禁？" data-confirm="解除对 {{.IP}} 的封禁">解除封禁</button></form>
 {{else}}—{{end}}</td>
 {{else}}
 <td colspan="3"><small>{{if .BansFresh}}暂无封禁 IP{{else}}—{{end}}</small></td>
 {{end}}
 </tr>
-{{else}}<tr><td class="empty" colspan="7">尚未注册节点。<a href="/nodes">前往节点管理 →</a></td></tr>{{end}}
+{{else}}<tr><td class="empty" colspan="7">尚未添加任何节点。<a href="/nodes">添加节点 →</a></td></tr>{{end}}
 </tbody></table></div></section>
-<section><div class="row"><h2>命令记录</h2><small>有效期 60 秒 · 保留 90 天</small></div>
+<section><div class="row"><h2>操作记录</h2><small>指令 60 秒内有效 · 保留 90 天</small></div>
 <div class="scroll"><table><thead><tr><th>创建时间 · UTC</th><th>节点</th><th>动作与目标</th><th>状态</th><th>命令 ID</th></tr></thead><tbody>
-{{range .Commands}}<tr><td>{{stamp .Created}}</td><td>{{.Name}}</td><td>{{if eq .Kind "disconnect"}}踢出 {{.Username}} #{{.PID}}<br><small>连接于 {{stamp .ConnectedAt}}</small>{{else if eq .Kind "unban"}}解封 {{.IP}}{{else}}请求重载配置{{end}}</td><td><span class="tag {{.Tone}}">{{.Status}}</span></td>
+{{range .Commands}}<tr><td>{{stamp .Created}}</td><td>{{.Name}}</td><td>{{if eq .Kind "disconnect"}}断开 {{.Username}}（PID {{.PID}}）<br><small>连接于 {{stamp .ConnectedAt}}</small>{{else if eq .Kind "unban"}}解除封禁 {{.IP}}{{else}}重载配置{{end}}</td><td><span class="tag {{.Tone}}">{{.Status}}</span>{{with .Detail}}<br><small>{{.}}</small>{{end}}</td>
 <td><button class="plain copy" id="copy-{{.ID}}" type="button" title="{{.ID}}" data-id="{{.ID}}" aria-label="复制完整命令 ID">
 <code>{{printf "%.8s" .ID}}…</code><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 5V3H3v13h2"/></svg></button></td></tr>
-{{else}}<tr><td class="empty" colspan="5">暂无命令记录</td></tr>{{end}}</tbody></table></div>
+{{else}}<tr><td class="empty" colspan="5">暂无操作记录</td></tr>{{end}}</tbody></table></div>
 {{if .Prev}}<a href="{{.Prev}}">上一页</a>{{end}} {{if .Next}}<a href="{{.Next}}">下一页</a>{{end}}</section>{{end}}

@@ -141,7 +141,7 @@ func TestAdmin(t *testing.T) {
 			t.Fatal(got)
 		}
 	}
-	if strings.Count(request("/operations", nil, 200).Body.String(), "连接已变化") != 2 {
+	if strings.Count(request("/operations", nil, 200).Body.String(), "已跳过</span><br><small>目标连接已变化</small>") != 2 {
 		t.Fatal("missing per-target results")
 	}
 	if err = setPassword(db, []byte("new password")); err != nil {

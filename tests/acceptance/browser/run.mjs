@@ -72,8 +72,8 @@ async function capture(name) {
         case 'operations':
           if (!row.closest('.bans')) {
             c[1].textContent = 'node-1';
-            if (c[2].textContent.startsWith('踢出')) c[2].textContent = '踢出 user-1';
-            else if (c[2].textContent !== '请求重载配置') c[2].textContent = '解封 peer-1';
+            if (c[2].textContent.startsWith('断开')) c[2].textContent = '断开 user-1';
+            else if (c[2].textContent !== '重载配置') c[2].textContent = '解除封禁 peer-1';
             c[4].textContent = '•••';
           }
       }
@@ -297,8 +297,8 @@ async function run() {
     Object.assign(e, await evaluate(() => {
       const actions = [...document.querySelectorAll('#live > section:last-of-type tbody tr')]
         .filter(r => r.cells[3]?.innerText === '成功').map(r => r.cells[2].innerText);
-      return { disconnect: actions.filter(a => a.startsWith('踢出 ')).length,
-        unban: actions.filter(a => a.startsWith('解封 ')).length, reload: actions.filter(a => a === '请求重载配置').length };
+      return { disconnect: actions.filter(a => a.startsWith('断开 ')).length,
+        unban: actions.filter(a => a.startsWith('解除封禁 ')).length, reload: actions.filter(a => a === '重载配置').length };
     }));
     requireThat(e.disconnect >= 2 && e.unban && e.reload);
     await capture('operations');
@@ -319,7 +319,10 @@ async function run() {
       document.querySelector('.menu summary').click();
       document.querySelector('button[value=rotate]').click();
       const dialog = document.querySelector('#confirm[open]');
-      if (!dialog?.textContent.includes('轮换后旧 Token 立即失效')) return false;
+      const node = document.querySelector('tbody tr td a').textContent;
+      if (dialog?.querySelector('h2').textContent !== '轮换节点 Token？' ||
+          !dialog.querySelector('#impact').textContent.includes(`节点 ${node} 生成新 Token，旧 Token 会立即失效`) ||
+          dialog.querySelector('[value=ok]').textContent !== '轮换 Token') return false;
       dialog.querySelector('[value=ok]').click();
       return true;
     });
