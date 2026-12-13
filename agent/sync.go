@@ -34,6 +34,7 @@ type reporter struct {
 	server, token string
 	http          http.Client
 	heartbeatOK   chan struct{}
+	settled       chan struct{}
 }
 
 func newReporter(db *sql.DB, cfg *Config) (*reporter, error) {
@@ -48,7 +49,10 @@ func newReporter(db *sql.DB, cfg *Config) (*reporter, error) {
 	if cfg.NodeID <= 0 || err != nil || len(raw) != 32 || strings.ContainsAny(cfg.Token, "\r\n") {
 		return nil, errors.New("节点 ID 或 Token 无效")
 	}
-	c := &reporter{db: db, server: "https://" + u.Host, token: cfg.Token, heartbeatOK: make(chan struct{})}
+	c := &reporter{
+		db: db, server: "https://" + u.Host, token: cfg.Token,
+		heartbeatOK: make(chan struct{}), settled: make(chan struct{}, 1),
+	}
 	c.id.NodeID = cfg.NodeID
 	c.http.Timeout = 8 * time.Second
 	c.http.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
@@ -252,6 +256,12 @@ func (c *reporter) history(ctx context.Context) {
 				fast = false
 			case <-recovered:
 				fast = true
+			case <-c.settled:
+				// 失败期间继续落库，由恢复心跳或定期同步统一补传。
+				if err != nil {
+					continue
+				}
+				fast = false
 			}
 			if !time.Now().Before(retry.after) {
 				break wait

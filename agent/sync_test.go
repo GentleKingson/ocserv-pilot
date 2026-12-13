@@ -60,17 +60,34 @@ func TestSyncHistoryOnStart(t *testing.T) {
 		c.history(ctx)
 	}()
 	defer func() { cancel(); <-done }()
-	for {
-		var ack int
-		if err := c.db.QueryRowContext(ctx, "SELECT acked_revision FROM traffic_hourly").Scan(&ack); err != nil {
-			t.Fatal(err)
+	waitFor := func(query string) {
+		t.Helper()
+		for {
+			var ready bool
+			if err := c.db.QueryRowContext(ctx, query).Scan(&ready); err != nil {
+				t.Fatal(err)
+			}
+			if ready {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
 		}
-		if ack == 1 {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
 	}
+	waitFor("SELECT acked_revision=1 FROM traffic_hourly")
 	checkRows(t, center, "traffic_hourly WHERE upload_bytes=100 AND download_bytes=7 AND revision=1", 1)
+
+	// 启动同步已完成，下一次分钟周期前应能收到新提交的断线审计。
+	l, err := startLedger(c.db, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := ocserv.Disconnect{EventID: uuid.NewString(), PID: 7, Username: "A", Device: "tun0", OccurredAt: now, Duration: new(int64(2)), Upload: 12, Download: 8}
+	if changed, err := l.settle(e); err != nil || !changed {
+		t.Fatalf("settle: changed=%v err=%v", changed, err)
+	}
+	c.settled <- struct{}{}
+	waitFor("SELECT NOT EXISTS(SELECT 1 FROM session_audits)")
+	checkRows(t, center, "session_audits WHERE json_extract(detail,'$.Reason')='short' AND username='A'", 1)
 }
 
 func TestSyncHistory(t *testing.T) {
@@ -132,7 +149,7 @@ func TestSyncHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	e := ocserv.Disconnect{EventID: uuid.NewString(), PID: 3, Username: "A", Device: "tun0", OccurredAt: at + 5, Duration: new(int64(15)), Upload: 99, Download: 13}
-	if err = l.settle(e); err != nil {
+	if _, err = l.settle(e); err != nil {
 		t.Fatal(err)
 	}
 	if err = c.confirm(ctx, old, ack); err != nil {

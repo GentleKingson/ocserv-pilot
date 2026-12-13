@@ -90,7 +90,8 @@ func Run(ctx context.Context, db *sql.DB, cfg *Config) error {
 		}
 		beats <- h
 	}
-	spoolLog.report("断线消费异常", l.drain(ocserv.Spool, 0))
+	_, err = l.drain(ocserv.Spool, 0)
+	spoolLog.report("断线消费异常", err)
 	wg.Go(func() { client.history(ctx) })
 	sample()
 	for {
@@ -98,7 +99,14 @@ func Run(ctx context.Context, db *sql.DB, cfg *Config) error {
 		case <-ctx.Done():
 			return nil
 		case <-spool.C:
-			spoolLog.report("断线消费异常", l.drain(ocserv.Spool, 0))
+			changed, err := l.drain(ocserv.Spool, 0)
+			spoolLog.report("断线消费异常", err)
+			if changed {
+				select {
+				case client.settled <- struct{}{}:
+				default:
+				}
+			}
 		case <-daily.C:
 			cleanupDue = true
 			if _, err := db.Exec(`DELETE FROM commands WHERE confirmed=1 AND started_at<=unixepoch()-86400`); err != nil {
@@ -154,11 +162,12 @@ func (l *ledger) cleanupSessions(dir string) error {
 	return err
 }
 
-func (l *ledger) drain(dir string, owner uint32) error {
+func (l *ledger) drain(dir string, owner uint32) (bool, error) {
 	files, err := os.ReadDir(dir)
 	if err != nil {
-		return err
+		return false, err
 	}
+	var changed bool
 	var first error
 	bad := make(map[string]syscall.Stat_t)
 	for _, f := range files {
@@ -183,7 +192,9 @@ func (l *ledger) drain(dir string, owner uint32) error {
 			bad[path] = st
 		}
 		if err == nil {
-			err = l.settle(e)
+			var committed bool
+			committed, err = l.settle(e)
+			changed = changed || committed
 		}
 		if err == nil {
 			err = os.Remove(path)
@@ -193,7 +204,7 @@ func (l *ledger) drain(dir string, owner uint32) error {
 		}
 	}
 	l.bad = bad
-	return first
+	return changed, first
 }
 
 var invalidEvent = errors.New("断线文件无效")
