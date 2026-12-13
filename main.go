@@ -20,7 +20,7 @@ import (
 	"github.com/GentleKingson/ocserv-pilot/server"
 )
 
-const usage = "用法: ocservpilot {server|agent|admin reset-password} [-config /path/to/config.json] | hook disconnect | privileged {collect|execute} | doctor {server|agent}"
+const usage = "用法: ocpilot {server|agent|admin reset-password} [-config /path/to/config.json] | hook disconnect | privileged {collect|execute} | doctor {server|agent}"
 
 func main() {
 	if err := run(context.Background(), os.Args[1:]); err != nil {

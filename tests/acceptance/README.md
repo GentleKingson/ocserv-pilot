@@ -14,12 +14,11 @@ CGO_ENABLED=0 go test -count=1 -timeout=50s -skip '^TestAcceptance' ./...
 CGO_ENABLED=0 go test -count=1 -timeout=50s ./server -run '^TestAdmin$'
 ```
 
-## 手动运行八环境验收
+## 发布与八环境验收
 
-1. 在 [Actions → OcservPilot 隔离验收](https://github.com/GentleKingson/ocserv-pilot/actions/workflows/acceptance.yml) 点击 **Run workflow**，选择待测分支或标签。
-2. 在 `ocserv_version` 填写 `ocserv-pkg` 正式版标签（如 `1.6.1`），留空则统一使用最新正式版。启动工作流。
-3. 查看 `lock`。核心回归通过后，[工作流](../../.github/workflows/acceptance.yml)锁定版本，优先从此前的正式版升级。没有正式版时尝试 [report.py](report.py) 指定的基线。没有可安装基线时只演练同版升级，跨版结果为 `UNVERIFIED`。
-4. 等待 `gate` 汇总。Debian 12/13、Ubuntu 22.04/24.04 各跑两种架构。八个独立 Runner 各启动一台虚拟机，amd64 用 KVM，arm64 用 TCG。
+推送正式版标签（首版 `v0.1.0`）会触发[单一工作流](../../.github/workflows/acceptance.yml)。`lock` 运行核心回归，锁定 ocserv 正式版并构建双架构双角色 DEB。初跑和重试均下载同一个 `packages` Artifact，校验摘要后在隔离虚拟机内通过 APT 安装。Debian 12/13 和 Ubuntu 22.04/24.04 各跑 amd64（KVM）与 arm64（TCG）。
+
+首版测试同版本重装，后续版本下载并校验上一正式版 DEB，验证先升级 Server 再升级 Agent。所有版本验证运行中拒绝升级、保留数据卸载与重装、Hook 保护和独立清除。浏览器与 Token 轮换通过后才清除。八个环境通过 `gate` 后，只有 `release` 可写入 GitHub Releases，发布同一批四个包与 `SHA256SUMS`。
 
 `setup.sh` 和 `guest.py` 会改变网络、证书、配置和服务，仅在隔离虚拟机中执行。更新[镜像清单](images)时核对官方摘要，原始版本见 [ocserv-pkg 清单](https://github.com/GentleKingson/ocserv-pkg/blob/4fcd137c018889ea7e7072831c66587c4ae0cb89/tests/acceptance/images)。
 

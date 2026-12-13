@@ -1,11 +1,7 @@
-name: OcservPilot 隔离验收
+name: OcservPilot DEB 验收与发布
 on:
-  workflow_dispatch:
-    inputs:
-      ocserv_version:
-        description: ocserv-pkg 正式版标签（留空取最新正式版）
-        required: false
-        type: string
+  push:
+    tags: ['v*']
 permissions:
   contents: read
 jobs:
@@ -13,10 +9,10 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       lock: ${{ steps.resolve.outputs.lock }}
+      artifact: ${{ steps.packages.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-go@v5
         with:
@@ -26,8 +22,16 @@ jobs:
       - id: resolve
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ inputs.ocserv_version }}
         run: python3 tests/acceptance/report.py lock >> "$GITHUB_OUTPUT"
+      - run: python3 -m unittest discover -s tests/acceptance
+      - run: sh deploy/package.sh "${GITHUB_REF_NAME#v}"
+      - uses: actions/upload-artifact@v4
+        id: packages
+        with:
+          name: packages
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
   first:
     needs: lock
     strategy:
@@ -44,6 +48,7 @@ jobs:
       - uses: ./tests/acceptance
         env:
           LOCK: ${{ needs.lock.outputs.lock }}
+          ARTIFACT_ID: ${{ needs.lock.outputs.artifact }}
           DIST: ${{ matrix.dist }}
           ARCH: ${{ matrix.arch }}
           ATTEMPT: '1'
@@ -81,6 +86,7 @@ jobs:
       - uses: ./tests/acceptance
         env:
           LOCK: ${{ needs.lock.outputs.lock }}
+          ARTIFACT_ID: ${{ needs.lock.outputs.artifact }}
           DIST: ${{ matrix.dist }}
           ARCH: ${{ matrix.arch }}
           ATTEMPT: '2'
@@ -109,3 +115,20 @@ jobs:
             junit.xml
           retention-days: 30
           if-no-files-found: error
+  release:
+    needs: [lock, gate]
+    if: ${{ !cancelled() && needs.lock.result == 'success' && needs.gate.result == 'success' }}
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.lock.outputs.artifact }}
+          merge-multiple: true
+      - name: 发布已验收的 DEB
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum --check --strict SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes *.deb SHA256SUMS

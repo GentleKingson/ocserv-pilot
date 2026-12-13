@@ -1,7 +1,7 @@
 #!/bin/bash
 # Disposable guest only. Never run against an installed node.
 set -euo pipefail
-[[ $PWD == /root && -f package.deb && -f old.tgz && -f new.tgz ]]
+[[ $PWD == /root && -f package.deb && -f versions ]]
 trap 'printf "{\"stage\":\"setup\",\"line\":%d,\"exit\":%d}\n" "$LINENO" "$?" >report.json' ERR
 # shellcheck source=/dev/null
 source /etc/os-release
@@ -12,7 +12,6 @@ apt-get update -o APT::Update::Error-Mode=any
 if dpkg-query -W ocserv; then exit 1; fi
 apt-get install -y --no-remove --no-install-recommends ./package.deb sudo openconnect nginx openssl ca-certificates iproute2 python3
 [[ $(dpkg-query -W -f='${Version}' ocserv) == "$3" ]]
-for src in old new; do mkdir "$src"; tar xzf "$src.tgz" -C "$src"; done
 umask 077
 openssl req -new -x509 -nodes -newkey rsa:2048 -days 2 -subj /CN=Pilot-CA -keyout ca.key -out ca.crt \
     -addext 'basicConstraints=critical,CA:TRUE' -addext 'keyUsage=critical,keyCertSign,cRLSign'

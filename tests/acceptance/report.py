@@ -26,7 +26,7 @@ TESTS = {
 }
 CHECKS = [
     "install",
-    "upgrade",
+    "purge",
     "reinstall",
     "hook-failure",
     "permissions",
@@ -44,42 +44,34 @@ VERSION = r"(\d+\.\d+\.\d+)(?:-([1-9]\d*))?"
 EVIDENCE_ERRORS = (AssertionError, KeyError, ValueError, TypeError, OSError, IndexError, AttributeError)
 
 
+def version(tag):
+    if not re.fullmatch(r"v(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}", tag):
+        sys.exit("正式版标签必须为 vX.Y.Z")
+    return tag[1:]
+
+
+def baseline(current, releases):
+    if current == "0.1.0":
+        return current
+    previous = next((r for r in releases if not r["draft"] and not r["prerelease"]), None)
+    if previous is None:
+        sys.exit("缺少上一正式版")
+    old = version(previous["tag_name"])
+    if tuple(map(int, old.split("."))) >= tuple(map(int, current.split("."))):
+        sys.exit("版本必须高于上一正式版")
+    return old
+
+
 def lock():
     def api(path):
         return json.loads(sp.check_output(["gh", "api", "repos/GentleKingson/" + path]))
 
-    tag = os.getenv("VERSION", "")
-    if tag and not re.fullmatch(VERSION, tag):
-        sys.exit("ocserv_version 格式错误")
-    release = api("ocserv-pkg/releases/" + ("tags/" + tag if tag else "latest"))
-    assert not release["draft"] and not release["prerelease"] and re.fullmatch(VERSION, release["tag_name"])
-    head = os.environ["GITHUB_SHA"]
-    candidates = [
-        r["tag_name"] for r in api("ocserv-pilot/releases?per_page=100") if not r["draft"] and not r["prerelease"]
-    ]
-    if not candidates:
-        candidates.append("65f14ddba35603ea152fe5da77c2c8a2e37472e4")
-    baseline = head
-    for ref in candidates:
-        rev = sp.run(
-            ["git", "rev-parse", "--verify", "--quiet", "--end-of-options", ref + "^{commit}"],
-            check=False,
-            capture_output=True,
-            text=True,
-        )
-        sha = rev.stdout.strip()
-        if rev.returncode or sha == head or sp.call(["git", "merge-base", "--is-ancestor", sha, head]):
-            continue
-        if all(
-            not sp.call(["git", "cat-file", "-e", sha + ":deploy/" + script])
-            for script in ("install.sh", "package.sh")
-        ):
-            baseline = sha
-            break
-    print(
-        "lock="
-        + json.dumps({"head": head, "baseline": baseline, "ocserv": release["tag_name"]}, separators=(",", ":"))
-    )
+    current = version(os.environ["GITHUB_REF_NAME"])
+    releases = [] if current == "0.1.0" else api("ocserv-pilot/releases?per_page=100")
+    ocserv = api("ocserv-pkg/releases/latest")["tag_name"]
+    assert re.fullmatch(VERSION, ocserv)
+    meta = dict(head=os.environ["GITHUB_SHA"], version=current, baseline=baseline(current, releases), ocserv=ocserv)
+    print("lock=" + json.dumps(meta, separators=(",", ":")))
 
 
 def controlled(lines):
@@ -95,7 +87,9 @@ def controlled(lines):
 def validate(directory, report):
     d, a = report["dist"], report["arch"]
     meta = report["lock"]
-    assert meta["head"] != meta["baseline"] and report["stage"] == "complete"
+    assert report["stage"] == "complete"
+    change = "same-version" if meta["version"] == "0.1.0" else "upgrade"
+    assert (meta["version"] == meta["baseline"]) == (change == "same-version")
     target, digest, url = IMAGES[d, a]
     base, rev = re.fullmatch(VERSION, meta["ocserv"]).groups()
     vm = report["vm"]
@@ -105,16 +99,17 @@ def validate(directory, report):
         t["action"] == "pass" for t in report["controlled"].values()
     )
     g = report["guest"]
-    assert g["stage"] == "complete" and g["checks"] == dict.fromkeys(CHECKS, "PASS") and "error" not in g
+    assert g["stage"] == "complete" and g["checks"] == dict.fromkeys([*CHECKS, change], "PASS") and "error" not in g
     v = g["versions"]
     assert (v["os"], v["arch"], v["kernel"]) == (d, a, "x86_64" if a == "amd64" else "aarch64")
     assert all(v[key] for key in ("ocserv", "occtl", "openconnect", "sudo"))
-    for key in ("upgrade", "reinstall"):
+    assert g["packages"] == [meta["baseline"], meta["version"]]
+    for key in (change, "reinstall"):
         before, after = g[key]
         assert before == after and before["hours"] and before["center"] and before["audits"] > 0
         assert before["configsEqual"] and before["databaseEqual"] and before["epoch"] == "epoch-1"
-        assert (before["pending"] > 0) == (key == "upgrade")
-        assert any(row[-2] > row[-1] for row in before["hours"]) == (key == "upgrade")
+        assert (before["pending"] > 0) == (key == change)
+        assert any(row[-2] > row[-1] for row in before["hours"]) == (key == change)
     recovery = g["recovery"]
     assert recovery["pending"] == 4 and any(row[-2] > row[-1] for row in recovery["before"])
     assert (
@@ -234,9 +229,6 @@ def execute(work, out, r):
         if rc in (3, 124) or stage == "guest" and "guest" not in r:
             return "UNVERIFIED"
         return "FAIL"
-    if r["lock"]["head"] == r["lock"]["baseline"]:
-        r["stage"] = "same-version"
-        return "UNVERIFIED"
     validate(out, r)
     return "PASS"
 
@@ -290,7 +282,7 @@ def gate(meta):
     rows = []
     lines = [
         "## OcservPilot 隔离验收",
-        f"提交 `{meta.get('head')}`，升级基线 `{meta.get('baseline')}`，ocserv `{meta.get('ocserv')}`。",
+        f"提交 `{meta.get('head')}`，软件包 `{meta.get('baseline')} → {meta.get('version')}`，ocserv `{meta.get('ocserv')}`。",
         "",
         "| 环境 | 结果 | 秒 | 首次 | 重试 | 停止项 |",
         "|---|---|---:|---|---|---|",

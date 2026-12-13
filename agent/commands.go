@@ -94,7 +94,7 @@ func invoke(parent context.Context, deadline time.Time, a ocserv.Action) string 
 	}
 	ctx, cancel := context.WithDeadline(parent, deadline)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "/usr/bin/sudo", "-n", "/usr/local/bin/ocservpilot", "privileged", "execute")
+	cmd := exec.CommandContext(ctx, "/usr/bin/sudo", "-n", "/usr/bin/ocpilot-agent", "privileged", "execute")
 	cmd.Stdin = bytes.NewReader(data)
 	cmd.WaitDelay = time.Second
 	out, err := cmd.Output()

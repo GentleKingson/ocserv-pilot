@@ -1,0 +1,22 @@
+#!/bin/sh
+set -eu
+[ "$1" = remove ] || exit 0
+pkg=$DPKG_MAINTSCRIPT_PACKAGE
+if [ "$pkg" = ocservpilot-agent ]; then
+    conf=${OCSERV_CONF:-/etc/ocserv/ocserv.conf}
+    if [ -e "$conf" ] || [ -L "$conf" ] || [ -n "${OCSERV_CONF:-}" ]; then
+        hook=$(awk '/^[[:space:]]*disconnect-script[[:space:]]*=/ {print}' "$conf")
+        case "$hook" in
+            */etc/ocservpilot/disconnect-hook*) echo '请先解除 Hook 引用并使配置生效' >&2; exit 1 ;;
+        esac
+    fi
+    if [ "${HOOK_DETACHED:-}" != yes ]; then
+        echo '确认所有配置与串联脚本已解除 Hook 引用后设置 HOOK_DETACHED=yes' >&2
+        exit 1
+    fi
+fi
+systemctl disable --now "$pkg.service"
+if [ "$pkg" = ocservpilot-agent ]; then
+    rm -f /etc/sudoers.d/ocservpilot
+fi
+update-alternatives --remove ocpilot "/usr/bin/ocpilot-${pkg#ocservpilot-}"

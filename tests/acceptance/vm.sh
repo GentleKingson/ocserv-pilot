@@ -16,14 +16,14 @@ trap cleanup EXIT
 trap 'exit 143' TERM
 probes=(agent server ocserv)
 stage build
-[[ $(git rev-parse HEAD) == "$GITHUB_SHA" && $(git -C baseline rev-parse HEAD) == "$(jq -r .baseline <<<"$LOCK")" ]]
-(cd baseline && sh deploy/package.sh)
-sh deploy/package.sh "$ARCH"
+[[ $(git rev-parse HEAD) == "$GITHUB_SHA" ]]
+(cd dist && sha256sum --check --strict SHA256SUMS)
+current=$(jq -r .version <<<"$LOCK")
+baseline=$(jq -r .baseline <<<"$LOCK")
+cp dist/ocservpilot-{agent,server}_"$current"_"$ARCH".deb "$work/"
 for pkg in "${probes[@]}"; do
     CGO_ENABLED=0 go test -c -o "$work/$pkg.test" "./$pkg"
 done
-mv "baseline/ocservpilot-linux-$ARCH.tar.gz" "$work/old.tgz"
-mv "ocservpilot-linux-$ARCH.tar.gz" "$work/new.tgz"
 cd "$work"
 read -r _ _ target digest url < <(grep "^$DIST $ARCH " "$here/images")
 stage package
@@ -37,6 +37,15 @@ fetch() {
     curl -fsSL --max-time 600 "$1" -o "$2" || rc=$?
     case $rc in 0) ;; 6|7|28) exit 75 ;; *) exit 2 ;; esac
 }
+if [[ $baseline != "$current" ]]; then
+    base=https://github.com/$GITHUB_REPOSITORY/releases/download/v$baseline
+    fetch "$base/SHA256SUMS" previous.sums
+    for deb in ocservpilot-{agent,server}_"$baseline"_"$ARCH".deb; do
+        fetch "$base/$deb" "$deb"
+        awk -v f="$deb" '$2==f' previous.sums | sha256sum --check --strict -
+    done
+fi
+printf '%s %s\n' "$baseline" "$current" >versions
 base=https://github.com/GentleKingson/ocserv-pkg/releases/download/$tag
 fetch "$base/SHA256SUMS" sums
 fetch "$base/$file" package.deb
@@ -119,7 +128,7 @@ until remote true; do (( SECONDS < deadline )) || exit 2; sleep 5; done
 echo cloud-init >boot-step
 remote cloud-init status --wait
 stage setup
-tar cf - new.tgz old.tgz package.deb ./*.test -C "$here" guest.py setup.sh tunnel.sh | remote tar xf -
+tar cf - versions ./*.deb ./*.test -C "$here" guest.py setup.sh tunnel.sh | remote tar xf -
 remote "bash setup.sh $DIST $ARCH $version" || { remote cat report.json >guest.json; exit 1; }
 stage controlled
 for pkg in "${probes[@]}"; do

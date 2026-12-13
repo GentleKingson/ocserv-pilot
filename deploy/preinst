@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+unit=$DPKG_MAINTSCRIPT_PACKAGE
+if [ "$1" = upgrade ]; then
+    state=$(systemctl show -p ActiveState --value "$unit.service")
+    case "$state" in
+        inactive|failed) ;;
+        *) echo "请先执行 sudo systemctl stop $unit 再升级" >&2; exit 1 ;;
+    esac
+fi

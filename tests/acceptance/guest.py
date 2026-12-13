@@ -16,7 +16,10 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-BIN = "/usr/local/bin/ocservpilot"
+BIN = "/usr/bin/ocpilot"
+AGENT_BIN = "/usr/bin/ocpilot-agent"
+SERVER_BIN = "/usr/bin/ocpilot-server"
+APT = ["env", "DEBIAN_FRONTEND=noninteractive", "NEEDRESTART_MODE=l", "apt-get", "-y"]
 AGENT, SERVER = "ocservpilot-agent", "ocservpilot-server"
 ACCOUNT = "ocservpilot"
 CONF = Path("/etc/ocserv/ocserv.conf")
@@ -158,6 +161,25 @@ def history(token, hours):
         return err.code
 
 
+def installed(pkg):
+    return run("dpkg-query", "-W", "-f=${Version}", pkg)
+
+
+def install_cmd(pkg, version, reinstall=False):
+    arch = report["versions"]["arch"]
+    flags = ["--reinstall"] if reinstall else []
+    return [*APT, "install", *flags, f"./{pkg}_{version}_{arch}.deb"]
+
+
+def rejected(args, message):
+    proc = sp.run(args, capture_output=True, text=True, timeout=90)
+    assert proc.returncode != 0 and message in proc.stdout + proc.stderr
+
+
+def state(pkg, prop):
+    return run("systemctl", "show", "-p", prop, "--value", pkg + ".service")
+
+
 def install():
     stage("install")
     versions = {cmd: run(cmd, "--version").splitlines()[0] for cmd in ("ocserv", "occtl", "openconnect", "sudo")}
@@ -167,8 +189,14 @@ def install():
         arch=run("dpkg", "--print-architecture"),
         kernel=run("uname", "-m"),
     )
-    for role in ("server", "agent"):
-        run("bash", "old/deploy/install.sh", "install", role)
+    old, current = Path("versions").read_text().split()
+    report["packages"] = [old, current]
+    for pkg in (AGENT, SERVER):
+        run(*install_cmd(pkg, old))
+        assert installed(pkg) == old and state(pkg, "ActiveState") == "inactive"
+        assert state(pkg, "UnitFileState") == "disabled"
+        assert os.path.realpath(BIN) == (AGENT_BIN if pkg == AGENT else SERVER_BIN)
+    service("enable", SERVER)
     master, slave = pty.openpty()
     try:
         with sp.Popen(["runuser", "-u", SERVER, "--", BIN, "admin", "reset-password"], stdin=slave) as proc:
@@ -186,6 +214,10 @@ def install():
     service("start", "ocserv")
     service("start", AGENT)
     wait(lambda: sql("server", "SELECT epoch_id FROM node_epochs WHERE state='current'"))
+    for pkg in (SERVER, AGENT):
+        pid = state(pkg, "MainPID")
+        rejected(install_cmd(pkg, current, old == current), "systemctl stop " + pkg)
+        assert pid != "0" and state(pkg, "MainPID") == pid and installed(pkg) == old
     report["checks"]["install"] = "PASS"
 
 
@@ -227,30 +259,38 @@ def lifecycle(action):
     service("stop", AGENT, SERVER)
     before = snapshot()
     assert before["hours"] and before["center"] and before["audits"]
-    if action == "upgrade":
+    current = report["packages"][1]
+    if action != "reinstall":
+        service("start", "nginx")
         assert any(h[-2] > h[-1] for h in before["hours"]) and before["pending"]
     else:
         assert synced() and not list(SPOOL.iterdir())
         service("stop", "ocserv")
         CONF.write_text(CONF.read_text().replace(HOOK, ""))
-        run("env", "HOOK_DETACHED=yes", "bash", "new/deploy/install.sh", "uninstall", "agent")
-        assert Path(BIN).exists() and not Path("/etc/ocservpilot/disconnect-hook").exists()
-        run("bash", "new/deploy/install.sh", "uninstall", "server")
-        assert not Path(BIN).exists() and SPOOL.exists() and snapshot() == before
-    for role in ("server", "agent"):
-        run("bash", "new/deploy/install.sh", "upgrade" if action == "upgrade" else "install", role)
-        if role == "server":
+        rejected([*APT, "remove", AGENT], "HOOK_DETACHED=yes")
+        run("env", "HOOK_DETACHED=yes", *APT, "remove", AGENT)
+        assert os.path.realpath(BIN) == SERVER_BIN and not Path("/etc/ocservpilot/disconnect-hook").exists()
+        assert not Path("/etc/sudoers.d/ocservpilot").exists()
+        run(*APT, "remove", SERVER)
+        assert not os.path.lexists(BIN) and SPOOL.exists() and snapshot() == before
+    for pkg in (SERVER, AGENT):
+        run(*install_cmd(pkg, current, action == "same-version"))
+        assert installed(pkg) == current and state(pkg, "ActiveState") == "inactive"
+        enabled = pkg == SERVER and action != "reinstall"
+        assert state(pkg, "UnitFileState") == ("enabled" if enabled else "disabled")
+        if pkg == SERVER:
             service("start", SERVER)
             run(BIN, "doctor", "server")
             login()
         elif action == "reinstall":
             CONF.write_text(CONF.read_text() + HOOK)
             service("start", "ocserv")
+    assert os.path.realpath(BIN) == SERVER_BIN
+    after = snapshot()
+    assert before == after
     started = int(time.time())
     service("start", AGENT)
     wait(lambda: sql("server", "SELECT 1 FROM nodes WHERE last_heartbeat>=?", started))
-    after = snapshot()
-    assert before == after
     report[action] = [
         {
             "epoch": "epoch-1",
@@ -289,7 +329,7 @@ def permissions():
             modes[f.name] = run("stat", "-c", "%U:%G:%a", f)
         assert run("systemctl", "show", "-p", "User", "--value", "ocservpilot-" + role) == account
     assert run("stat", "-c", "%U:%G:%a", SPOOL) == "root:ocservpilot:770"
-    run("visudo", "-cf", "new/deploy/sudoers/ocservpilot")
+    run("visudo", "-cf", "/etc/sudoers.d/ocservpilot")
     policy = run("env", "LC_ALL=C", "sudo", "-ll", "-U", ACCOUNT)
     commands = [
         line.strip()
@@ -297,7 +337,7 @@ def permissions():
         for line in block.split("Commands:")[-1].splitlines()
         if line.strip()
     ]
-    assert sorted(commands) == [BIN + " privileged collect", BIN + " privileged execute"]
+    assert sorted(commands) == [AGENT_BIN + " privileged collect", AGENT_BIN + " privileged execute"]
     denied = sp.run(
         ["sudo", "-l", "-U", SERVER],
         check=False,
@@ -312,7 +352,7 @@ def permissions():
     start = int(time.time())
     pids = []
     uid, gid = int(run("id", "-u", ACCOUNT)), int(run("id", "-g", ACCOUNT))
-    collect = [BIN, "privileged", "collect"]
+    collect = [AGENT_BIN, "privileged", "collect"]
     for args, data, ok in [(collect, "users", True)] * 3 + [
         (collect, "bad", False),
         (collect + ["extra"], "users", False),
@@ -630,7 +670,7 @@ def operation(action, target=None):
     request("/operations", data)
     wait(lambda: sql("server", "SELECT count(*) FROM commands WHERE result IS NOT NULL") == [[count + 1]])
     assert sql("server", "SELECT count(*) FROM commands WHERE sent AND result='success'") == [[count + 1]]
-    command = "COMMAND=" + BIN + " privileged execute"
+    command = "COMMAND=" + AGENT_BIN + " privileged execute"
     entries = [(pid, m) for pid, lines in journal(start).items() for m in lines if command in m]
     if len(entries) != 1:
         raise Missing
@@ -720,6 +760,21 @@ def rotate():
         [hashlib.sha256(new.encode()).hexdigest()]
     ]
     report["checks"]["rotation"] = "PASS"
+    stage("purge")
+    service("stop", "stream", "client", "ocserv")
+    run(*APT, "purge", SERVER)
+    assert not dbpath("server").parent.exists() and not Path("/etc/ocservpilot/server.json").exists()
+    assert os.path.realpath(BIN) == AGENT_BIN and dbpath("agent").exists()
+    assert state(AGENT, "ActiveState") == "active"
+    direct = "disconnect-script = /etc/ocservpilot/disconnect-hook\n"
+    CONF.write_text(CONF.read_text().replace(HOOK, direct))
+    rejected(["env", "HOOK_DETACHED=yes", *APT, "remove", AGENT], "请先解除 Hook")
+    CONF.write_text(CONF.read_text().replace(direct, ""))
+    run("env", "HOOK_DETACHED=yes", *APT, "remove", AGENT)
+    assert CONFIG.exists() and SPOOL.exists() and not os.path.lexists(BIN)
+    run(*APT, "purge", AGENT)
+    assert not CONFIG.exists() and not SPOOL.exists() and not dbpath("agent").parent.exists()
+    report["checks"]["purge"] = "PASS"
     stage("complete")
 
 
@@ -730,8 +785,7 @@ def exercise():
     wait(synced, 150)
     service("stop", "nginx")
     sample("baseline", "short")
-    service("start", "nginx")
-    lifecycle("upgrade")
+    lifecycle("same-version" if report["packages"][0] == report["packages"][1] else "upgrade")
     wait(synced, 150)
     lifecycle("reinstall")
     hook_failure()

@@ -6,28 +6,26 @@
 
 | 主机 | 准备工作 |
 | --- | --- |
-| 构建机 | Go 1.26.0 或更高版本、sh、tar、gzip |
+| 构建机 | 仅源码打包需要 Go 1.26.0 或更高版本、sh、dpkg-deb |
 | 两端目标机 | Linux amd64 或 arm64，Debian 12/13 或 Ubuntu 22.04/24.04，systemd、Bash、sudo、系统 CA |
 | 中心 | 指向本机的域名，Caddy 或 Nginx 提供 HTTPS |
 | 节点 | 原生安装并运行 ocserv，启用 `use-occtl` 和默认控制套接字，能通过 HTTPS 访问中心 |
 
-在干净的源码根目录打包并记录摘要。
+从 [GitHub Releases](https://github.com/GentleKingson/ocserv-pilot/releases) 下载对应角色、架构的 DEB 和同一版本的 `SHA256SUMS`。在空目录中核对来源和摘要，确认每个要安装的文件均显示 OK。以下以 0.1.0 为例。
 
 ```sh
-sh deploy/package.sh
-sha256sum ocservpilot-linux-*.tar.gz
+dpkg --print-architecture
+sha256sum --check --ignore-missing SHA256SUMS
 ```
 
-默认生成 `ocservpilot-linux-amd64.tar.gz` 和 `ocservpilot-linux-arm64.tar.gz`。只构建当前架构可用 `sh deploy/package.sh "$(go env GOARCH)"`。
-
-将对应架构的包复制到目标机。用 `sha256sum` 与可信渠道提供的摘要比对，确认一致后解压到仅管理员可写的空目录。后续安装、升级和卸载命令均在解压根目录执行。
+源码打包运行 `sh deploy/package.sh 0.1.0`，在 `dist/` 生成四个 DEB 和摘要。只构建本机架构可在版本后追加 `"$(dpkg --print-architecture)"`。仅支持全新部署或 DEB 升级，不接管旧脚本安装。首装创建配置，不自动启用或启动服务。Agent 依赖 sudo 和系统 CA，ocserv 由管理员自行安装。
 
 ## 部署中心
 
 ### 安装和初始化管理员
 
 ```sh
-sudo bash deploy/install.sh install server
+sudo apt install ./ocservpilot-server_0.1.0_$(dpkg --print-architecture).deb
 ```
 
 安装程序创建独立账户 `ocservpilot-server`。默认配置可直接使用。`/etc/ocservpilot/server.json` 展开默认监听地址后如下。
@@ -44,7 +42,7 @@ sudo bash deploy/install.sh install server
 用中心服务账户在终端初始化管理员密码。程序拒绝以 root 运行此命令。
 
 ```sh
-sudo -u ocservpilot-server /usr/local/bin/ocservpilot admin reset-password
+sudo -u ocservpilot-server ocpilot admin reset-password
 ```
 
 按提示输入两次管理员密码，终端会隐藏输入。登录时只需密码。以后执行同一命令可重置密码并撤销全部旧登录。
@@ -100,7 +98,7 @@ sudo nginx -t && sudo systemctl reload nginx
 ### 检查并启动
 
 ```sh
-sudo /usr/local/bin/ocservpilot doctor server
+sudo ocpilot doctor server
 sudo systemctl enable --now ocservpilot-server
 sudo systemctl is-active ocservpilot-server
 ```
@@ -115,11 +113,11 @@ sudo systemctl is-active ocservpilot-server
 
 ```sh
 sudo occtl --json show users
-sudo bash deploy/install.sh install agent
+sudo apt install ./ocservpilot-agent_0.1.0_$(dpkg --print-architecture).deb
 sudoedit /etc/ocservpilot/agent.json
 ```
 
-默认检查 `/etc/ocserv/ocserv.conf`。使用其他路径时，先看[自定义配置路径](#自定义-ocserv-配置路径)。
+卸载时默认检查 `/etc/ocserv/ocserv.conf`。使用其他路径时，先看[自定义配置路径](#自定义-ocserv-配置路径)。
 
 ```json
 {
@@ -188,7 +186,7 @@ sudo systemctl is-active ocservpilot-agent
 确认服务为 `active`。在「节点」等到首次心跳，中心会把该节点与本地数据库的标识（世代）绑定。接入一个真实测试客户端，再运行诊断。
 
 ```sh
-sudo /usr/local/bin/ocservpilot doctor agent
+sudo ocpilot doctor agent
 ```
 
 在「活跃连接」确认该连接和上下行计数。断开测试客户端后，Hook 将事件写入 Spool，Agent 入库后删除事件文件。等下一轮历史同步，在「连接日志」核对断线时间、最终计数和差额。
@@ -197,46 +195,42 @@ sudo /usr/local/bin/ocservpilot doctor agent
 
 ### 先升级 Server，再升级 Agent
 
-旧中心会拒绝新 Agent 上报的未知字段。升级前记录节点世代、小时流量和待传进度。同机部署时先停 Agent，因为两个角色共用一个二进制文件。
+旧中心会拒绝新 Agent 上报的未知字段。升级前记录节点世代、小时流量和待传进度。从 Releases 下载并校验新版包，以下以 0.1.1 为例。普通 `apt upgrade` 无法发现 Releases 上的新版本。服务运行中会拒绝升级或同版重装。停服后安装保留配置和开机自启状态，需手动启动。
 
 1. 在中心执行 `sudo systemctl stop ocservpilot-server`。备份中心配置和数据目录，保留属主、权限、数据库及伴随文件。
 2. 在新包目录执行以下命令。首次启动会迁移数据库。检查诊断结果，登录确认节点和历史流量可见。
 
    ```sh
-   sudo bash deploy/install.sh upgrade server
+   sudo apt install ./ocservpilot-server_0.1.1_$(dpkg --print-architecture).deb
    sudo systemctl start ocservpilot-server
-   sudo /usr/local/bin/ocservpilot doctor server
+   sudo ocpilot doctor server
    ```
 
-3. 逐台执行 `sudo systemctl stop ocservpilot-agent`，备份节点配置、数据目录及 Spool。同机部署在替换共用程序前完成这一步。
+3. 逐台执行 `sudo systemctl stop ocservpilot-agent`，备份节点配置、数据目录及 Spool。
 4. 从新包升级节点，等心跳恢复后执行诊断。比对世代、小时累计和待传进度，确认补传正常再处理下一台。
 
    ```sh
-   sudo bash deploy/install.sh upgrade agent
+   sudo apt install ./ocservpilot-agent_0.1.1_$(dpkg --print-architecture).deb
    sudo systemctl start ocservpilot-agent
-   sudo /usr/local/bin/ocservpilot doctor agent
+   sudo ocpilot doctor agent
    ```
-
-> **旧版平铺数据库迁移**
->
-> 若安装程序提示 `检测到旧数据库，请先停服并按部署文档迁移目录`，停服备份后，将 `/var/lib/ocservpilot/server.db` 或 `agent.db` 连同存在的 `-wal`、`-shm` 文件移入对应的 `server/` 或 `agent/` 子目录。父目录为 `root:root 0755`，子目录为对应服务账户和同名组所有，权限 `0700`。核对文件属主，更新对应 JSON 的 `database` 后再升级。若发现世代变化或累计值回退，先核对路径和备份，避免以空库启动。
 
 ### 同机部署
 
-使用同一版本的包依次安装两个角色。中心账户 `ocservpilot-server` 和节点账户 `ocservpilot` 各有专用组和独立数据目录。仅节点账户获得受限 sudo 授权。Agent 仍通过证书有效的 HTTPS 域名访问中心。
+使用同一版本的包依次安装两个角色。`update-alternatives` 管理 `/usr/bin/ocpilot`，自动模式优先 Server（20），其次 Agent（10）。分批升级期间可直接调用 `/usr/bin/ocpilot-server` 或 `/usr/bin/ocpilot-agent`，子命令不变。中心账户 `ocservpilot-server` 和节点账户 `ocservpilot` 各有专用组和独立数据目录。仅节点账户获得受限 sudo 授权。Agent 仍通过证书有效的 HTTPS 域名访问中心。
 
 ### 保留数据卸载或永久清除
 
 移除 Agent 前，先从所有配置和串联脚本解除 Hook 引用，恢复原断线入口并使配置生效。确认 Spool 已消费、待传数据已获中心确认，再设置 `HOOK_DETACHED=yes`。节点永久下线时在「节点」吊销 Token。
 
-按角色选一条命令。`uninstall` 停用并移除服务，保留配置、数据库、Spool 和账户。另一角色仍安装时，共用程序继续保留。
+按角色选一条命令。`remove` 停用并移除服务，保留配置、数据库、Spool 和账户。另一角色仍安装时，统一命令切换至剩余角色。
 
 ```sh
-sudo HOOK_DETACHED=yes bash deploy/install.sh uninstall agent
-sudo bash deploy/install.sh uninstall server
+sudo env HOOK_DETACHED=yes apt remove ocservpilot-agent
+sudo apt remove ocservpilot-server
 ```
 
-**永久清除**时，将对应命令中的 `uninstall` 换成 `purge`。它还会删除该角色的配置和默认数据目录，Agent 还会删除断线 Spool。服务账户保留。自定义路径下的数据库需单独核对。清除后重装 Agent 会产生新世代。
+**永久清除**时，将对应命令中的 `remove` 换成 `purge`。它还会删除该角色的配置和默认数据目录，Agent 还会删除断线 Spool。服务账户保留。自定义路径下的数据库需单独核对。清除后重装 Agent 会产生新世代。
 
 ## 诊断与排错
 
@@ -251,7 +245,7 @@ sudo journalctl -u ocservpilot-agent -n 50 --no-pager
 
 ### 为什么连接字段和 TUN 显示未验证？
 
-没有在线连接时缺少可检查的接口。接入真实客户端，确认 `sudo occtl --json show users` 能列出该连接，再运行 `sudo /usr/local/bin/ocservpilot doctor agent`。若仍无法读取计数，核对网络命名空间和对应 TUN 接口的 sysfs 读取权限。
+没有在线连接时缺少可检查的接口。接入真实客户端，确认 `sudo occtl --json show users` 能列出该连接，再运行 `sudo ocpilot doctor agent`。若仍无法读取计数，核对网络命名空间和对应 TUN 接口的 sysfs 读取权限。
 
 ### 只有 auth.log 时如何核对 sudo 静默？
 
@@ -269,7 +263,7 @@ sudo journalctl -u ocservpilot-agent -n 50 --no-pager
        printf 'pid=%s exit=%s\n' "$pid" "$?"
    }
    for i in 1 2 3; do
-       probe /usr/local/bin/ocservpilot privileged collect
+       probe /usr/bin/ocpilot-agent privileged collect
    done
    probe /usr/bin/true
    probe -u ocservpilot /usr/bin/true
@@ -294,19 +288,17 @@ sudo journalctl -u ocservpilot-agent -n 50 --no-pager
 
 ### 自定义 ocserv 配置路径
 
-用 `OCSERV_CONF` 指向实际主配置。安装、升级、卸载和清除时传入同一路径。例如安装时执行以下命令。
+使用自定义主配置时，移除已安装的 Agent 前先解除所有直接和串联引用，使配置生效，再指定实际路径。已 remove 后单独 purge 无需再次确认。
 
 ```sh
-sudo OCSERV_CONF=/etc/ocserv/custom.conf bash deploy/install.sh install agent
+sudo env OCSERV_CONF=/etc/ocserv/custom.conf HOOK_DETACHED=yes apt remove ocservpilot-agent
 ```
-
-该变量只指定安装脚本检查的文件。附加配置和串联脚本中的 Hook 引用仍需人工核对。
 
 ## 速查表
 
 ### CLI
 
-| `ocservpilot` 子命令 | 运行身份与用途 |
+| `ocpilot` 子命令 | 运行身份与用途 |
 | --- | --- |
 | `server`、`agent` | systemd 以各自服务账户启动 |
 | `admin reset-password` | `ocservpilot-server` 交互初始化或重置管理员密码 |
@@ -318,7 +310,7 @@ sudo OCSERV_CONF=/etc/ocserv/custom.conf bash deploy/install.sh install agent
 
 | 路径 | 属主与组 | 权限 |
 | --- | --- | --- |
-| `/usr/local/bin/ocservpilot` | `root:root` | `0755` |
+| `/usr/bin/ocpilot-{server,agent}` | `root:root` | `0755` |
 | `/etc/ocservpilot/server.json` | `root:ocservpilot-server` | `0640` |
 | `/etc/ocservpilot/agent.json` | `root:ocservpilot` | `0640` |
 | `/etc/ocservpilot/disconnect-hook` | `root:root` | `0755` |
@@ -326,7 +318,7 @@ sudo OCSERV_CONF=/etc/ocserv/custom.conf bash deploy/install.sh install agent
 | `/var/lib/ocservpilot/agent/` | `ocservpilot:ocservpilot` | `0700` |
 | `/var/spool/ocservpilot/disconnect/` | `root:ocservpilot` | `0770` |
 | `/etc/sudoers.d/ocservpilot` | `root:root` | `0440` |
-| `/etc/systemd/system/ocservpilot-{server,agent}.service` | `root:root` | `0644` |
+| `/usr/lib/systemd/system/ocservpilot-{server,agent}.service` | `root:root` | `0644` |
 
 ### 默认周期与阈值
 

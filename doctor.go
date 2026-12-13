@@ -22,8 +22,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const binaryPath = "/usr/local/bin/ocservpilot"
-
 //go:embed deploy/sudoers/ocservpilot
 var policy []byte
 
@@ -82,6 +80,7 @@ func checkPath(path string, uid, gid uint32, mode os.FileMode) error {
 }
 
 func doctor(ctx context.Context, role string) error {
+	binaryPath := "/usr/bin/ocpilot-" + role
 	ctx, cancel := context.WithTimeout(ctx, 55*time.Second)
 	defer cancel()
 	name := "ocservpilot"
@@ -110,7 +109,7 @@ func doctor(ctx context.Context, role string) error {
 	}
 	if err := errors.Join(checkPath(binaryPath, 0, 0, 0755),
 		checkPath("/etc/ocservpilot/"+role+".json", 0, cred.Gid, 0640),
-		checkPath("/etc/systemd/system/ocservpilot-"+role+".service", 0, 0, 0644)); err != nil {
+		checkPath("/usr/lib/systemd/system/ocservpilot-"+role+".service", 0, 0, 0644)); err != nil {
 		return err
 	}
 	if role == "agent" {
@@ -217,7 +216,7 @@ func checkJournal(ctx context.Context, cred *syscall.Credential) error {
 	pids := make(map[string]bool)
 	var control string
 	for _, action := range []string{"users", "status", "bans", "root", "control"} {
-		args := []string{"-n", binaryPath, "privileged", "collect"}
+		args := []string{"-n", "/usr/bin/ocpilot-agent", "privileged", "collect"}
 		switch action {
 		case "root":
 			args = []string{"-n", "/usr/bin/true"}

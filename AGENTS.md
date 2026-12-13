@@ -13,7 +13,7 @@
 ## 2. 工程标尺
 
 - 默认单机、百万行以内数据、小团队维护。按功能平铺，最少文件和最小精确改动。单一调用点不抽象接口、基类、工厂。删除淘汰逻辑，不保留死分支或兼容垫片，不顺手重构和格式化无关文件。
-- 一个 Go Module、一个可执行文件。main 分派角色，server、agent、ocserv、protocol 按功能组织。CLI、目录、页面和功能边界以当前仓库源码与 `docs/deploy.md` 为准。
+- 一个 Go Module，每个架构构建一次，两个 DEB 各自安装 /usr/bin/ocpilot-server 或 /usr/bin/ocpilot-agent。管理员入口 ocpilot 由 update-alternatives 提供，systemd、sudoers 与 Hook 使用固定角色路径。main 分派角色，server、agent、ocserv、protocol 按功能组织。CLI、目录、页面和功能边界以当前仓库源码与 `docs/deploy.md` 为准。
 - 标准库优先。net/http、html/template、原生 JavaScript、Fetch、内嵌 Chart.js、go:embed、JSON、log/slog、systemd。仅使用已批准的 modernc.org/sqlite、bcrypt 和 Chart.js 等既定依赖。保持 CGO_ENABLED=0 可构建。
 - 原生 int、int64 字节、UTC Unix 秒和 SQLite 自增整数主键优先。跨端命令、事件和世代用稳定唯一标识。无量化需求不引入大数包装、雪花发号器、事件总线或手写限流器。
 - 禁止多层字段搬运、插件注册表、多后端适配层、热更新、特性开关、ORM、微服务、消息队列、重型时序库及独立前端构建链。禁止自行扩展 VPN 账号管理、计费、主机监控、外部告警、远程 Shell 等非目标。
@@ -38,13 +38,13 @@
 - 同一事务更新会话基线、累计字节、小时桶、revision 及相关去重状态。上下行独立计算，断线补记 `max(0, 同口径最终值 − 已计值)`，按事件发生小时归属。审计仅用于排错，禁止二次汇总。
 - **双端 traffic_hourly 永久保留**，包括已确认桶。同步后仅推进 acked_revision。中心按 node_id、epoch_id、username、hour_start 和 revision 幂等更新，拒绝累计回退。世代变化人工确认，保留旧历史，禁止退休世代继续写入。
 - 中心 session_audits 保留 30 天、commands 保留 90 天。Agent 审计确认后清理，命令去重至少 24 小时，未确认数据持续保留。清理不得破坏迟到结算、事件去重或待传进度。
-- `ocservpilot hook disconnect` 只写本地 Spool，临时文件与最终文件同目录原子重命名。无网络、无数据库、无等待重试。所有可处理路径快速返回 0，包括解析和写入失败，失败必须记录脱敏错误。Agent 按 event_id 去重，事务提交后删除文件。
+- `/usr/bin/ocpilot-agent hook disconnect` 只写本地 Spool，临时文件与最终文件同目录原子重命名。无网络、无数据库、无等待重试。所有可处理路径快速返回 0，包括解析和写入失败，失败必须记录脱敏错误。Agent 按 event_id 去重，事务提交后删除文件。
 
 ## 5. 权限、安全和日志
 
-- 单管理员。首次以服务账户交互运行 `ocservpilot admin reset-password` 创建账号，后续重置撤销旧会话。bcrypt、随机 Session、HttpOnly、Secure、SameSite、CSRF。禁止默认密码。
+- 单管理员。首次以服务账户交互运行 `ocpilot admin reset-password` 创建账号，后续重置撤销旧会话。bcrypt、随机 Session、HttpOnly、Secure、SameSite、CSRF。禁止默认密码。
 - Node Token 用 crypto/rand 生成 32 字节，中心 nodes 仅存 SHA-256 哈希，恒定时间比较。明文只在创建或轮换时展示一次。Agent 配置限制权限，凭据禁止写入 URL、日志和错误响应。验证 HTTPS 证书，管理员和节点凭据隔离。
-- Agent 用普通用户 ocservpilot。sudo -n 仅允许 root 所有的同一二进制的两个固定入口 privileged collect 和 privileged execute。禁止 sudoers 参数通配符。动态字段走受限标准输入，特权侧独立校验白名单、参数和目标，固定环境、绝对路径、参数数组、执行超时。禁止读取 Agent 可写的特权配置。
+- Agent 用普通用户 ocservpilot。sudo -n 仅允许 root 所有的 `/usr/bin/ocpilot-agent` 的两个固定入口 privileged collect 和 privileged execute。禁止 sudoers 参数通配符。动态字段走受限标准输入，特权侧独立校验白名单、参数和目标，固定环境、绝对路径、参数数组、执行超时。禁止读取 Agent 可写的特权配置。
 - 只读采集使用精确命令别名和 `Defaults!OCP_COLLECT !log_allowed, !pam_session`。禁止对整个账户关闭 syslog。保留运维和拒绝日志。visudo -cf 校验，doctor 实测 journal 或 auth.log 无采集成功日志及 pam_unix(sudo:session) 刷屏。无读取权限返回未验证。成功采集和心跳不逐条写日志，重复错误汇总。
 - 运行时特权动作严格限定 occtl。配置重载只用 `occtl reload`，不调用 systemctl。按用户踢出需冻结目标集合，逐条复核 PID、用户名、开始时间后按 ID 执行。允许解除指定 IP 封禁，禁止任意命令。
 - 命令绑定 UUID、节点和 epoch_id。中心自创建计 60 秒，每次下发先查有效期并返回向下取整的剩余 ttl_seconds。Agent 用请求发起时的本地单调时间计时，扣除在途和排队耗时，执行前再次检查。禁止依靠双端墙钟一致或跨重启复用单调时间。心跳估算偏差并在 UI 和 doctor 告警。

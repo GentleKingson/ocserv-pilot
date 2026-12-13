@@ -22,7 +22,7 @@ type Sample struct {
 func collect(ctx context.Context, action string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, 7*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "/usr/bin/sudo", "-n", "/usr/local/bin/ocservpilot", "privileged", "collect")
+	cmd := exec.CommandContext(ctx, "/usr/bin/sudo", "-n", "/usr/bin/ocpilot-agent", "privileged", "collect")
 	cmd.Stdin = strings.NewReader(action)
 	cmd.WaitDelay = time.Second
 	return cmd.Output()

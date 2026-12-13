@@ -110,6 +110,16 @@ class Diagnostics(unittest.TestCase):
 
 
 class Gate(unittest.TestCase):
+    def test_release_baseline(self):
+        self.assertEqual(report.baseline("0.1.0", []), "0.1.0")
+        releases = [dict(tag_name="v0.10.0", draft=False, prerelease=True),
+                    dict(tag_name="v0.9.0", draft=False, prerelease=False)]
+        self.assertEqual(report.baseline("0.10.0", releases), "0.9.0")
+        with self.assertRaises(SystemExit):
+            report.baseline("0.9.0", releases)
+        with self.assertRaises(SystemExit):
+            report.baseline("0.2.0", [])
+
     def test_missing_or_incomplete_evidence(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

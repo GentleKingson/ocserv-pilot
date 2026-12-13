@@ -1,12 +1,39 @@
 #!/bin/sh
 set -eu
+umask 022
 cd "$(dirname "$0")/.."
+version=${1:?用法: sh deploy/package.sh X.Y.Z [amd64 arm64]}
+shift
+printf '%s\n' "$version" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' || exit 1
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
+mkdir -p dist
 if [ "$#" -eq 0 ]; then set -- amd64 arm64; fi
 for arch do
     case $arch in amd64|arm64) ;; *) echo "不支持的架构" >&2; exit 1 ;; esac
-    CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -o "$out/ocservpilot" .
-    tar czf "$out/ocservpilot-linux-$arch.tar.gz" README.md LICENSE server/static/Chart.LICENSE.md docs deploy -C "$out" ocservpilot
+    CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -o "$out/ocpilot" .
+    for role in server agent; do
+        pkg=ocservpilot-$role
+        root=$out/$pkg-$arch
+        install -d "$root/DEBIAN" "$root/usr/share/doc/$pkg"
+        cat >"$root/DEBIAN/control" <<CONTROL
+Package: $pkg
+Version: $version
+Architecture: $arch
+Maintainer: OcservPilot <GentleKingson@users.noreply.github.com>
+Description: OcservPilot $role for monitoring ocserv nodes
+CONTROL
+        install -m755 deploy/preinst deploy/postinst deploy/prerm deploy/postrm "$root/DEBIAN/"
+        install -Dm755 "$out/ocpilot" "$root/usr/bin/ocpilot-$role"
+        install -Dm644 "deploy/systemd/$pkg.service" "$root/usr/lib/systemd/system/$pkg.service"
+        install -Dm644 "deploy/config/$role.json" "$root/usr/share/$pkg/$role.json"
+        install -m644 LICENSE server/static/Chart.LICENSE.md "$root/usr/share/doc/$pkg/"
+        if [ "$role" = agent ]; then
+            printf 'Depends: sudo, ca-certificates\nSuggests: ocserv\n' >>"$root/DEBIAN/control"
+            install -m644 deploy/sudoers/ocservpilot "$root/usr/share/$pkg/sudoers"
+            install -Dm755 deploy/disconnect-hook "$root/etc/ocservpilot/disconnect-hook"
+        fi
+        dpkg-deb --root-owner-group -Zgzip -z6 --build "$root" "dist/${pkg}_${version}_$arch.deb"
+    done
 done
-mv "$out"/*.tar.gz .
+(cd dist && sha256sum ocservpilot-*_"$version"_*.deb >SHA256SUMS)

@@ -5,7 +5,7 @@ After=network.target ocserv.service
 [Service]
 User=ocservpilot
 UMask=0077
-ExecStart=/usr/local/bin/ocservpilot agent
+ExecStart=/usr/bin/ocpilot-agent agent
 Restart=on-failure
 RestartSec=10
 

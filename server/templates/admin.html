@@ -8,7 +8,7 @@
 <body class="login"><section>{{template "brand"}}<h1>登录 OcservPilot</h1>
 {{if .CSRF}}<form method="post">{{template "csrf" .CSRF}}<label>密码<input required autofocus type="password" name="password" autocomplete="current-password"></label>
 {{if .Error}}<p role="alert">{{.Error}}</p>{{end}}<button>登录</button></form>
-{{else}}尚未设置管理员密码。请在服务端以服务账户运行：<pre>ocservpilot admin reset-password</pre>{{end}}</section></body></html>{{end}}
+{{else}}尚未设置管理员密码。请在服务端以服务账户运行：<pre>ocpilot admin reset-password</pre>{{end}}</section></body></html>{{end}}
 
 {{define "layout"}}{{template "head" .}}
 {{if or (eq .Path "/") .Group}}<script defer src="/static/chart.umd.min.js"></script>{{end}}

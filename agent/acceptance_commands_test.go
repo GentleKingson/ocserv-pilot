@@ -20,6 +20,10 @@ import (
 // chroot 内用本测试二进制记录越过 sudo 边界的次数。
 func TestMain(m *testing.M) {
 	if os.Args[0] == "/usr/bin/sudo" {
+		if len(os.Args) != 5 || os.Args[1] != "-n" || os.Args[2] != "/usr/bin/ocpilot-agent" ||
+			os.Args[3] != "privileged" || os.Args[4] != "execute" {
+			os.Exit(1)
+		}
 		f, err := os.OpenFile("/calls", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
 		if err != nil {
 			panic(err)

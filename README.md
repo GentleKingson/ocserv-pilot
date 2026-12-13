@@ -2,7 +2,7 @@
 
 用 `occtl` 能快速查看一台 ocserv 的当前连接。想知道某个用户连在哪几台机器上、这个月用了多少流量，或昨天断线前发生了什么，就需要把各节点的数据汇总并留存。
 
-OcservPilot 为个人和小团队提供自托管 Web 控制台。中心（Server）汇总各节点（Agent）的在线状态和历史流量，两端共用一个 Go 二进制文件，各自使用本地 SQLite。
+OcservPilot 为个人和小团队提供自托管 Web 控制台。中心（Server）汇总各节点（Agent）的在线状态和历史流量，两端使用同一份 Go 代码，分别安装独立程序，各自使用本地 SQLite。
 
 ## 控制台
 
@@ -25,7 +25,7 @@ SQLite ── Agent ─ HTTPS ┘
           Spool ← 断线 Hook ← ocserv
 ```
 
-- **部署简单**。单个程序内嵌前端和 SQLite，无需外部数据库、消息队列或前端构建工具。
+- **部署简单**。各角色程序内嵌前端和 SQLite，无需外部数据库、消息队列或前端构建工具。
 - **节点主动外连**。Agent 通过 HTTPS 上报并领取命令，无需开放入站端口。中心断网期间继续采集，恢复后补传流量和连接日志。
 - **批量采集**。每 10 秒一次性查询在线用户，再读取各 TUN 接口计数。断线 Hook 把最终计数写入本地队列（Spool），Agent 据此补齐正差额。
 - **最小权限**。Agent 以普通账户运行，sudo 仅授权采集和受限运维两个入口。只读采集成功时保持静默，运维和拒绝记录照常保留。
@@ -38,20 +38,16 @@ SQLite ── Agent ─ HTTPS ┘
 
 ## 快速开始
 
-### 1. 打包
+### 1. 下载 DEB
 
-用 Go 1.26.0 或更高版本在源码根目录运行以下命令。将对应架构的包复制到各主机，核对来源和摘要后解压。后续命令在解压根目录执行。
-
-```sh
-sh deploy/package.sh
-```
+在 [GitHub Releases](https://github.com/GentleKingson/ocserv-pilot/releases) 下载对应角色和架构的 DEB 与 `SHA256SUMS`，按[部署手册](docs/deploy.md#准备发布包)核对摘要。以下以 0.1.0 为例。首装不会自动启动或启用服务。
 
 ### 2. 部署 Server
 
 ```sh
-sudo bash deploy/install.sh install server
-sudo -u ocservpilot-server /usr/local/bin/ocservpilot admin reset-password
-sudo /usr/local/bin/ocservpilot doctor server
+sudo apt install ./ocservpilot-server_0.1.0_$(dpkg --print-architecture).deb
+sudo -u ocservpilot-server ocpilot admin reset-password
+sudo ocpilot doctor server
 sudo systemctl enable --now ocservpilot-server
 ```
 
@@ -60,7 +56,7 @@ sudo systemctl enable --now ocservpilot-server
 ### 3. 接入 Agent
 
 ```sh
-sudo bash deploy/install.sh install agent
+sudo apt install ./ocservpilot-agent_0.1.0_$(dpkg --print-architecture).deb
 sudoedit /etc/ocservpilot/agent.json
 ```
 
@@ -70,7 +66,7 @@ sudoedit /etc/ocservpilot/agent.json
 sudo systemctl enable --now ocservpilot-agent
 ```
 
-「节点」出现首次心跳后，运行 `sudo /usr/local/bin/ocservpilot doctor agent` 检查采集和同步。
+「节点」出现首次心跳后，运行 `sudo ocpilot doctor agent` 检查采集和同步。
 
 ## 开发、测试与许可
 
