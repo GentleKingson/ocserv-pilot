@@ -99,4 +99,19 @@ podman cp "$work/." "$name:/root/"
 stage setup
 inside bash setup.sh "$DIST" "$ARCH" "$version"
 stage acceptance
+inside bash -ec '
+systemctl start ocserv
+systemctl show -p MainPID -p ExecStart ocserv
+pid=$(systemctl show -p MainPID --value ocserv)
+head -c 160 "/proc/$pid/cmdline" | tr "\000" " "
+echo
+readlink /proc/$pid/exe
+busctl --json=short get-property org.freedesktop.systemd1 /org/freedesktop/systemd1/unit/ocserv_2eservice org.freedesktop.systemd1.Service ExecStart || echo bus-failed
+source ./install.sh
+set -x
+ocserv_config
+stat -c "%U:%G:%a %N" /etc/ocserv/ocserv.conf
+grep -En "^[[:space:]]*(disconnect-script[[:space:]=]|include[[:space:]=]|\[)" /etc/ocserv/ocserv.conf || true
+systemctl stop ocserv
+'
 inside python3 guest.py run 2>&1 | sed -nuE '/^sync-[a-z]+: [0-9]+[.][0-9]{2}s$/p; /^\[[0-9]+s\] [a-z-]+$/p; /^[A-Za-z]+ guest[.]py:\[[0-9, ]+\]$/p'

@@ -507,7 +507,10 @@ def installer(current):
 
     def agent(flag, secret):
         args = f"set -- agent --version {current} --server {BASE} --node-id 1 {flag} {secret}\n"
-        run("bash", data=args + Path("install.sh").read_text(), timeout=180)
+        output = run("bash", data=args + Path("install.sh").read_text(), timeout=180)
+        for pattern, label in [("无法确定", "unknown-conf"), ("已有 Hook", "existing-hook"), ("配置备份", "backed-up")]:
+            if pattern in output:
+                stage(label)
         assert run("stat", "-c", "%U:%G:%a", CONFIG) == "root:ocservpilot:640"
 
     stage("install-agent")
