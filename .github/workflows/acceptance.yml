@@ -73,6 +73,7 @@ jobs:
       matrix:
         dist: [bookworm, trixie, jammy, noble]
         arch: [amd64, arm64]
+        ocserv: ["1.6.0", "1.6.1"]
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 35
     steps:
@@ -91,7 +92,7 @@ jobs:
           ARCH: ${{ matrix.arch }}
           CURRENT: ${{ needs.build.outputs.version }}
           BASELINE: ${{ needs.build.outputs.baseline }}
-          OCSERV: ${{ needs.build.outputs.ocserv }}
+          OCSERV: ${{ matrix.ocserv }}
 
   release:
     needs: [build, acceptance]
