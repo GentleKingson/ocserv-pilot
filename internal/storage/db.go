@@ -21,9 +21,6 @@ func Open(path, role string, migrations embed.FS) (*sql.DB, error) {
 	return db, nil
 }
 
-// OpenExisting 供服务账户诊断，禁止创建数据库或执行迁移。
-func OpenExisting(path string) (*sql.DB, error) { return connect(path, "rw") }
-
 // OpenReader 复用相同的连接设置，只读打开已迁移的 WAL 库。
 func OpenReader(path string) (*sql.DB, error) { return connect(path, "ro") }
 

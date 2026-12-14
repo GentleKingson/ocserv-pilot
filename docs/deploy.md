@@ -216,13 +216,13 @@ sudo systemctl enable --now ocservpilot-agent
 sudo systemctl is-active ocservpilot-agent
 ```
 
-确认服务为 `active`。在「节点」等到首次心跳，中心会把该节点与本地数据库的标识（世代）绑定。接入一个真实测试客户端，再运行诊断。
+确认服务为 `active`。在「节点」等到首次心跳，中心会把该节点与本地数据库的标识（世代）绑定。此时即可运行诊断，无需在线客户端。
 
 ```sh
 sudo ocpilot doctor agent
 ```
 
-在「活跃连接」确认该连接和上下行计数。断开测试客户端后，Hook 将事件写入 Spool，Agent 入库后删除事件文件。等下一轮历史同步，在「连接日志」核对断线时间、最终计数和差额。
+若需验证实际流量，接入测试客户端，在「活跃连接」确认该连接和上下行计数。断开测试客户端后，Hook 将事件写入 Spool，Agent 入库后删除事件文件。等下一轮历史同步，在「连接日志」核对断线时间、最终计数和差额。
 
 ## 升级与卸载
 
@@ -267,7 +267,9 @@ sudo apt remove ocservpilot-server
 
 ## 诊断与排错
 
-由 root 执行 `doctor server` 或 `doctor agent`。诊断先检查安装文件，再切换到对应服务账户读取配置和已有数据库。Agent 还会用空历史批次验证 TLS、Token、世代和中心时间。诊断不会注册世代、踢出连接、解封或重载服务。
+由 root 执行 `doctor server` 或 `doctor agent`。诊断检查安装路径、属主和权限，再切换到服务账户读取配置，以只读方式打开已有数据库。中心检查管理员是否已初始化。节点检查 sudoers 语法、采集和执行授权、Spool 访问权限，用空历史批次验证 TLS、Token、世代及中心时间，并采集一次 users。可重复运行，不注册世代、不刷新心跳、不领取命令。
+
+总时限为 20 秒。仅有 `[通过]`、`[告警]` 或 `[跳过]` 时退出码为 0。检查失败或超时显示 `[失败]`，退出码为 1。
 
 服务启动失败时，在对应主机查看最近 50 行日志。
 
@@ -276,36 +278,13 @@ sudo journalctl -u ocservpilot-server -n 50 --no-pager
 sudo journalctl -u ocservpilot-agent -n 50 --no-pager
 ```
 
-### 为什么连接字段和 TUN 显示未验证？
+### 为什么跳过 TUN 检查？
 
-没有在线连接时缺少可检查的接口。接入真实客户端，确认 `sudo occtl --json show users` 能列出该连接，再运行 `sudo ocpilot doctor agent`。若仍无法读取计数，核对网络命名空间和对应 TUN 接口的 sysfs 读取权限。
+users 采集成功但没有在线连接时，诊断跳过 TUN 检查。接入真实客户端，确认 `sudo occtl --json show users` 能列出该连接，再运行 `sudo ocpilot doctor agent`。若仍无法读取计数，核对网络命名空间和对应 TUN 接口的 sysfs 读取权限。
 
-### 只有 auth.log 时如何核对 sudo 静默？
+### 如何验证安装模板和 sudo 日志静默？
 
-`doctor agent` 会执行 users、status、bans 采集以及两次预期被拒的 sudo 请求，可能触发系统拒绝通知。缺少 journald 或拒绝对照时，自动检查返回非零。若系统仅写入 `/var/log/auth.log`，可按以下步骤人工核对。
-
-1. 管理员记录起止时间。以下命令以服务账户连续采集三次，再测试两次拒绝，逐次打印 sudo PID 和退出码。
-
-   ```bash
-   date -Is
-   sudo -u ocservpilot bash <<'CHECK'
-   probe() {
-       sudo -n "$@" <<<users >/dev/null 2>&1 &
-       pid=$!
-       wait "$pid"
-       printf 'pid=%s exit=%s\n' "$pid" "$?"
-   }
-   for i in 1 2 3; do
-       probe /usr/bin/ocpilot-agent privileged collect
-   done
-   probe /usr/bin/true
-   probe -u ocservpilot /usr/bin/true
-   CHECK
-   date -Is
-   ```
-
-2. 前三次退出码应为 0，后两次应为 1。用 `sudo less /var/log/auth.log` 按时间窗口和上述 PID 查找 sudo 记录，排除外层切换账户的日志。
-3. 三个采集 PID 应无 `COMMAND=` 成功记录和 `pam_unix(sudo:session)` 开关记录。最后一次同账户拒绝应包含 `command not allowed`、`USER=ocservpilot` 和 `COMMAND=/usr/bin/true`。日志不可读、无法匹配 PID 或缺少拒绝对照时，静默状态仍为未验证。
+日常诊断不依赖 journald，也不主动触发 sudo 拒绝。候选版本的模板一致性、三项采集、拒绝对照和 PAM 日志静默由[隔离验收](../tests/acceptance/README.md#隔离验收范围)验证。现场修改过 sudoers 或 Hook 时，请另行核对其内容。
 
 ### 时钟偏差告警怎么处理？
 

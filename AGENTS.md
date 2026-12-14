@@ -45,7 +45,7 @@
 - 单管理员。首次以服务账户交互运行 `ocpilot admin reset-password` 创建账号，后续重置撤销旧会话。bcrypt、随机 Session、HttpOnly、Secure、SameSite、CSRF。禁止默认密码。
 - Node Token 用 crypto/rand 生成 32 字节，中心 nodes 仅存 SHA-256 哈希，恒定时间比较。明文只在创建或轮换时展示一次。Agent 配置限制权限，凭据禁止写入 URL、日志和错误响应。验证 HTTPS 证书，管理员和节点凭据隔离。
 - Agent 用普通用户 ocservpilot。sudo -n 仅允许 root 所有的 `/usr/bin/ocpilot-agent` 的两个固定入口 privileged collect 和 privileged execute。禁止 sudoers 参数通配符。动态字段走受限标准输入，特权侧独立校验白名单、参数和目标，固定环境、绝对路径、参数数组、执行超时。禁止读取 Agent 可写的特权配置。
-- 只读采集使用精确命令别名和 `Defaults!OCP_COLLECT !log_allowed, !pam_session`。禁止对整个账户关闭 syslog。保留运维和拒绝日志。visudo -cf 校验，doctor 实测 journal 或 auth.log 无采集成功日志及 pam_unix(sudo:session) 刷屏。无读取权限返回未验证。成功采集和心跳不逐条写日志，重复错误汇总。
+- 只读采集使用精确命令别名和 `Defaults!OCP_COLLECT !log_allowed, !pam_session`。禁止对整个账户关闭 syslog。保留运维和拒绝日志。保留 visudo -cf 校验。doctor 在 20 秒内完成只读诊断，检查 sudoers 语法和必要授权，只采集一次 users。隔离验收比对 sudoers 和 Hook 模板，实测三项采集与拒绝对照，按 PID 核对 journal 无采集成功日志及 pam_unix(sudo:session) 记录。日志不可读、格式异常或对照缺失均导致验收失败。成功采集和心跳不逐条写日志，重复错误汇总。
 - 运行时特权动作严格限定 occtl。配置重载只用 `occtl reload`，不调用 systemctl。按用户踢出需冻结目标集合，逐条复核 PID、用户名、开始时间后按 ID 执行。允许解除指定 IP 封禁，禁止任意命令。
 - 命令绑定 UUID、节点和 epoch_id。中心自创建计 60 秒，每次下发先查有效期并返回向下取整的剩余 ttl_seconds。Agent 用请求发起时的本地单调时间计时，扣除在途和排队耗时，执行前再次检查。禁止依靠双端墙钟一致或跨重启复用单调时间。心跳估算偏差并在 UI 和 doctor 告警。
 - 先持久化唯一执行标记，再产生副作用。重复投递只回传状态。崩溃导致结果未知时禁止自动重执行。过期、世代错误或会话目标变化直接拒绝。

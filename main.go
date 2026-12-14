@@ -11,8 +11,10 @@ import (
 	"log/slog"
 	"net/netip"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 
 	"github.com/GentleKingson/ocserv-pilot/agent"
@@ -24,7 +26,14 @@ const usage = "用法: ocpilot {server|agent|admin reset-password} [-config /pat
 
 func main() {
 	if err := run(context.Background(), os.Args[1:]); err != nil {
-		slog.Error("启动失败", "error", err)
+		if len(os.Args) > 1 && os.Args[1] == "doctor" {
+			// 服务账户子进程已将诊断失败写入 stderr。
+			if child, ok := err.(*exec.ExitError); !ok || child.ExitCode() != 1 {
+				fmt.Fprintln(os.Stderr, "[失败]", strings.ReplaceAll(err.Error(), "\n", "\n[失败] "))
+			}
+		} else {
+			slog.Error("启动失败", "error", err)
+		}
 		os.Exit(1)
 	}
 }
@@ -44,7 +53,7 @@ func run(ctx context.Context, args []string) error {
 			return doctor(ctx, role)
 		}
 		if os.Getenv("OCP_DOCTOR_CHILD") != "1" {
-			return errors.New("请由本机管理员以 root 运行 doctor，权限和日志静默未验证")
+			return errors.New("请由本机管理员以 root 运行 doctor")
 		}
 	}
 	reset := role == "admin"

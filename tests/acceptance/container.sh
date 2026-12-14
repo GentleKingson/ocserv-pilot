@@ -39,7 +39,8 @@ for pkg in ocservpilot-{agent,server}; do
     done
     cp "dist/${pkg}_${CURRENT}_$ARCH.deb" "$work/"
 done
-cp install.sh "$work/"
+cp install.sh deploy/disconnect-hook "$work/"
+cp deploy/sudoers/ocservpilot "$work/sudoers"
 cp dist/SHA256SUMS "$work/candidate.sha256"
 cd "$work"
 read -r _ target base_image < <(grep "^$DIST " "$here/images")

@@ -5,6 +5,7 @@ import http.cookiejar
 import json
 import os
 import pty
+import pwd
 import re
 import socket
 import subprocess as sp
@@ -238,7 +239,7 @@ def lifecycle(action, current):
         assert state(pkg, "UnitFileState") == ("enabled" if enabled else "disabled")
         if pkg == SERVER:
             service("start", SERVER)
-            run(BIN, "doctor", "server")
+            assert "[通过] 服务账户可读取配置和数据库" in run(BIN, "doctor", "server", timeout=25)
             login()
         elif action == "reinstall":
             CONF.write_text(CONF.read_text() + HOOK)
@@ -248,6 +249,88 @@ def lifecycle(action, current):
     started = int(time.time())
     service("start", AGENT)
     wait(lambda: sql("server", "SELECT 1 FROM nodes WHERE last_heartbeat>=?", started))
+
+
+def directives(path):
+    # 保留指令边界和 #include，只忽略排版差异。
+    return [line.split() for line in Path(path).read_text().splitlines() if line.strip()]
+
+
+def check_journal(logs, pids, control):
+    seen = False
+    for line in logs.splitlines():
+        row = json.loads(line)
+        pid = row["_PID"]
+        assert isinstance(pid, str) and pid
+        if pid != control and pid not in pids:
+            continue
+        message = row["MESSAGE"]
+        if isinstance(message, list):
+            message = bytes(message).decode()
+        assert isinstance(message, str) and message.strip()
+        if pid in pids:
+            assert "COMMAND=" not in message and "(sudo:session)" not in message
+            continue
+        prefix, *fields = message.split(";")
+        reason = prefix.partition(":")[2].strip()
+        fields = [field.strip() for field in fields]
+        if reason and "USER=ocservpilot" in fields and "COMMAND=/usr/bin/true" in fields:
+            seen = True
+    assert seen
+
+
+def test_journal():
+    def entry(pid, message):
+        return json.dumps({"_PID": pid, "MESSAGE": message}) + "\n"
+
+    control = "ocservpilot : command not allowed ; PWD=/ ; USER=ocservpilot ; COMMAND=/usr/bin/true"
+    localized = control.replace("command not allowed", "拒绝执行")
+    check_journal(entry("42", list(localized.encode())), {"41"}, "42")
+    valid = entry("42", control)
+    check_journal(valid + entry("43", "COMMAND=other"), {"41"}, "42")
+    for logs in (
+        "", entry("43", control), valid.replace("USER=ocservpilot", "USER=root"),
+        valid.replace("command not allowed", ""), valid.replace("true", "true extra"),
+        valid + entry("41", "pam_unix(sudo:session)"), valid + entry("41", "COMMAND=collect"),
+    ):
+        try:
+            check_journal(logs, {"41"}, "42")
+        except AssertionError:
+            continue
+        raise AssertionError("漏报 sudo 日志或拒绝对照异常")
+
+
+def sudo_journal():
+    stage("sudo-journal")
+    test_journal()
+    account = pwd.getpwnam(ACCOUNT)
+
+    def probe(args, data, expected):
+        # 直接切换凭据，取得 sudo 自身的 PID。
+        with sp.Popen(
+            ["/usr/bin/sudo", "-n", *args], cwd="/", user=account.pw_uid, group=account.pw_gid,
+            extra_groups=os.getgrouplist(ACCOUNT, account.pw_gid),
+            env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"},
+            stdin=sp.PIPE, stdout=sp.DEVNULL, stderr=sp.DEVNULL,
+        ) as proc:
+            try:
+                proc.communicate(data, timeout=7)
+            except sp.TimeoutExpired:
+                proc.kill()
+                raise
+            assert proc.returncode == expected
+            return str(proc.pid)
+
+    start = int(time.time())
+    collect = [AGENT_BIN, "privileged", "collect"]
+    pids = {probe(collect, action, 0) for action in (b"users", b"status", b"bans")}
+    assert len(pids) == 3
+    probe(["/usr/bin/true"], b"", 1)
+    control = probe(["-u", ACCOUNT, "/usr/bin/true"], b"", 1)
+    run("journalctl", "--sync")
+    logs = run("journalctl", "-q", "--no-pager", "-t", "sudo", "-o", "json",
+               "--since", f"@{start}", "--until", f"@{int(time.time()) + 1}")
+    check_journal(logs, pids, control)
 
 
 def permissions():
@@ -260,6 +343,8 @@ def permissions():
         assert run("stat", "-c", "%U:%G:%a", f"/etc/ocservpilot/{role}.json") == f"root:{account}:640"
         assert run("systemctl", "show", "-p", "User", "--value", "ocservpilot-" + role) == account
     assert run("stat", "-c", "%U:%G:%a", SPOOL) == "root:ocservpilot:770"
+    assert directives("/etc/sudoers.d/ocservpilot") == directives("sudoers")
+    assert directives("/etc/ocservpilot/disconnect-hook") == directives("disconnect-hook")
     run("visudo", "-cf", "/etc/sudoers.d/ocservpilot")
     policy = run("env", "LC_ALL=C", "sudo", "-ll", "-U", ACCOUNT)
     commands = [
@@ -278,9 +363,9 @@ def permissions():
         timeout=10,
     )
     assert f"User {SERVER} is not allowed to run sudo on " in denied.stdout + denied.stderr
-    doctor = run(BIN, "doctor", "agent", timeout=65)
+    doctor = run(BIN, "doctor", "agent", timeout=25)
     assert "未验证" not in doctor and "TUN 计数可读" in doctor and "HTTPS 认证通过" in doctor
-    assert "三次采集 PID 无成功或 PAM 会话日志" in doctor
+    assert "[跳过]" not in doctor and "[通过] sudoers 语法及必要授权正常" in doctor
     collect = [AGENT_BIN, "privileged", "collect"]
     for args in [collect, [*collect, "extra"], ["/usr/bin/occtl", "show", "users"]]:
         proc = sp.run(
@@ -432,8 +517,14 @@ def sample(direction):
 
 
 def disconnect():
+    stage("doctor")
+    rejected(["runuser", "-u", ACCOUNT, "--", BIN, "doctor", "agent"], "[失败] 请由本机管理员以 root 运行 doctor")
+    assert not occtl("users")
+    doctor = run(BIN, "doctor", "agent", timeout=25)
+    assert "[跳过] 无在线连接，跳过 TUN 检查" in doctor and "[通过] HTTPS 认证通过" in doctor
     row = connect()
     permissions()
+    sudo_journal()
     stage("disconnect")
     before = totals()
     transfer("up")
