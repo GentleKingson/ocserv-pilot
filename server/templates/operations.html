@@ -3,7 +3,7 @@
 <section><div class="row"><h2>节点操作与封禁</h2><small>仅可解除在线节点最新列表中的封禁</small></div>
 <div class="scroll"><table class="bans">
 <thead><tr><th>节点</th><th>状态</th><th>更新时间（UTC）</th><th>配置</th><th>封禁 IP</th><th class="num">封禁分值</th><th>操作</th></tr></thead>
-<tbody>
+<tbody data-refresh="bans">
 {{range .Nodes}}
 {{$node:=.}}{{$rows:=or (len .BanList) 1}}
 <tr>
@@ -29,9 +29,9 @@
 {{else}}<tr><td class="empty" colspan="7">尚未添加任何节点。<a href="/nodes">添加节点 →</a></td></tr>{{end}}
 </tbody></table></div></section>
 <section><div class="row"><h2>操作记录</h2><small>命令 60 秒内有效 · 保留 90 天</small></div>
-<div class="scroll"><table><thead><tr><th>创建时间（UTC）</th><th>节点</th><th>动作与目标</th><th>状态</th><th>命令 ID</th></tr></thead><tbody>
+<div class="scroll"><table><thead><tr><th>创建时间（UTC）</th><th>节点</th><th>动作与目标</th><th>状态</th><th>命令 ID</th></tr></thead><tbody data-refresh="commands">
 {{range .Commands}}<tr><td>{{stamp .Created}}</td><td>{{.Name}}</td><td>{{if eq .Kind "disconnect"}}断开 {{.Username}}（PID {{.PID}}）<br><small>连接于 {{stamp .ConnectedAt}}</small>{{else if eq .Kind "unban"}}解除封禁 {{.IP}}{{else}}重载配置{{end}}</td><td><span class="tag {{.Tone}}">{{.Status}}</span>{{with .Detail}}<br><small>{{.}}</small>{{end}}</td>
-<td><button class="plain copy" id="copy-{{.ID}}" type="button" title="{{.ID}}" data-id="{{.ID}}" aria-label="复制完整命令 ID">
+<td><button class="plain copy" type="button" title="{{.ID}}" data-id="{{.ID}}" aria-label="复制完整命令 ID">
 <code>{{printf "%.8s" .ID}}…</code><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 5V3H3v13h2"/></svg></button></td></tr>
 {{else}}<tr><td class="empty" colspan="5">暂无操作记录</td></tr>{{end}}</tbody></table></div>
-{{if .Prev}}<a href="{{.Prev}}">上一页</a>{{end}} {{if .Next}}<a href="{{.Next}}">下一页</a>{{end}}</section>{{end}}
+<div data-refresh="pages">{{if .Prev}}<a href="{{.Prev}}">上一页</a>{{end}} {{if .Next}}<a href="{{.Next}}">下一页</a>{{end}}</div></section>{{end}}

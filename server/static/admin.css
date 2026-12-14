@@ -120,7 +120,7 @@ input,select { font-size: 14px; font-weight: 400; width: 100% }
 .ranges button { border-radius: 0; margin-left: -1px }
 .ranges button:first-child { border-radius: var(--radius) 0 0 var(--radius) }
 .ranges button:last-child { border-radius: 0 var(--radius) var(--radius) 0 }
-[role=alert]:empty { display: none }
+.notice:empty,[role=alert]:empty { display: none }
 [role=alert],.warn,.danger { color: #ae291c }
 .notice,[role=alert] { padding: 10px 14px; background: #fffbe5; border: 1px solid #ece1a4; border-radius: var(--radius); font-size: 14px }
 [role=alert] { background: #fff2f1; border-color: #facac6 }

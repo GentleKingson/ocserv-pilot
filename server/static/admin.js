@@ -9,6 +9,7 @@ function draw() {
   if (!buckets.some(Boolean)) {
     const empty = document.createElement("p");
     empty.className = "empty";
+    empty.dataset.values = canvas.dataset.values;
     empty.textContent = "暂无流量数据";
     canvas.replaceWith(empty);
     chart = null;
@@ -146,12 +147,12 @@ draw();
 const search = $("#search");
 let column = -1, direction = 1;
 const collator = new Intl.Collator("zh-CN", { numeric: true });
-function connections() {
+function connections(root = document) {
   if (!search) return;
-  const table = $("#connections");
+  const table = root.querySelector("#connections");
   const rows = [...table.querySelectorAll("tr[data-node]")];
   const { node, user, ip } = search.elements;
-  for (const item of document.querySelectorAll(".snapshot")) {
+  for (const item of root.querySelectorAll(".snapshot")) {
     item.hidden = node.value && item.dataset.node !== node.value;
   }
   let count = 0;
@@ -162,7 +163,7 @@ function connections() {
     if (!row.hidden) count++;
   }
   $("#count").textContent = `共 ${count} 条` + (rows.some(r => !r.hidden && r.matches(".stale")) ? "（含未更新的连接）" : "");
-  $("#noMatch").hidden = count > 0;
+  root.querySelector("#noMatch").hidden = count > 0;
   if (column < 0) return;
   table.querySelector("[aria-sort]")?.removeAttribute("aria-sort");
   table.rows[0].cells[column].ariaSort = direction === 1 ? "ascending" : "descending";
@@ -184,8 +185,8 @@ function connections() {
   table.tBodies[0].prepend(sorted);
 }
 connections();
-search?.addEventListener("input", connections);
-search?.addEventListener("reset", () => requestAnimationFrame(connections));
+search?.addEventListener("input", () => connections());
+search?.addEventListener("reset", () => requestAnimationFrame(() => connections()));
 search?.addEventListener("submit", e => e.preventDefault());
 
 function range(hours) {
@@ -285,34 +286,29 @@ document.addEventListener("keydown", e => {
   }
 });
 
-let refreshing = false, submitting = false;
-function busy() {
+let refreshing = null, submitting = false;
+function busy(auto) {
   return submitting || $("dialog[open], .menu[open], #live :active") ||
-    !window.getSelection().isCollapsed;
+    (auto && $("[data-refresh] :focus-visible")) || !window.getSelection().isCollapsed;
 }
-async function refresh() {
-  if (refreshing || document.hidden || busy()) return;
-  refreshing = true;
+async function refresh(auto = false) {
+  if (refreshing || document.hidden || busy(auto)) return;
+  const request = new AbortController();
+  refreshing = request;
   try {
-    const res = await fetch(location.href, { signal: AbortSignal.timeout(9000) });
+    const signal = AbortSignal.any([request.signal, AbortSignal.timeout(9000)]);
+    const res = await fetch(location.href, { signal });
     if (res.redirected) return location.replace("/login");
     if (!res.ok) throw Error();
     const doc = new DOMParser().parseFromString(await res.text(), "text/html");
-    if (document.hidden || busy()) return;
-    const live = $("#live"), next = doc.querySelector("#live");
-    if (!next || !doc.querySelector("#time")) throw Error();
-    const focus = document.activeElement;
-    const sortIndex = focus.matches(".sort") ? focus.parentElement.cellIndex : -1;
-    const detail = focus.closest("details[id]");
-    const action = focus.closest('form[action="/operations"], .epoch form');
-    const keyed = focus.matches(".expand,.copy") ? focus.id : "";
-    const session = focus.closest("tr")?.querySelector(".menu")?.id;
-    const links = root => [...root.querySelectorAll("a")].filter(a =>
-      a.href === focus.href && a.closest("tr")?.querySelector(".menu")?.id === session);
-    const linkIndex = focus.matches("a") && live.contains(focus) ? links(live).indexOf(focus) : -1;
-    const x = scrollX, y = scrollY;
-    const offsets = [...live.querySelectorAll(".scroll")].map(el => [el.scrollLeft, el.scrollTop, el === focus]);
-    for (const open of live.querySelectorAll('.expand[aria-expanded="true"]')) {
+    if (request.signal.aborted || document.hidden || busy(auto)) return;
+    const time = doc.querySelector("#time");
+    const blocks = [...document.querySelectorAll("[data-refresh]")].map(el =>
+      [el, doc.querySelector(`[data-refresh="${el.dataset.refresh}"]`)]);
+    const plot = $("#live .plot");
+    const canvas = doc.querySelector("#live canvas");
+    if (!time || !doc.querySelector("#live") || blocks.some(([, next]) => !next) || (plot && !canvas)) throw Error();
+    for (const open of document.querySelectorAll('.expand[aria-expanded="true"]')) {
       const toggle = doc.getElementById(open.id);
       if (toggle) expand(toggle, true);
     }
@@ -326,38 +322,30 @@ async function refresh() {
         if (select.selectedIndex < 0) select.selectedIndex = 0;
       }
     }
-    chart?.destroy();
-    live.replaceWith(next);
-    $("#time").replaceWith(doc.querySelector("#time"));
-    connections();
-    draw();
-    next.querySelectorAll(".scroll").forEach((el, i) => {
-      const [left, top, focused] = offsets[i] ?? [0, 0];
-      el.scrollTo(left, top);
-      if (focused) el.focus({ preventScroll: true });
-    });
-    if (linkIndex >= 0) links(next)[linkIndex]?.focus({ preventScroll: true });
-    if (keyed) document.getElementById(keyed)?.focus({ preventScroll: true });
-    if (sortIndex >= 0) next.querySelectorAll(".sort")[sortIndex].focus({preventScroll:true});
-    if (detail && focus.matches("summary")) {
-      document.getElementById(detail.id)?.querySelector("summary").focus({ preventScroll: true });
-    } else if (action || (detail && focus.matches("button"))) {
-      const key = button => ["id", "epoch", "ip"].map(k => button.form.elements[k]?.value).join("/");
-      const match = [...next.querySelectorAll("form button")].find(button =>
-        button.value === focus.value && key(button) === key(focus));
-      match?.focus({ preventScroll: true });
+    connections(doc);
+    for (const [current, next] of blocks) {
+      if (!current.isEqualNode(next)) current.replaceWith(next);
     }
-    scrollTo(x, y);
+    const hour = el => Math.floor(Number(el.dataset.now) / 3600);
+    const redraw = plot && (plot.firstElementChild.dataset.values !== canvas.dataset.values ||
+      hour($("#time")) !== hour(time));
+    $("#time").replaceWith(time);
+    if (redraw) {
+      chart?.destroy();
+      plot.replaceChildren(canvas);
+      draw();
+    }
   } catch {
+    if (request.signal.aborted) return;
     $("#time").classList.add("warn");
     $("#time").textContent = "刷新失败，当前显示上次更新的数据";
   } finally {
-    refreshing = false;
+    if (refreshing === request) refreshing = null;
   }
 }
 if ($("#live")) {
-  $("#refresh").addEventListener("click", refresh);
-  setInterval(refresh, 10000);
+  $("#refresh").addEventListener("click", () => refresh());
+  setInterval(() => refresh(true), 10000);
 }
 
 const register = $("#register");
@@ -425,6 +413,9 @@ document.addEventListener("submit", async event => {
   const data = new URLSearchParams(new FormData(form, button));
   const node = form.dataset.nodeName;
   submitting = true;
+  // 操作前的快照不能覆盖操作结果，也不能挡住提交后的刷新。
+  refreshing?.abort();
+  refreshing = null;
   try {
     if (operations) {
       if (!button.dataset.confirm || !await confirmAction(button,
