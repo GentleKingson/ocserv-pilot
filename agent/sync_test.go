@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"crypto/sha256"
+	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"testing"
@@ -54,10 +55,11 @@ func TestSyncHistoryOnStart(t *testing.T) {
 	}
 
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ticks := make(chan time.Time, 1)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		c.history(ctx)
+		c.history(ctx, ticks)
 	}()
 	defer func() { cancel(); <-done }()
 	waitFor := func(query string) {
@@ -76,18 +78,51 @@ func TestSyncHistoryOnStart(t *testing.T) {
 	waitFor("SELECT acked_revision=1 FROM traffic_hourly")
 	checkRows(t, center, "traffic_hourly WHERE upload_bytes=100 AND download_bytes=7 AND revision=1", 1)
 
-	// 启动同步已完成，下一次分钟周期前应能收到新提交的断线审计。
+	// 新提交的断线审计留在本地，下一轮定时同步后才清理。
 	l, err := startLedger(c.db, now)
 	if err != nil {
 		t.Fatal(err)
 	}
 	e := ocserv.Disconnect{EventID: uuid.NewString(), PID: 7, Username: "A", Device: "tun0", OccurredAt: now, Duration: new(int64(2)), Upload: 12, Download: 8}
-	if changed, err := l.settle(e); err != nil || !changed {
-		t.Fatalf("settle: changed=%v err=%v", changed, err)
+	if err := l.settle(e); err != nil {
+		t.Fatal(err)
 	}
-	c.settled <- struct{}{}
+	checkRows(t, l, "session_audits", 1)
+	checkRows(t, center, "session_audits", 0)
+	ticks <- time.Now()
 	waitFor("SELECT NOT EXISTS(SELECT 1 FROM session_audits)")
 	checkRows(t, center, "session_audits WHERE json_extract(detail,'$.Reason')='short' AND username='A'", 1)
+}
+
+func TestSyncHistoryRetryAfter(t *testing.T) {
+	_, c, _ := setupSync(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	if _, err := c.db.Exec("INSERT INTO traffic_hourly VALUES ('A', ?, 100, 7, 1, 0)", now.Truncate(time.Hour).Unix()); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	ticks := make(chan time.Time, 2)
+	ticks <- now.Add(time.Minute)
+	ticks <- now.Add(2 * time.Minute)
+	deadline := now.Add(2 * time.Minute)
+	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if len(ticks) != 2 {
+			if len(ticks) != 0 {
+				t.Error("retried before Retry-After")
+			}
+			cancel()
+		}
+		w.Header().Set("Retry-After", deadline.Format(http.TimeFormat))
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer ts.Close()
+	c.server, c.http.Transport = ts.URL, ts.Client().Transport
+	c.history(ctx, ticks)
+	if ctx.Err() != context.Canceled {
+		t.Fatal("did not retry at Retry-After deadline")
+	}
+	checkRows(t, &ledger{db: c.db}, "traffic_hourly WHERE acked_revision=0", 1)
 }
 
 func TestSyncHistory(t *testing.T) {
@@ -115,8 +150,8 @@ func TestSyncHistory(t *testing.T) {
 	if err = c.syncHistory(ctx); err == nil {
 		t.Fatal("offline sync succeeded")
 	}
-	if _, ok := err.(retryHistory); !ok {
-		t.Fatalf("offline sync cannot retry on heartbeat: %v", err)
+	if _, ok := err.(retryHistory); ok {
+		t.Fatalf("offline sync unexpectedly set Retry-After: %v", err)
 	}
 	c.server = endpoint
 	checkRows(t, l, "traffic_hourly WHERE acked_revision=0", 1)
@@ -149,7 +184,7 @@ func TestSyncHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	e := ocserv.Disconnect{EventID: uuid.NewString(), PID: 3, Username: "A", Device: "tun0", OccurredAt: at + 5, Duration: new(int64(15)), Upload: 99, Download: 13}
-	if _, err = l.settle(e); err != nil {
+	if err = l.settle(e); err != nil {
 		t.Fatal(err)
 	}
 	if err = c.confirm(ctx, old, ack); err != nil {

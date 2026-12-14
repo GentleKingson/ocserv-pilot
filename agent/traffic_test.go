@@ -57,7 +57,7 @@ func TestTrafficSettlement(t *testing.T) {
 	}
 	e := ocserv.Disconnect{EventID: uuid.NewString(), PID: 1, Username: "a", Device: "tun0", OccurredAt: 3616, Duration: new(int64(65)), Upload: 99_000_000, Download: 25}
 	for range 2 {
-		if _, err := l.settle(e); err != nil {
+		if err := l.settle(e); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -68,11 +68,11 @@ func TestTrafficSettlement(t *testing.T) {
 	checkRows(t, l, `traffic_hourly WHERE hour_start=3600 AND upload_bytes=2000000 AND download_bytes=16 AND revision=2`, 1)
 	checkRows(t, l, `session_audits WHERE diff_up=-3000000 AND diff_down=16 AND mismatch=1`, 1)
 	e.EventID, e.PID, e.Duration, e.Upload = uuid.NewString(), 2, new(int64(0)), 7
-	if _, err := l.settle(e); err != nil {
+	if err := l.settle(e); err != nil {
 		t.Fatal(err)
 	}
 	e.EventID, e.PID, e.Duration = uuid.NewString(), 3, nil
-	if _, err := l.settle(e); err != nil {
+	if err := l.settle(e); err != nil {
 		t.Fatal(err)
 	}
 	checkRows(t, l, `traffic_hourly WHERE hour_start=3600 AND upload_bytes=2000007 AND download_bytes=41 AND revision=3`, 1)
@@ -126,9 +126,10 @@ func TestTrafficSpoolRestart(t *testing.T) {
 	if _, err = l.db.Exec(`CREATE TRIGGER fail BEFORE INSERT ON session_audits BEGIN SELECT RAISE(ABORT,'fail'); END`); err != nil {
 		t.Fatal(err)
 	}
-	if changed, err := l.drain(dir, owner); err == nil || changed {
-		t.Fatalf("expected rollback: changed=%v err=%v", changed, err)
+	if err := l.drain(dir, owner); err == nil {
+		t.Fatalf("expected rollback: %v", err)
 	}
+	checkRows(t, l, `session_audits`, 0)
 	if _, err = os.Stat(file); err != nil {
 		t.Fatal(err)
 	}
@@ -139,9 +140,10 @@ func TestTrafficSpoolRestart(t *testing.T) {
 	if err = os.Symlink(file, filepath.Join(dir, "!bad.json")); err != nil {
 		t.Fatal(err)
 	}
-	if changed, err := l.drain(dir, owner); err == nil || !changed {
-		t.Fatalf("expected symlink error and committed event: changed=%v err=%v", changed, err)
+	if err := l.drain(dir, owner); err == nil {
+		t.Fatalf("expected symlink error: %v", err)
 	}
+	checkRows(t, l, `session_audits`, 1)
 	if _, err = os.Stat(file); !os.IsNotExist(err) {
 		t.Fatal("bad file blocked valid event")
 	}
@@ -155,9 +157,10 @@ func TestTrafficSpoolRestart(t *testing.T) {
 	if err = os.Remove(filepath.Join(dir, "!bad.json")); err != nil {
 		t.Fatal(err)
 	}
-	if changed, err := l.drain(dir, owner); err != nil || changed {
-		t.Fatalf("duplicate: changed=%v err=%v", changed, err)
+	if err := l.drain(dir, owner); err != nil {
+		t.Fatalf("duplicate: %v", err)
 	}
+	checkRows(t, l, `session_audits`, 1)
 	checkRows(t, l, `traffic_hourly`, 1)
 	checkRows(t, l, `traffic_hourly WHERE hour_start=86400 AND upload_bytes=30 AND download_bytes=20 AND revision=2 AND acked_revision=1`, 1)
 	var got string
@@ -183,7 +186,7 @@ func TestTrafficSessionCleanup(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 审计已确认，进程在删除 Spool 文件前退出。
-	if _, err = l.settle(e); err != nil {
+	if err = l.settle(e); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = l.db.Exec(`DELETE FROM session_audits`); err != nil {
@@ -197,7 +200,7 @@ func TestTrafficSessionCleanup(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkRows(t, l, `sessions`, 1)
-	if _, err = l.drain(dir, uint32(os.Getuid())); err != nil {
+	if err = l.drain(dir, uint32(os.Getuid())); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"broken.json", "abandoned.tmp"} {
@@ -205,10 +208,10 @@ func TestTrafficSessionCleanup(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := l.drain(dir, uint32(os.Getuid())); err == nil {
+	if err := l.drain(dir, uint32(os.Getuid())); err == nil {
 		t.Fatal("未报告损坏事件")
 	}
-	if _, err = l.drain(dir, uint32(os.Getuid())); err != nil {
+	if err = l.drain(dir, uint32(os.Getuid())); err != nil {
 		t.Fatal(err)
 	}
 	s := Sample{User: ocserv.User{PID: 2, Username: "a", Device: "tun0", ConnectedAt: 86390}, IfIndex: 5}

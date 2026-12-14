@@ -48,7 +48,7 @@ func TestAcceptanceTraffic(t *testing.T) {
 	checkRows(t, l, "traffic_hourly WHERE acked_revision=1", 2)
 	e := ocserv.Disconnect{EventID: uuid.NewString(), PID: 7, Username: "A", Device: "tun0", OccurredAt: midnight + 15, Duration: new(int64(35)), Upload: 99_000_000, Download: 25}
 	for range 2 {
-		if _, err = l.settle(e); err != nil {
+		if err = l.settle(e); err != nil {
 			t.Fatal(err)
 		}
 		if err = c.syncHistory(ctx); err != nil {
