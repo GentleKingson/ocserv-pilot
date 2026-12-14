@@ -68,7 +68,25 @@ ocserv_config() {
     pid=$(systemctl show -p MainPID --value ocserv.service) || return 0
     [[ $pid =~ ^[1-9][0-9]*$ && -r /proc/$pid/cmdline ]] || return 0
     mapfile -d '' -t args <"/proc/$pid/cmdline"
-    [[ ${args[0]##*/} == ocserv ]] || return 0
+    # ocserv 1.6.0/1.6.1 改写进程标题并清空其余参数。只使用同一 PID 的直接启动命令。
+    if [[ ${args[0]:-} == ocserv-main ]]; then
+        mapfile -d '' -t args < <(
+            busctl --json=short get-property org.freedesktop.systemd1 \
+                /org/freedesktop/systemd1/unit/ocserv_2eservice org.freedesktop.systemd1.Service ExecStart |
+            python3 -I -c '
+import json, os, sys
+for command in json.load(sys.stdin)["data"]:
+    path, argv, started_pid = command[0], command[1], command[7]
+    if started_pid != int(sys.argv[1]) or os.path.basename(path) != "ocserv":
+        continue
+    if not any("$" in arg for arg in argv):
+        sys.stdout.buffer.write(b"\0".join(map(os.fsencode, argv)) + b"\0")
+    break
+' "$pid"
+        )
+        conf=''
+    fi
+    (( ${#args[@]} )) && [[ ${args[0]##*/} == ocserv ]] || return 0
     for ((i=1; i<${#args[@]}; i++)); do
         arg=${args[i]}
         case $arg in
