@@ -34,7 +34,9 @@ SQLite ── Agent ─ HTTPS ┘
 
 适合由一名管理员维护多台 ocserv，集中监控、分析用量和处理连接。VPN 账号、认证、证书、`ocserv.conf` 和服务启停仍由管理员在各主机维护。采集故障可能漏记，断线校正只补不扣，统计用于运维，不用于计费。
 
-目标平台为 Linux `amd64` / `arm64`，覆盖 Debian 12/13 和 Ubuntu 22.04/24.04。主机使用 systemd，节点原生安装 ocserv。可在 [GitHub Actions](https://github.com/GentleKingson/ocserv-pilot/actions/workflows/acceptance.yml) 查看八种组合的验收结果。
+目标平台为 Linux `amd64` / `arm64`，覆盖 Debian 12/13 和 Ubuntu 22.04/24.04。主机使用 systemd，节点原生安装 ocserv。
+
+v0.1.0 已通过 [ocserv-pkg](https://github.com/GentleKingson/ocserv-pkg) 构建的 [ocserv 1.6.0](https://github.com/GentleKingson/ocserv-pilot/actions/runs/49185218938) 和 [ocserv 1.6.1](https://github.com/GentleKingson/ocserv-pilot/actions/runs/49140730748) 兼容性验收，两版本均覆盖上述八种平台组合。其他 ocserv 版本及发行版官方仓库构建尚未验证。日常验收结果见 [GitHub Actions](https://github.com/GentleKingson/ocserv-pilot/actions/workflows/acceptance.yml)。
 
 ## 快速开始
 
