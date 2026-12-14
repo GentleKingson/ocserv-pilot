@@ -11,7 +11,7 @@ mkdir -p dist
 if [ "$#" -eq 0 ]; then set -- amd64 arm64; fi
 for arch do
     case $arch in amd64|arm64) ;; *) echo "不支持的架构" >&2; exit 1 ;; esac
-    CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -o "$out/ocpilot" .
+    CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -ldflags "-X github.com/GentleKingson/ocserv-pilot/server.releaseVersion=$version" -o "$out/ocpilot" .
     for role in server agent; do
         pkg=ocservpilot-$role
         root=$out/$pkg-$arch

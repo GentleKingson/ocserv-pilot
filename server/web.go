@@ -20,9 +20,13 @@ import (
 //go:embed templates/* static/*
 var assets embed.FS
 
+// DEB 构建时注入，源码构建保留手动配置入口。
+var releaseVersion string
+
 var pages = template.Must(template.New("").Funcs(template.FuncMap{
-	"parts": strings.Fields,
-	"size":  func(v int64) string { return units(float64(v)) }, "rate": units,
+	"release": func() string { return releaseVersion },
+	"parts":   strings.Fields,
+	"size":    func(v int64) string { return units(float64(v)) }, "rate": units,
 	"stamp":    func(v int64) string { return time.Unix(v, 0).UTC().Format("2006-01-02 15:04:05") },
 	"relative": relative,
 	"percent":  func(n, total int64) string { return fmt.Sprintf("%.1f%%", 100*float64(n)/float64(total)) },

@@ -226,6 +226,8 @@ code,pre,.address,#connections td:nth-child(2),#connections td:nth-child(3),.aud
 .bans .secondary { height: 28px }
 .bans .node { font-weight: 500 }
 dialog { width: min(460px,94%); padding: 24px; color: inherit; border: none; box-shadow: 0 12px 40px #0002 }
+#token footer { flex-wrap: wrap }
+#copy-command[hidden] { display: none }
 dialog::backdrop { background: #0006 }
 dialog h2 { font-size: 18px; margin-bottom: 12px }
 dialog p { overflow-wrap: anywhere }

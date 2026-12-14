@@ -1,6 +1,39 @@
 # OcservPilot 部署手册
 
-首次部署按[准备发布包](#准备发布包) → [部署中心](#部署中心) → [接入节点](#接入节点)操作。已有实例可直接查看[升级与卸载](#升级与卸载)、[诊断与排错](#诊断与排错)或[速查表](#速查表)。
+首次部署可用[一键安装](#一键安装)。手动部署按[准备发布包](#准备发布包) → [部署中心](#部署中心) → [接入节点](#接入节点)操作。已有实例可直接查看[升级与卸载](#升级与卸载)、[诊断与排错](#诊断与排错)或[速查表](#速查表)。
+
+## 一键安装
+
+先核对[平台和主机条件](#准备发布包)。两端需要 curl，Agent 安装脚本使用 Python 3 标准库读写 JSON。下列命令任选一条，在带终端的中心主机执行。直接指定角色可跳过菜单，仍需交互输入两次管理员密码。脚本从 `/dev/tty` 读取输入。
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/GentleKingson/ocserv-pilot/main/install.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/GentleKingson/ocserv-pilot/main/install.sh | sudo bash -s -- server
+```
+
+默认取最新稳定 Release，在 `server` 后追加 `--version X.Y.Z` 可指定已发布版本。脚本按 dpkg 架构下载 DEB，核对该版本的 SHA256SUMS、角色、版本和架构，再交给 apt 安装。Server 首装以服务账户初始化管理员，启用并启动服务。随后[配置 HTTPS 反向代理](#配置-https-反向代理)，指向默认的 `127.0.0.1:8080`。若初始化中断，按[手动步骤](#安装和初始化管理员)完成密码设置和启动。
+
+### 从控制台接入节点
+
+1. 用节点可访问的 HTTPS 地址打开中心。在「节点」添加节点，复制弹窗中的整条命令，到已启用 occtl 的 ocserv 主机执行。交互菜单的 Agent 选项也会指向这里。
+2. 命令使用浏览器当前 HTTPS 源地址、节点 ID、`--token` 和中心 DEB 的版本，脚本取自同版本 Git 标签。源码开发构建无发布版本时请[手动接入](#接入节点)。旧标签缺少脚本时也请使用手动方式。版本仅用于选择安装包，心跳和认证协议保持原样。
+3. Agent 首装检查 occtl，写入 `root:ocservpilot 0640` 的配置，处理断线 Hook，启用并启动服务。脚本检查 systemd 状态。到「节点」查看首次心跳确认上线，按[启动并验证](#启动并验证)检查真实连接和断线入账。
+
+**保护凭据**。Token 和命令只在签发或轮换时显示。复制命令通过标准输入向 sudo Bash 传递参数，避免在 sudo 参数中记录 Token。剪贴板、Shell 历史、终端录屏或输入审计仍可能留存明文。仅在可信终端执行，关闭命令跟踪，避免粘贴到工单、日志或聊天。直接以命令行参数调用脚本还会暴露进程参数，敏感环境建议手动编辑配置。
+
+| 执行情形 | 处理方式 |
+| --- | --- |
+| 同版本 Server 或同中心、同节点的 Agent 普通重跑 | 保留配置、密码、Token、Hook 和服务状态 |
+| 控制台轮换 Token | 旧值立即失效。复制新命令执行，`--update-token 新值` 单独使用，校验中心和节点后只更新 Token 并重启 Agent，保留数据库和世代。未安装时按首装流程执行 |
+| 中心地址或节点 ID 不符 | 拒绝覆盖 |
+| 已装其他版本或残留数据 | 停止，按[升级与卸载](#升级与卸载)手动处理 |
+
+### 一键安装时的断线 Hook
+
+首装核对运行中的 ocserv 主配置，默认路径为 `/etc/ocserv/ocserv.conf`。自定义路径可将复制命令末尾的 `sudo bash` 改为 `sudo OCSERV_CONF=/实际路径/ocserv.conf bash`。请确认该文件和父目录由 root 控制。
+
+- 无 Hook 时在同目录创建 `.bak.随机后缀` 备份，在临时副本追加项目 Hook。通过 `ocserv --test-config` 后替换原文件并执行 `occtl reload`。检查失败保留原文件，重载失败恢复备份并报错。修复后按[手动步骤](#配置断线-hook)完成接入及启动，脚本不会重启 VPN。
+- 已有项目 Hook 时跳过。发现第三方 Hook、附加配置或无法确定主配置时，保留现场并继续启动 Agent，请[人工核对或串联](#配置断线-hook)。心跳上线后仍需验证断线事件。
 
 ## 准备发布包
 
@@ -18,7 +51,7 @@ dpkg --print-architecture
 sha256sum --check --ignore-missing SHA256SUMS
 ```
 
-源码打包运行 `sh deploy/package.sh 0.1.0`，在 `dist/` 生成四个 DEB 和摘要。只构建本机架构可在版本后追加 `"$(dpkg --print-architecture)"`。仅支持全新部署或 DEB 升级，不接管旧脚本安装。首装创建配置，不自动启用或启动服务。Agent 依赖 sudo 和系统 CA，ocserv 由管理员自行安装。
+源码打包运行 `sh deploy/package.sh 0.1.0`，在 `dist/` 生成四个 DEB 和摘要。只构建本机架构可在版本后追加 `"$(dpkg --print-architecture)"`。仅支持全新部署或 DEB 升级，不接管旧脚本安装。单独安装 DEB 时创建配置，不自动启用或启动服务。Agent 依赖 sudo 和系统 CA，ocserv 由管理员自行安装。
 
 ## 部署中心
 
@@ -147,7 +180,7 @@ sudo -l -U ocservpilot
 
 ### 配置断线 Hook
 
-安装程序保留现有 ocserv 配置。先检查主配置及附加配置中的 `disconnect-script`，按实际情况选择一种接法。
+手动安装 DEB 保留现有 ocserv 配置。先检查主配置及附加配置中的 `disconnect-script`，按实际情况选择一种接法。
 
 **首次配置**时，在生效的 ocserv 配置中加入一行。
 
@@ -284,7 +317,7 @@ sudo journalctl -u ocservpilot-agent -n 50 --no-pager
 
 ### Token 丢失或认证失败怎么办？
 
-核对中心域名、证书链、节点 ID 和代理的 Authorization 透传。Token 丢失时在「节点」轮换，旧值立即失效。用 `sudoedit /etc/ocservpilot/agent.json` 更新 Token，保持 `root:ocservpilot 0640`，执行 `sudo systemctl restart ocservpilot-agent` 并检查心跳。
+核对中心域名、证书链、节点 ID 和代理的 Authorization 透传。Token 丢失时在「节点」轮换，旧值立即失效。可复制弹窗的更新命令，或用 `sudoedit /etc/ocservpilot/agent.json` 手动更新 Token，保持 `root:ocservpilot 0640`，执行 `sudo systemctl restart ocservpilot-agent` 并检查心跳。
 
 ### 自定义 ocserv 配置路径
 

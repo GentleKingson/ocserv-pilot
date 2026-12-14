@@ -20,6 +20,9 @@ import (
 )
 
 func TestAdmin(t *testing.T) {
+	previous := releaseVersion
+	releaseVersion = "1.2.3"
+	t.Cleanup(func() { releaseVersion = previous })
 	path := filepath.Join(t.TempDir(), "server.db")
 	db, err := OpenDB(path)
 	if err != nil {
@@ -67,7 +70,11 @@ func TestAdmin(t *testing.T) {
 	}
 	form := url.Values{"action": {"create"}, "name": {"test node"}}
 	request("/nodes", form, 403)
-	csrf := regexp.MustCompile(`name="csrf" value="([a-f0-9]+)"`).FindStringSubmatch(request("/nodes", nil, 200).Body.String())
+	nodesPage := request("/nodes", nil, 200).Body.String()
+	if !strings.Contains(nodesPage, `id="token" data-version="1.2.3"`) {
+		t.Fatal("missing installer version")
+	}
+	csrf := regexp.MustCompile(`name="csrf" value="([a-f0-9]+)"`).FindStringSubmatch(nodesPage)
 	if len(csrf) != 2 {
 		t.Fatal("missing csrf")
 	}

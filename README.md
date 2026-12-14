@@ -32,13 +32,25 @@ SQLite ── Agent ─ HTTPS ┘
 
 ## 适用范围
 
-适合由一名管理员维护多台 ocserv，集中监控、分析用量和处理连接。VPN 账号、认证、证书、`ocserv.conf` 和服务启停仍由管理员在各主机维护。采集故障可能漏记，断线校正只补不扣，统计用于运维，不用于计费。
+适合由一名管理员维护多台 ocserv，集中监控、分析用量和处理连接。管理员负责 VPN 账号、认证、证书和 ocserv 服务。Agent 一键首装可备份并添加断线 Hook。采集故障可能漏记，断线校正只补不扣，统计用于运维，不用于计费。
 
 目标平台为 Linux `amd64` / `arm64`，覆盖 Debian 12/13 和 Ubuntu 22.04/24.04。主机使用 systemd，节点原生安装 ocserv。
 
 v0.1.0 已通过 [ocserv-pkg](https://github.com/GentleKingson/ocserv-pkg) 构建的 [ocserv 1.6.0](https://github.com/GentleKingson/ocserv-pilot/actions/runs/49185218938) 和 [ocserv 1.6.1](https://github.com/GentleKingson/ocserv-pilot/actions/runs/49140730748) 兼容性验收，两版本均覆盖上述八种平台组合。其他 ocserv 版本及发行版官方仓库构建尚未验证。日常验收结果见 [GitHub Actions](https://github.com/GentleKingson/ocserv-pilot/actions/workflows/acceptance.yml)。
 
 ## 快速开始
+
+在中心主机运行以下命令，选择 Server 并按提示设置管理员密码。脚本从最新稳定 Release 下载并校验 DEB，启动服务并设置开机自启。
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/GentleKingson/ocserv-pilot/main/install.sh | sudo bash
+```
+
+按[部署手册](docs/deploy.md#配置-https-反向代理)配置 HTTPS。登录后在「节点」添加节点，复制 Agent 命令到运行 ocserv 的主机执行。轮换 Token 后复制新的更新命令。命令含明文凭据，请保护剪贴板和终端历史。服务启动后在「节点」确认心跳。
+
+[一键安装说明](docs/deploy.md#一键安装)包含 CLI、指定版本、Hook 备份和重复执行规则。命令生成需要包含此功能的发布版本。
+
+## 手动安装
 
 ### 1. 下载 DEB
 

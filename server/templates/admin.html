@@ -39,7 +39,21 @@
 <label>节点名称<input name="name" required autofocus maxlength="64" placeholder="例如：tokyo-edge-01"></label>
 <footer><button class="secondary" type="button">取消</button><button>添加节点</button></footer>
 </form></dialog>
-<dialog id="token"><h2>保存节点 Token</h2>此 Token 仅展示一次，关闭后无法找回。请立即写入节点的 agent.json。<pre></pre><form method="dialog"><button>我已保存</button></form></dialog>{{end}}
+<dialog id="token" data-version="{{release}}">
+<h2>保存节点 Token</h2>
+<p>仅展示一次，关闭后无法找回。请妥善保存，手动配置时填入 agent.json。</p>
+<pre></pre>
+<div hidden>
+<strong>Agent 命令</strong>
+<pre></pre>
+<p>命令含明文 Token，剪贴板和 Shell 历史可能留存。仅在可信终端执行，勿转发或写入日志。</p>
+</div>
+<form method="dialog"><footer>
+<button type="button" class="secondary">复制 Token</button>
+<button type="button" id="copy-command" hidden>复制命令</button>
+<button class="secondary">我已保存</button>
+</footer></form>
+</dialog>{{end}}
 {{if eq .Path "/online"}}
 <form class="filters" id="search">
 {{template "nodeFilter" .}}

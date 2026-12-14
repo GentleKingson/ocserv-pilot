@@ -369,10 +369,42 @@ register?.addEventListener("cancel", e => {
 });
 
 const token = $("#token");
-token?.addEventListener("close", () => {
-  token.querySelector("pre").textContent = "";
-  refresh();
-});
+if (token) {
+  const [details, command] = token.querySelectorAll("pre");
+  const [copyToken, copyCommand] = token.querySelectorAll("button");
+  async function copy(button, value) {
+    try {
+      await navigator.clipboard.writeText(value);
+      button.textContent = "已复制";
+    } catch {
+      button.textContent = "请手动复制";
+    }
+  }
+  copyToken.onclick = () => copy(copyToken, details.textContent.split("token: ")[1]);
+  copyCommand.onclick = () => copy(copyCommand, command.textContent);
+  token.addEventListener("close", () => {
+    details.textContent = command.textContent = "";
+    copyToken.textContent = "复制 Token";
+    copyCommand.textContent = "复制命令";
+    refresh();
+  });
+}
+
+function showToken(text, action) {
+  const [details, command] = token.querySelectorAll("pre");
+  details.textContent = text;
+  const match = /^node_id: ([1-9]\d*)\ntoken: ([\w-]{43})$/.exec(text);
+  const version = token.dataset.version;
+  const origin = location.origin;
+  // 参数通过标准输入交给 Bash，避免 sudo 记录 Token。
+  if (match && /^\d+\.\d+\.\d+$/.test(version) && /^https:\/\/[a-zA-Z0-9.\-:\[\]_]+$/.test(origin)) {
+    const flag = action === "rotate" ? "--update-token" : "--token";
+    const url = `https://raw.githubusercontent.com/GentleKingson/ocserv-pilot/v${version}/install.sh`;
+    command.textContent = `{ printf '%s\\n' 'set -- agent --version ${version} --server "${origin}" --node-id ${match[1]} ${flag} ${match[2]}'; curl -fsSL ${url} || echo 'exit 1'; } | sudo bash`;
+  }
+  command.parentElement.hidden = $("#copy-command").hidden = !command.textContent;
+  token.showModal();
+}
 async function confirmAction(button, message) {
   const dialog = $("#confirm");
   dialog.querySelector("h2").textContent = button.dataset.title;
@@ -425,8 +457,7 @@ document.addEventListener("submit", async event => {
       return;
     }
     if (text) {
-      token.querySelector("pre").textContent = text;
-      token.showModal();
+      showToken(text, button.value);
     } else {
       feedback(button.value === "revoke" ? `已吊销 ${node} 的 Token` : `已为 ${node} 启用新世代`);
     }
