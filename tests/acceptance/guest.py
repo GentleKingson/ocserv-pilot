@@ -136,6 +136,11 @@ def state(pkg, prop):
     return run("systemctl", "show", "-p", prop, "--value", pkg + ".service")
 
 
+def node_token(form):
+    reply = request("/nodes", form)
+    return re.fullmatch(r"node_id: 1\ntoken: ([\w-]{43})", reply)[1]
+
+
 def install(old, current):
     stage("install")
     for pkg in (AGENT, SERVER):
@@ -153,8 +158,7 @@ def install(old, current):
         os.close(master)
         os.close(slave)
     service("start", SERVER)
-    reply = request("/nodes", {"csrf": login(), "action": "create", "name": "pilot"})
-    token = re.fullmatch(r"node_id: 1\ntoken: ([\w-]{43})", reply)[1]
+    token = node_token({"csrf": login(), "action": "create", "name": "pilot"})
     CONFIG.write_text(json.dumps(dict(json.loads(CONFIG.read_text()), server=BASE, token=token)))
     CONF.write_text(CONF.read_text() + HOOK)
     run("ocserv", "--test-config", "--config", CONF)
@@ -494,6 +498,47 @@ def purge():
     assert not CONFIG.exists() and not SPOOL.exists() and not dbpath("agent").parent.exists()
 
 
+def installer(current):
+    stage("install-server")
+    # Keep the script on stdin and give /dev/tty a separate controlling terminal.
+    run("script", "-qe", "-E", "never", "-c", "bash -s -- server <install.sh", "/dev/null",
+        data=Path("password").read_text() * 2, timeout=180)
+    token = node_token({"csrf": login(), "action": "create", "name": "pilot"})
+
+    def agent(flag, secret):
+        args = f"set -- agent --version {current} --server {BASE} --node-id 1 {flag} {secret}\n"
+        run("bash", data=args + Path("install.sh").read_text(), timeout=180)
+        assert run("stat", "-c", "%U:%G:%a", CONFIG) == "root:ocservpilot:640"
+
+    stage("install-agent")
+    service("start", "ocserv")
+    original = CONF.read_text()
+    agent("--token", token)
+    assert CONF.read_text() == original + "\ndisconnect-script = /etc/ocservpilot/disconnect-hook\n"
+    for pkg in (SERVER, AGENT):
+        assert installed(pkg) == current and state(pkg, "UnitFileState") == "enabled"
+        assert state(pkg, "ActiveState") == "active"
+    heartbeat = "SELECT last_heartbeat FROM nodes WHERE id=1 AND last_heartbeat IS NOT NULL"
+    wait(lambda: sql("server", heartbeat))
+    before = snapshot()
+    config = json.loads(CONFIG.read_text())
+    assert config["token"] == token
+
+    stage("rotate-token")
+    new = node_token({"csrf": csrf(request("/nodes")), "action": "rotate", "id": "1"})
+    assert new != token
+    ((last,),) = sql("server", heartbeat)
+    pid = state(AGENT, "MainPID")
+    agent("--token", new)
+    assert state(AGENT, "MainPID") == pid and snapshot() == before
+    agent("--update-token", new)
+    assert state(AGENT, "MainPID") not in ("0", pid)
+    assert json.loads(CONFIG.read_text()) == dict(config, token=new)
+    wait(lambda: sql("server", heartbeat + " AND last_heartbeat > ?", last))
+    after = snapshot()
+    assert after["epoch"] == before["epoch"] and after["files"] == before["files"]
+
+
 def exercise():
     old, current = Path("versions").read_text().split()
     install(old, current)
@@ -507,6 +552,7 @@ def exercise():
     lifecycle("reinstall", current)
     disconnect()
     purge()
+    installer(current)
     stage("complete")
 
 

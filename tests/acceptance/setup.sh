@@ -10,7 +10,7 @@ source /etc/os-release
 case "$2:$(uname -m)" in amd64:x86_64|arm64:aarch64) ;; *) exit 1 ;; esac
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l
 if dpkg-query -W ocserv; then exit 1; fi
-apt-get install -y --no-remove --no-install-recommends ./package.deb sudo openconnect nginx openssl ca-certificates iproute2 python3
+apt-get install -y --no-remove --no-install-recommends ./package.deb curl sudo openconnect nginx openssl ca-certificates iproute2 python3
 [[ $(dpkg-query -W -f='${Version}' ocserv) == "$3" ]]
 umask 077
 openssl req -new -x509 -nodes -newkey rsa:2048 -days 2 -subj /CN=Pilot-CA -keyout ca.key -out ca.crt \
@@ -33,7 +33,32 @@ server {
     location / { proxy_pass http://127.0.0.1:8080; }
 }
 EOF
+# Only the disposable guest resolves github.com to this loopback listener.
+read -r _ current <versions
+release=/GentleKingson/ocserv-pilot/releases
+dir=/var/www/pilot$release/download/v$current
+install -d -m755 "$dir"
+install -m644 candidate.sha256 "$dir/SHA256SUMS"
+install -m644 ocservpilot-{server,agent}_"$current"_"$2".deb "$dir/"
+openssl req -new -nodes -newkey rsa:2048 -subj /CN=github.com -keyout github.key -out github.csr
+echo 'subjectAltName=DNS:github.com' >ext
+openssl x509 -req -in github.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 1 -extfile ext -out github.crt
+cat >/etc/nginx/conf.d/releases.conf <<EOF
+server {
+    listen 127.0.0.1:443 ssl;
+    server_name github.com;
+    ssl_certificate /root/github.crt;
+    ssl_certificate_key /root/github.key;
+    root /var/www/pilot;
+    access_log off;
+    location = $release/latest { return 302 $release/tag/v$current; }
+    location = $release/tag/v$current { return 200 'v$current'; }
+}
+EOF
 systemctl restart nginx
+[[ $(curl -fsS --max-time 10 -w '%{remote_ip}' -o downloaded.sha256 \
+    "https://github.com$release/download/v$current/SHA256SUMS") == 127.0.0.1 ]]
+cmp candidate.sha256 downloaded.sha256
 openssl rand -hex 20 > password
 openssl rand -hex 20 > vpn-password
 openssl rand -hex 6 > username

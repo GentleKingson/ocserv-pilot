@@ -39,6 +39,8 @@ for pkg in ocservpilot-{agent,server}; do
     done
     cp "dist/${pkg}_${CURRENT}_$ARCH.deb" "$work/"
 done
+cp install.sh "$work/"
+cp dist/SHA256SUMS "$work/candidate.sha256"
 cd "$work"
 read -r _ target base_image < <(grep "^$DIST " "$here/images")
 [[ $base_image =~ ^docker[.]io/library/(ubuntu|debian)@sha256:[0-9a-f]{64}$ ]]
@@ -82,6 +84,7 @@ podman build --pull=always --build-arg "BASE=$base_image" -t "$image" "$here"
 [[ $(podman image inspect --format '{{.Architecture}}' "$image") == "$ARCH" ]]
 stage boot
 podman run -d --name "$name" --systemd=always --cgroupns=private \
+    --add-host=github.com:127.0.0.1 --env NO_PROXY=github.com,localhost,127.0.0.1 --env no_proxy=github.com,localhost,127.0.0.1 \
     --network=bridge --device=/dev/net/tun --cap-add=NET_ADMIN,NET_RAW,SYS_ADMIN \
     --security-opt=apparmor=unconfined "$image" >/dev/null
 inside() { podman exec "$name" "$@"; }

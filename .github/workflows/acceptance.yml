@@ -48,6 +48,8 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - name: 一键安装脚本回归
+        run: timeout 30s bash tests/install.sh
       - name: 核心回归
         env:
           CGO_ENABLED: '0'
@@ -82,7 +84,7 @@ jobs:
           artifact-ids: ${{ needs.build.outputs.artifact }}
           merge-multiple: true
           path: dist
-      - name: 原生 Podman 验收
+      - name: 原生 Podman 验收（DEB 与一键安装）
         run: bash tests/acceptance/container.sh
         env:
           DIST: ${{ matrix.dist }}
