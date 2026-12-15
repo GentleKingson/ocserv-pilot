@@ -11,7 +11,7 @@ curl -fsSL https://raw.githubusercontent.com/GentleKingson/ocserv-pilot/main/ins
 curl -fsSL https://raw.githubusercontent.com/GentleKingson/ocserv-pilot/main/install.sh | sudo bash -s -- server
 ```
 
-默认取最新稳定 Release，在 `server` 后追加 `--version X.Y.Z` 可指定已发布版本。脚本按 dpkg 架构下载 DEB，核对该版本的 SHA256SUMS、角色、版本和架构，再交给 apt 安装。Server 首装以服务账户初始化管理员，启用并启动服务。随后[配置 HTTPS 反向代理](#配置-https-反向代理)，指向默认的 `127.0.0.1:8080`。若初始化中断，按[手动步骤](#安装和初始化管理员)完成密码设置和启动。
+默认取最新稳定 Release，在 `server` 后追加 `--version X.Y.Z` 可指定已发布版本。脚本按 dpkg 架构下载 DEB，核对该版本的 SHA256SUMS、角色、版本和架构，再交给 apt 安装。Server 首装以服务账户初始化管理员，启用并启动服务。随后[配置 HTTPS 反向代理](#配置-https-反向代理)，指向默认的 `127.0.0.1:8080`。若密码输入失败或安装在 DEB 配置完成后中断，用相同版本重跑原命令。脚本通过 `runuser` 让服务账户直接读写终端。已有数据库时用 `doctor server` 检查管理员，已设置的密码会保留。
 
 ### 从控制台接入节点
 
@@ -23,7 +23,8 @@ curl -fsSL https://raw.githubusercontent.com/GentleKingson/ocserv-pilot/main/ins
 
 | 执行情形 | 处理方式 |
 | --- | --- |
-| 同版本 Server 或同中心、同节点的 Agent 普通重跑 | 保留配置、密码、Token、Hook 和服务状态 |
+| 首装中断后同版本重跑 | 继续初始化缺失的管理员或填写仍为原始模板的 Agent 配置。脚本在服务启动成功后清除 `/etc/ocservpilot/.<角色>-installing` 目录 |
+| 已完成安装的同版本 Server 或同中心、同节点的 Agent 普通重跑 | 保留配置、密码、Token、Hook 和服务状态 |
 | 控制台轮换 Token | 旧值立即失效。复制新命令执行，`--update-token 新值` 单独使用，校验中心和节点后只更新 Token 并重启 Agent，保留数据库和世代。未安装时按首装流程执行 |
 | 中心地址或节点 ID 不符 | 拒绝覆盖 |
 | 已装其他版本或残留数据 | 停止，按[升级与卸载](#升级与卸载)手动处理 |

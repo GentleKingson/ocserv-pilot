@@ -4,6 +4,7 @@ case "$1" in
     remove) systemctl daemon-reload ;;
     purge)
         role=${DPKG_MAINTSCRIPT_PACKAGE#ocservpilot-}
+        if [ -d "/etc/ocservpilot/.$role-installing" ]; then rmdir "/etc/ocservpilot/.$role-installing"; fi
         rm -f "/etc/ocservpilot/$role.json"
         rm -rf "/var/lib/ocservpilot/$role"
         if [ "$role" = agent ]; then rm -rf /var/spool/ocservpilot/disconnect; fi

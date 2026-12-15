@@ -87,8 +87,22 @@ configure_hook() (
     fi
 )
 
+# 已发布的 Server 通过 doctor 以服务账户只读检查管理员。
+server_initialized() {
+    local report db=/var/lib/ocservpilot/server/server.db
+    if [[ ! -e $db && ! -L $db ]] && cmp -s "$config" "$template"; then
+        return 1
+    fi
+    if report=$(/usr/bin/ocpilot-server doctor server 2>&1); then
+        return 0
+    fi
+    [[ ${report##*$'\n'} == '[失败] 请以中心服务账户执行 admin reset-password' ]] || die "$report"
+    return 1
+}
+
 main() {
     local role version='' server='' node='' mode='' secret='' pkg config state installed='' occtl
+    local template pending initialize=''
     local repo=https://github.com/GentleKingson/ocserv-pilot
     if (( $# == 0 )); then
         echo '1) 安装 Server  2) 接入 Agent'
@@ -134,6 +148,8 @@ main() {
     [[ $version =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || die '版本必须为 X.Y.Z'
     pkg=ocservpilot-$role
     config=/etc/ocservpilot/$role.json
+    template=/usr/share/$pkg/$role.json
+    pending=/etc/ocservpilot/.$role-installing
     state=$(dpkg-query -W -f='${db:Status-Status} ${Version}' "$pkg" 2>/dev/null) || {
         [[ $? == 1 ]] || die '读取 DEB 状态失败'
         state=''
@@ -141,34 +157,49 @@ main() {
     if [[ -n $state ]]; then
         [[ $state == "installed $version" ]] || die "已有 $pkg ($state)，请按部署手册手动升级或修复"
         installed=yes
-        if [[ $role == server ]]; then echo 'Server 已安装，保留现状'; return; fi
     elif [[ -e $config || -L $config || -e /var/lib/ocservpilot/$role ]]; then
         die '检测到已有配置或数据，请按部署手册手动安装'
     fi
     if [[ $role == agent ]]; then
-        if [[ -n $installed ]]; then
+        if [[ -n $installed ]] && cmp -s "$config" "$template"; then
+            initialize=yes
+        elif [[ -n $installed ]]; then
             configure_agent
-            if [[ $mode == --token ]]; then echo 'Agent 已安装，保留现状'; return; fi
-            systemctl restart "$pkg"
-            systemctl is-active "$pkg"
-            echo 'Token 已更新，请在控制台查看心跳'
-            return
+            if [[ $mode == --update-token ]]; then
+                systemctl restart "$pkg"
+                systemctl is-active "$pkg"
+                if [[ ! -d $pending ]]; then echo 'Token 已更新，请在控制台查看心跳'; return; fi
+            elif [[ ! -d $pending ]]; then
+                echo 'Agent 已安装，保留现状'
+                return
+            fi
         fi
         occtl=/usr/bin/occtl
         [[ -x $occtl ]] || occtl=/usr/sbin/occtl
         "$occtl" --json show users >/dev/null || die '请检查 ocserv 和 use-occtl'
+    elif [[ -n $installed ]] && server_initialized; then
+        if [[ ! -d $pending ]]; then echo 'Server 已安装，保留现状'; return; fi
     else
-        : </dev/tty || die '初始化管理员需要终端'
+        command -v runuser >/dev/null || die '初始化管理员需要 runuser'
+        : <>/dev/tty || die '初始化管理员需要终端'
+        initialize=yes
     fi
-    install_deb
-    if [[ $role == server ]]; then
-        sudo -u ocservpilot-server /usr/bin/ocpilot-server admin reset-password </dev/tty
-    else
-        configure_agent
+    if [[ -z $installed ]]; then install_deb; fi
+    # 密码或配置写入后仍可能中断，直到服务启动成功才结束首装。
+    mkdir -p "$pending"
+    if [[ $role == server && -n $initialize ]]; then
+        runuser -u ocservpilot-server -- /usr/bin/ocpilot-server admin reset-password <>/dev/tty >&0 2>&0
+    elif [[ $role == agent ]]; then
+        if [[ -z $installed || -n $initialize ]]; then
+            cmp -s "$config" "$template" || die 'Agent 配置与安装模板不符，拒绝覆盖'
+            installed=''
+            configure_agent
+        fi
         configure_hook "${OCSERV_CONF:-/etc/ocserv/ocserv.conf}"
     fi
     systemctl enable --now "$pkg"
     systemctl is-active "$pkg"
+    rmdir "$pending"
     if [[ $role == server ]]; then
         echo 'Server 已启动，请按 docs/deploy.md 配置 HTTPS 反向代理到 127.0.0.1:8080'
     else

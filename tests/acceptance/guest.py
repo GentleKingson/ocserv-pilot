@@ -592,8 +592,17 @@ def purge():
 def installer(current):
     stage("install-server")
     # Keep the script on stdin and give /dev/tty a separate controlling terminal.
-    run("script", "-qe", "-E", "never", "-c", "bash -s -- server <install.sh", "/dev/null",
-        data=Path("password").read_text() * 2, timeout=180)
+    command = ["script", "-qe", "-E", "never", "-c", "bash -s -- server <install.sh", "/dev/null"]
+    password = Path("password").read_text()
+    failed = sp.run(command, input=password + "wrong\n", capture_output=True, text=True, timeout=180)
+    assert failed.returncode != 0 and "两次密码不一致" in failed.stdout
+    assert password.strip() not in failed.stdout and not sql("server", "SELECT id FROM admins")
+    assert installed(SERVER) == current and state(SERVER, "ActiveState") == "inactive"
+    output = run(*command, data=password * 2, timeout=180)
+    assert "管理员新密码" in output and "再次输入" in output and password.strip() not in output
+    pid = state(SERVER, "MainPID")
+    run("bash", "-s", "--", "server", "--version", current, data=Path("install.sh").read_text())
+    assert state(SERVER, "MainPID") == pid
     token = node_token({"csrf": login(), "action": "create", "name": "pilot"})
 
     def agent(flag, secret):
