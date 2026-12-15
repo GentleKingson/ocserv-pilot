@@ -63,6 +63,12 @@ func TestAdmin(t *testing.T) {
 	}
 	c = request("/login", nil, 200).Result().Cookies()[0]
 	request("/favicon.ico", nil, 404)
+	for _, name := range []string{"logo-light", "logo-dark", "wordmark-light", "wordmark-dark"} {
+		res := request("/static/brand/"+name+".svg", nil, 200)
+		if res.Header().Get("Content-Type") != "image/svg+xml" || !bytes.Contains(res.Body.Bytes(), []byte("<svg")) {
+			t.Fatalf("invalid brand asset %s", name)
+		}
+	}
 	w := request("/login", url.Values{"csrf": {c.Value}, "password": {"test password"}}, 303)
 	c = w.Result().Cookies()[1]
 	if !c.Secure || !c.HttpOnly || c.SameSite != http.SameSiteStrictMode {

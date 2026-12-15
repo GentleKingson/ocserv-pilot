@@ -1,4 +1,9 @@
-# OcservPilot
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="server/static/brand/wordmark-dark.svg">
+    <img src="server/static/brand/wordmark-light.svg" width="320" alt="Ocserv Pilot">
+  </picture>
+</h1>
 
 用 `occtl` 能快速查看一台 ocserv 的当前连接。想知道某个用户连在哪几台机器上、这个月用了多少流量，或昨天断线前发生了什么，就需要把各节点的数据汇总并留存。
 

@@ -1,8 +1,13 @@
 {{define "head"}}<!doctype html>
 <html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" type="image/svg+xml" href="/static/brand/logo-light.svg" media="(prefers-color-scheme: light)">
+<link rel="icon" type="image/svg+xml" href="/static/brand/logo-dark.svg" media="(prefers-color-scheme: dark)">
 <title>{{or .Title "登录"}} · OcservPilot</title><link rel="stylesheet" href="/static/admin.css">
 {{end}}
-{{define "brand"}}<strong><svg width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true"><rect width="32" height="32" rx="6" class="logo"/><path d="M6 18L25 7L17 26L14 18L6 18ZM14 18L25 7" stroke="white" stroke-width="2" stroke-linejoin="round"/></svg>OcservPilot</strong>{{end}}
+{{define "brand"}}<picture class="brand">
+<source media="(prefers-color-scheme: dark)" srcset="/static/brand/wordmark-dark.svg">
+<img src="/static/brand/wordmark-light.svg" width="154" alt="Ocserv Pilot">
+</picture>{{end}}
 {{define "csrf"}}<input type="hidden" name="csrf" value="{{.}}">{{end}}
 {{define "login"}}{{template "head" .}}
 <body class="login"><section>{{template "brand"}}<h1>登录 OcservPilot</h1>
