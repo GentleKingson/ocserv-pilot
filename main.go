@@ -22,10 +22,34 @@ import (
 	"github.com/GentleKingson/ocserv-pilot/server"
 )
 
-const usage = "用法: ocpilot {server|agent|admin reset-password} [-config /path/to/config.json] | hook disconnect | privileged {collect|execute} | doctor {server|agent}"
+const usage = `用法: ocpilot <命令> [选项]
+
+服务
+  server                启动中心服务
+  agent                 启动节点服务
+
+管理
+  admin reset-password  初始化或重置管理员密码
+
+诊断
+  doctor server         检查中心安装和运行条件
+  doctor agent          检查节点安装和运行条件
+
+使用 ocpilot <命令> -h 或 --help 查看详细用法。
+`
+
+type usageError string
+
+func (e usageError) Error() string { return string(e) }
+
+func isHelp(arg string) bool { return arg == "-h" || arg == "--help" }
 
 func main() {
 	if err := run(context.Background(), os.Args[1:]); err != nil {
+		if _, ok := err.(usageError); ok {
+			fmt.Fprintln(os.Stderr, "参数错误:", err)
+			os.Exit(2)
+		}
 		if len(os.Args) > 1 && os.Args[1] == "doctor" {
 			// 服务账户子进程已将诊断失败写入 stderr。
 			if child, ok := err.(*exec.ExitError); !ok || child.ExitCode() != 1 {
@@ -39,14 +63,30 @@ func main() {
 }
 
 func run(ctx context.Context, args []string) error {
-	if len(args) == 0 {
-		return errors.New(usage)
+	if len(args) == 0 || len(args) == 1 && isHelp(args[0]) {
+		fmt.Print(usage)
+		return nil
 	}
 	role := args[0]
 	diagnose := role == "doctor"
 	if diagnose {
-		if len(args) != 2 || args[1] != "agent" && args[1] != "server" {
-			return errors.New(usage)
+		if len(args) == 2 && isHelp(args[1]) {
+			fmt.Println("用法: ocpilot doctor <server|agent>\n\n以 root 身份运行诊断\n  server  检查中心安装和运行条件\n  agent   检查节点安装和运行条件")
+			return nil
+		}
+		if len(args) < 2 || args[1] != "agent" && args[1] != "server" {
+			return usageError("用法: ocpilot doctor <server|agent>")
+		}
+		if len(args) == 3 && isHelp(args[2]) {
+			target := "中心"
+			if args[1] == "agent" {
+				target = "节点"
+			}
+			fmt.Printf("用法: ocpilot doctor %s\n\n以 root 身份检查%s的安装和运行条件。\n", args[1], target)
+			return nil
+		}
+		if len(args) != 2 {
+			return usageError("用法: ocpilot doctor " + args[1])
 		}
 		role, args = args[1], args[1:]
 		if os.Geteuid() == 0 {
@@ -58,11 +98,12 @@ func run(ctx context.Context, args []string) error {
 	}
 	reset := role == "admin"
 	if reset {
-		if len(args) < 2 || args[1] != "reset-password" {
-			return errors.New(usage)
+		if len(args) == 2 && isHelp(args[1]) {
+			fmt.Println("用法: ocpilot admin reset-password [选项]\n\n以 ocservpilot-server 身份初始化或重置管理员密码。")
+			return nil
 		}
-		if os.Geteuid() == 0 {
-			return errors.New("请以中心服务账户运行")
+		if len(args) < 2 || args[1] != "reset-password" {
+			return usageError("用法: ocpilot admin reset-password [选项]")
 		}
 		role, args = "server", args[1:]
 	}
@@ -80,25 +121,39 @@ func run(ctx context.Context, args []string) error {
 			return ocserv.Execute()
 		}
 		if len(args) != 2 || args[1] != "collect" {
-			return errors.New(usage)
+			return errors.New("内部命令参数无效")
 		}
 		return ocserv.Collect()
 	case "server":
 		open = server.OpenDB
 	case "agent":
 		open = agent.OpenDB
-	case "-h", "--help":
-		fmt.Println(usage)
-		return nil
 	default:
-		return errors.New(usage)
+		return usageError("未知命令或多余参数，请使用 ocpilot --help 查看可用命令")
 	}
 
-	flags := flag.NewFlagSet(role, flag.ContinueOnError)
+	command := role
+	if reset {
+		command = "admin reset-password"
+	}
+	flags := flag.NewFlagSet(command, flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
-	path := flags.String("config", "/etc/ocservpilot/"+role+".json", "配置文件")
-	if err := flags.Parse(args[1:]); err != nil || flags.NArg() != 0 {
-		return errors.New(usage)
+	defaultPath := "/etc/ocservpilot/" + role + ".json"
+	path := flags.String("config", defaultPath, "配置文件")
+	if err := flags.Parse(args[1:]); err == flag.ErrHelp {
+		description := "启动中心服务"
+		if reset {
+			description = "以 ocservpilot-server 身份初始化或重置管理员密码"
+		} else if role == "agent" {
+			description = "启动节点服务"
+		}
+		fmt.Printf("用法: ocpilot %s [选项]\n\n%s。\n\n选项\n  -config <路径>  配置文件（默认 %s）\n", command, description, defaultPath)
+		return nil
+	} else if err != nil || flags.NArg() != 0 {
+		return usageError("选项无效或存在多余参数，请使用 ocpilot " + command + " --help 查看选项")
+	}
+	if reset && os.Geteuid() == 0 {
+		return errors.New("请以中心服务账户运行")
 	}
 	f, err := os.Open(*path)
 	if err != nil {
