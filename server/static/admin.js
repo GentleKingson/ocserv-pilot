@@ -145,13 +145,14 @@ function draw() {
 
 draw();
 const search = $("#search");
-let column = -1, direction = 1;
+let { column = -1, direction = 1 } = history.state ?? {};
 const collator = new Intl.Collator("zh-CN", { numeric: true });
 function connections(root = document) {
   if (!search) return;
   const table = root.querySelector("#connections");
   const rows = [...table.querySelectorAll("tr[data-node]")];
   const { node, user, ip } = search.elements;
+  const address = ip.value.toLowerCase();
   for (const item of root.querySelectorAll(".snapshot")) {
     item.hidden = node.value && item.dataset.node !== node.value;
   }
@@ -159,7 +160,8 @@ function connections(root = document) {
   for (const row of rows) {
     row.hidden = (node.value && row.dataset.node !== node.value) ||
       !row.dataset.user.toLowerCase().includes(user.value.toLowerCase()) ||
-      ![1, 2].some(i => row.cells[i].textContent.toLowerCase().includes(ip.value.toLowerCase()));
+      (address && ![row.cells[1], ...row.cells[2].childNodes].some(part =>
+        part.textContent.toLowerCase().includes(address)));
     if (!row.hidden) count++;
   }
   $("#count").textContent = `共 ${count} 条` + (rows.some(r => !r.hidden && r.matches(".stale")) ? "（含未更新的连接）" : "");
@@ -184,10 +186,41 @@ function connections(root = document) {
   for (const row of rows) sorted.append(row);
   table.tBodies[0].prepend(sorted);
 }
-connections();
-search?.addEventListener("input", () => connections());
-search?.addEventListener("reset", () => requestAnimationFrame(() => connections()));
-search?.addEventListener("submit", e => e.preventDefault());
+// 实时筛选只属于当前历史条目，历史查询则以服务端渲染的条件为准。
+function updateSearch() {
+  history.replaceState({ filters: Object.fromEntries(new FormData(search)), column, direction }, "");
+  connections();
+}
+const filters = $(".filters");
+if (search) {
+  function restoreSearch() {
+    for (const [key, value] of Object.entries(history.state?.filters ?? {})) {
+      search.elements[key].value = value;
+    }
+    connections();
+  }
+  restoreSearch();
+  window.addEventListener("pageshow", e => {
+    if (e.persisted) restoreSearch();
+  });
+  search.addEventListener("input", updateSearch);
+  search.addEventListener("reset", () => requestAnimationFrame(updateSearch));
+  search.addEventListener("submit", e => e.preventDefault());
+} else if (filters) {
+  const { from, to } = filters.elements;
+  window.addEventListener("pageshow", () => {
+    filters.reset();
+    to.setCustomValidity("");
+  });
+  filters.addEventListener("submit", e => {
+    if (from.valueAsNumber >= to.valueAsNumber) {
+      e.preventDefault();
+      to.setCustomValidity("结束时间须晚于起始时间。");
+      to.reportValidity();
+    }
+  });
+  filters.addEventListener("input", () => to.setCustomValidity(""));
+}
 
 function range(hours) {
   const end = (Math.floor(Number($("#time").dataset.now) / 3600) + 1) * 3600000;
@@ -200,7 +233,7 @@ function range(hours) {
 }
 for (const button of document.querySelectorAll("[data-hours]")) {
   const preset = range(Number(button.dataset.hours));
-  if (Object.entries(preset).every(([key, value]) => $(".filters").elements[key].value === value)) {
+  if (Object.entries(preset).every(([key, value]) => filters.elements[key].value === value)) {
     button.classList.add("current");
     button.setAttribute("aria-pressed", "true");
   }
@@ -230,66 +263,31 @@ async function copyCommand(button) {
   }
 }
 
-function positionMenu() {
-  const menu = $(".menu[open]");
-  if (!menu) return;
-  const rect = menu.querySelector("summary").getBoundingClientRect();
-  const form = menu.querySelector("form");
-  const bounds = menu.closest(".scroll").getBoundingClientRect();
-  if (rect.bottom < Math.max(0, bounds.top) || rect.top > Math.min(innerHeight, bounds.bottom)) {
-    menu.open = false;
-    return;
-  }
-  form.style.left = Math.max(8, rect.right - form.offsetWidth) + "px";
-  form.style.top = (rect.bottom + form.offsetHeight + 8 < innerHeight ?
-    rect.bottom + 4 : rect.top - form.offsetHeight - 4) + "px";
-}
-window.addEventListener("resize", positionMenu);
-document.addEventListener("scroll", positionMenu, true);
-document.addEventListener("toggle", e => {
-  if (e.target.matches(".menu[open]")) positionMenu();
-}, true);
-document.addEventListener("focusin", e => {
-  const menu = $(".menu[open]");
-  if (menu && !menu.contains(e.target) && !submitting) menu.open = false;
-});
-
 document.addEventListener("click", e => {
   const copy = e.target.closest(".copy");
   if (copy) copyCommand(copy);
   const toggle = e.target.closest(".expand");
   if (toggle) expand(toggle, toggle.getAttribute("aria-expanded") !== "true");
-  for (const menu of document.querySelectorAll(".menu[open]")) {
-    if (!menu.contains(e.target)) menu.open = false;
-  }
   if (e.target.matches(".sort")) {
     const index = e.target.parentElement.cellIndex;
     direction = column === index ? -direction : 1;
     column = index;
-    connections();
+    updateSearch();
   }
   if (e.target.matches("[data-hours]")) {
-    const form = $(".filters");
+    filters.elements.to.setCustomValidity("");
     for (const [key, value] of Object.entries(range(Number(e.target.dataset.hours)))) {
-      form.elements[key].value = value;
+      filters.elements[key].value = value;
     }
-    form.requestSubmit();
-  }
-});
-document.addEventListener("keydown", e => {
-  if (e.key === "Escape") {
-    const menu = $(".menu[open]");
-    if (menu) {
-      menu.open = false;
-      menu.querySelector("summary").focus();
-    }
+    filters.requestSubmit();
   }
 });
 
 let refreshing = null, submitting = false;
 function busy(auto) {
-  return submitting || $("dialog[open], .menu[open], #live :active") ||
-    (auto && $("[data-refresh] :focus-visible")) || !window.getSelection().isCollapsed;
+  const selection = window.getSelection();
+  return submitting || $("dialog[open], :popover-open, #live :active") ||
+    (auto && !selection.isCollapsed && selection.containsNode($("#live"), true));
 }
 async function refresh(auto = false) {
   if (refreshing || document.hidden || busy(auto)) return;
@@ -323,13 +321,18 @@ async function refresh(auto = false) {
       }
     }
     connections(doc);
+    const focused = document.activeElement;
     for (const [current, next] of blocks) {
       if (!current.isEqualNode(next)) current.replaceWith(next);
+    }
+    if (!focused.isConnected && focused.id) {
+      document.getElementById(focused.id)?.focus({ preventScroll: true });
     }
     const hour = el => Math.floor(Number(el.dataset.now) / 3600);
     const redraw = plot && (plot.firstElementChild.dataset.values !== canvas.dataset.values ||
       hour($("#time")) !== hour(time));
     $("#time").replaceWith(time);
+    if (!auto) $("#error").textContent = "";
     if (redraw) {
       chart?.destroy();
       plot.replaceChildren(canvas);
@@ -412,36 +415,34 @@ document.addEventListener("submit", async event => {
   const button = event.submitter;
   const data = new URLSearchParams(new FormData(form, button));
   const node = form.dataset.nodeName;
+  if (form.matches(":popover-open")) form.hidePopover();
   submitting = true;
   // 操作前的快照不能覆盖操作结果，也不能挡住提交后的刷新。
   refreshing?.abort();
   refreshing = null;
   try {
-    if (operations) {
-      if (!button.dataset.confirm || !await confirmAction(button,
-        `将在节点 ${node} 上${button.dataset.confirm}。命令 60 秒内有效，提交后可在操作记录中查看结果。`)) return;
-      const action = document.createElement("input");
-      action.type = "hidden";
-      action.name = "action";
-      action.value = button.value;
-      form.append(action);
-      form.submit();
-      action.remove();
-      return;
-    }
-    const warning = {
-      rotate: `将为节点 ${node} 生成新 Token，旧 Token 会立即失效。`,
-      revoke: `节点 ${node} 将立即失去上报权限，需轮换 Token 才能恢复。`,
-      confirm: `将节点 ${node} 切换至新世代 ${data.get("epoch")}。旧世代的历史数据将保留，之后不再接收新数据。`,
-    }[button.value];
+    if (operations && !button.dataset.confirm) return;
+    const warning = operations
+      ? `将在节点 ${node} 上${button.dataset.confirm}。命令 60 秒内有效，提交后可在操作记录中查看结果。`
+      : {
+        rotate: `将为节点 ${node} 生成新 Token，旧 Token 会立即失效。`,
+        revoke: `节点 ${node} 将立即失去上报权限，需轮换 Token 才能恢复。`,
+        confirm: `将节点 ${node} 切换至新世代 ${data.get("epoch")}。旧世代的历史数据将保留，之后不再接收新数据。`,
+      }[button.value];
     if (warning && !await confirmAction(button, warning)) return;
-    if (register.open) register.querySelector(".secondary").disabled = true;
+    if (register?.open) register.querySelector(".secondary").disabled = true;
     button.disabled = true;
     $("#error").textContent = "";
-    const res = await fetch("/nodes", { method: "POST", body: data });
-    if (res.redirected) return location.replace("/login");
+    // 由浏览器导航一次，避免 fetch 跟随 303 后再次加载操作记录。
+    const res = await fetch(operations ? "/operations" : "/nodes", {
+      method: "POST", body: data, redirect: "manual",
+    });
+    if (res.type === "opaqueredirect") {
+      if (operations) return location.assign("/operations");
+      return location.replace("/login");
+    }
     const text = await res.text();
-    if (register.open) register.close();
+    if (register?.open) register.close();
     if (!res.ok) {
       $("#error").textContent = res.headers.get("Content-Type")?.startsWith("text/plain")
         ? text.trim() : "服务端处理失败，请稍后重试";
@@ -459,11 +460,7 @@ document.addEventListener("submit", async event => {
     submitting = false;
     button.disabled = false;
     if (register) register.querySelector(".secondary").disabled = false;
-    const menu = form.closest(".menu");
-    if (menu) {
-      menu.open = false;
-      if (!token?.open) menu.querySelector("summary").focus({ preventScroll: true });
-    }
-    if (!operations && !token.open) refresh();
+    if ($("#error").textContent) $("#error").scrollIntoView({ block: "nearest" });
+    if (!operations && !token?.open && !$("#error").textContent) refresh();
   }
 });

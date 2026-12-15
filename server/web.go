@@ -24,9 +24,10 @@ var assets embed.FS
 var releaseVersion string
 
 var pages = template.Must(template.New("").Funcs(template.FuncMap{
-	"release": func() string { return releaseVersion },
-	"parts":   strings.Fields,
-	"size":    func(v int64) string { return units(float64(v)) }, "rate": units,
+	"nodeLabel": func(name string, id int64) string { return fmt.Sprintf("%s #%d", name, id) },
+	"release":   func() string { return releaseVersion },
+	"parts":     strings.Fields,
+	"size":      func(v int64) string { return units(float64(v)) }, "rate": units,
 	"stamp":    func(v int64) string { return time.Unix(v, 0).UTC().Format("2006-01-02 15:04:05") },
 	"relative": relative,
 	"percent":  func(n, total int64) string { return fmt.Sprintf("%.1f%%", 100*float64(n)/float64(total)) },
@@ -133,7 +134,7 @@ func (n *Nodes) admin(w http.ResponseWriter, r *http.Request) error {
 	}
 	if r.Method == "POST" && path == "/operations" {
 		if err = n.enqueue(r.PostForm); err == badInput {
-			http.Error(w, "目标状态已变化，请返回刷新后重试。", 400)
+			http.Error(w, "目标状态已变化，请刷新后核对目标再重试。", 400)
 			return nil
 		} else if err != nil {
 			return err
@@ -183,7 +184,13 @@ func (n *Nodes) admin(w http.ResponseWriter, r *http.Request) error {
 	case "/traffic", "/audits":
 		err = p.history(n.read, r.URL.Query())
 	}
-	if err != nil {
+	if err == badInput && p.History() {
+		if p.Error == "" {
+			p.Error = err.Error()
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(http.StatusBadRequest)
+	} else if err != nil {
 		return err
 	}
 	return pages.ExecuteTemplate(w, "layout", &p)
@@ -192,11 +199,10 @@ func (n *Nodes) admin(w http.ResponseWriter, r *http.Request) error {
 type nodeView struct {
 	ID                          int64
 	Name, State, Version, Epoch string
-	Authorized, Fresh           bool
+	Authorized, Fresh, Stale    bool
 	Last                        *int64
 	Clock                       *protocol.Clock
 	Pending                     []string
-	BanList                     []ban
 	BansFresh                   bool
 	Snapshot
 }
@@ -211,11 +217,14 @@ type page struct {
 	Today, Month                           *volume
 	Trend                                  [24]*volume
 	Node                                   int64
+	InvalidNode                            string
 	User, From, To, Group, Next, Prev      string
 	Periods, Ranking                       []volume
 	Audits                                 []auditView
 	Commands                               []commandView
 }
+
+func (p *page) History() bool { return p.Path == "/traffic" || p.Path == "/audits" }
 
 func (p *page) TrendJSON() (string, error) {
 	if p.Group != "" {
@@ -266,14 +275,16 @@ func (p *page) loadNodes(n *Nodes) error {
 		switch {
 		case !v.Authorized:
 			v.State = "已吊销"
-		case v.Received.IsZero():
+		case v.Received.IsZero() && v.Last == nil && v.Epoch == "":
 			v.State = "待接入"
+		case v.Received.IsZero() && (v.Last == nil || p.Now.Sub(time.Unix(*v.Last, 0)) < offlineAfter):
+			v.State = "等待心跳"
 		case v.Offline(p.Now):
-			v.State = "离线"
+			v.State, v.Stale = "离线", true
 		default:
 			p.Online++
 			if v.CollectionFailed || p.Now.Sub(v.OnlineAt) >= 30*time.Second {
-				v.State = "采集异常"
+				v.State, v.Stale = "采集异常", true
 				p.Incomplete = true
 			} else {
 				v.Fresh = true

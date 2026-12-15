@@ -30,9 +30,9 @@ h1 { font-size: 24px; line-height: 32px; font-weight: 600 }
 h2 { font-size: 16px; font-weight: 600; overflow-wrap: anywhere }
 small { color: var(--muted); font-size: 13px; font-weight: 400 }
 h2 small { margin-left: 10px }
-a,summary,.plain { color: var(--link); text-decoration: none; text-underline-offset: 3px; cursor: pointer }
+a,.plain { color: var(--link); text-decoration: none; text-underline-offset: 3px; cursor: pointer }
 td a { text-decoration: underline; text-decoration-color: #bbb; text-underline-offset: 3px }
-a:hover,summary:hover,.plain:hover { text-decoration: underline }
+a:hover,.plain:hover { text-decoration: underline }
 .icon {
   width: 16px;
   height: 16px;
@@ -150,7 +150,7 @@ input,select { font-size: 14px; font-weight: 400; width: 100% }
 .legend span:before { content: ""; display: inline-block; width: 18px; vertical-align: 4px; margin-right: 6px }
 .legend .up:before { border-top: 2px dashed var(--chart-up) }
 .legend .down:before { border-top: 2px solid var(--chart-down) }
-.scroll { overflow: auto; max-height: 72vh; scroll-padding-top: 42px; border-radius: 0 0 10px 10px }
+.scroll { container-type: inline-size; overflow: auto; max-height: 72vh; scroll-padding-top: 42px; border-radius: 0 0 10px 10px }
 table { width: 100%; border-collapse: collapse; font-size: 14px; text-align: left }
 th,td { padding: 12px 16px; overflow-wrap: anywhere }
 th { position: sticky; top: 0; z-index: 2; background: var(--rail); box-shadow: inset 0 1px var(--border), inset 0 -1px var(--border); font-size: 13px; font-weight: 500; white-space: nowrap; color: #424242 }
@@ -173,7 +173,6 @@ code,pre,.address,#connections td:nth-child(2),#connections td:nth-child(3),.aud
 .audit-detail span { letter-spacing: .02em }
 .epoch code, .copy code { overflow-wrap: anywhere; white-space: normal }
 .snapshot { overflow-wrap: anywhere }
-#connections td:has(.menu[open]) { z-index: 3 }
 #connections td:last-child:not(.empty) { position: sticky; right: 0; background: white }
 #connections th:last-child { right: 0 }
 #connections :is(th,td):last-child:not(.empty) { border-left: var(--line) }
@@ -216,10 +215,11 @@ code,pre,.address,#connections td:nth-child(2),#connections td:nth-child(3),.aud
 [aria-sort] .sort { color: var(--link) }
 [aria-sort=ascending] .sort:after { content: "↑"; color: inherit }
 [aria-sort=descending] .sort:after { content: "↓"; color: inherit }
-.menu summary { list-style: none; font-weight: 400; color: var(--muted); width: 34px; text-align: center; border-radius: 4px; padding: 3px }
-.menu summary:hover,.menu[open] summary { background: var(--selected); text-decoration: none }
+.menu { color: var(--muted); width: 34px; text-align: center; border-radius: 4px; padding: 3px }
+.menu:hover,.menu:has(+ :popover-open) { background: var(--selected); text-decoration: none }
 .audits .expand { margin-top: 4px }
 .audit td { background: var(--rail); padding: 16px }
+.audit-detail,.epoch-detail { position: sticky; left: 16px; max-width: calc(100cqi - 32px) }
 .audit-detail { display: grid; grid-template-columns: 1.4fr 1fr; gap: 16px; line-height: 24px }
 .audit-detail span { display: block; color: var(--muted); font: 500 13px/20px system-ui; margin-bottom: 6px }
 .bans td { padding-block: 7px }
@@ -238,19 +238,26 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px; background:
 .login h1 { font-size: 22px; margin: 28px 0 18px }
 .login button,.login input { width: 100%; height: 40px }
 .login form { display: grid; gap: 20px }
-.menu { width: max-content }
-.menu[open] form {
-  position: fixed;
+form:popover-open {
   display: grid;
-  z-index: 4;
+  width: max-content;
+  max-width: calc(100vw - 16px);
   background: var(--paper);
   border: var(--line);
   border-radius: 8px;
   padding: 4px;
   box-shadow: 0 4px 16px #0002;
 }
-.menu button { padding: 7px 12px; justify-content: start }
-.menu button:hover { background: var(--rail); text-decoration: none }
+@supports (position-area: bottom span-left) {
+  form:popover-open {
+    inset: auto;
+    margin: 4px 0;
+    position-area: bottom span-left;
+    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+  }
+}
+[popover] button { padding: 7px 12px; justify-content: start }
+[popover] button:hover { background: var(--rail); text-decoration: none }
 .stale td,td.stale,td.address.stale + td { background: var(--rail); color: var(--muted) }
 .stale a { color: inherit; text-decoration: underline }
 .num, #connections :is(th,td):nth-child(n+4):nth-child(-n+8),

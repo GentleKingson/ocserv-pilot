@@ -28,11 +28,15 @@ type Snapshot struct {
 	protocol.Heartbeat
 	Received                   time.Time
 	OnlineAt, StatusAt, BansAt time.Time
+	BanList                    []ban
+	InvalidBans                int
 	CollectionFailed           bool
 }
 
+const offlineAfter = 30 * time.Second
+
 func (s Snapshot) Offline(now time.Time) bool {
-	return s.Received.IsZero() || now.Sub(s.Received) >= 30*time.Second
+	return s.Received.IsZero() || now.Sub(s.Received) >= offlineAfter
 }
 
 func (n *Nodes) Latest(id int64) Snapshot {

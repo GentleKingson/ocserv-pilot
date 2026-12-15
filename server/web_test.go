@@ -128,8 +128,23 @@ func TestAdmin(t *testing.T) {
 	if body := request("/", nil, 200).Body.String(); strings.Contains(body, "部分节点离线") || !strings.Contains(body, "0 / 3 条连接") {
 		t.Fatal("first rate sample reported as a node issue")
 	}
-	if bans, err := n.Latest(1).bans(); err != nil || len(bans) != 1 || bans[0].IP != "2001:db8::1" {
-		t.Fatal(bans, err)
+	if s := n.Latest(1); s.InvalidBans != 2 || len(s.BanList) != 1 || s.BanList[0].IP != "2001:db8::1" {
+		t.Fatal(s.BanList, s.InvalidBans)
+	}
+	if body := request("/operations", nil, 200).Body.String(); !strings.Contains(body, "已跳过 2 条") || !strings.Contains(body, `data-node-name="test node #1"`) {
+		t.Fatal("missing partial ban warning or node identity")
+	}
+	h.Bans = json.RawMessage(`[{"IP":"203.0.113.9","Score":"50"}]`)
+	beat()
+	h.Bans = nil
+	beat()
+	if body := request("/operations", nil, 200).Body.String(); !strings.Contains(body, "无可用封禁记录") || strings.Contains(body, "暂无封禁 IP") || strings.Contains(body, `value="unban"`) {
+		t.Fatal("malformed ban list treated as valid or old target retained")
+	}
+	h.Bans = json.RawMessage(`[]`)
+	beat()
+	if body := request("/operations", nil, 200).Body.String(); !strings.Contains(body, "暂无封禁 IP") || strings.Contains(body, "封禁数据异常") {
+		t.Fatal("valid empty list did not clear warning")
 	}
 	f := url.Values{"id": {"1"}, "action": {"user"}, "epoch": {h.EpochID}, "session": {h.Online[0].SessionID}, "group": {n.Latest(1).GroupKey("A")}}
 	request("/operations", f, 403)
@@ -156,6 +171,12 @@ func TestAdmin(t *testing.T) {
 	}
 	if strings.Count(request("/operations", nil, 200).Body.String(), "已跳过</span><br><small>目标连接已变化</small>") != 2 {
 		t.Fatal("missing per-target results")
+	}
+	for _, path := range []string{"/traffic", "/audits"} {
+		body := request(path+"?node=999&user=Alice", nil, 400).Body.String()
+		if !strings.Contains(body, "无效节点 #999") || !strings.Contains(body, `value="Alice"`) || !strings.Contains(body, "节点不存在") {
+			t.Fatal("invalid node filter lost", path)
+		}
 	}
 	if err = setPassword(db, []byte("new password")); err != nil {
 		t.Fatal(err)
@@ -196,5 +217,30 @@ func TestDashboardHistory(t *testing.T) {
 	}
 	if len(p.Periods) != 2 || p.Periods[0].Up != 14 || len(p.Ranking) != 1 || p.Ranking[0].Down != 15 {
 		t.Fatal(p.Periods, p.Ranking)
+	}
+}
+
+func TestNodeStateAfterRestart(t *testing.T) {
+	db, err := OpenDB(filepath.Join(t.TempDir(), "server.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	_, err = db.Exec(`INSERT INTO nodes(name,token_hash,last_heartbeat) VALUES
+ ('new',randomblob(32),NULL),('recent',randomblob(32),99),('old',randomblob(32),70),('revoked',NULL,NULL)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := page{Now: time.Unix(100, 0)}
+	if err = p.loadNodes(NewNodes(db)); err != nil {
+		t.Fatal(err)
+	}
+	if p.Online != 0 || len(p.Nodes) != 4 {
+		t.Fatal(p.Online, len(p.Nodes))
+	}
+	for i, want := range []string{"待接入", "等待心跳", "离线", "已吊销"} {
+		if v := p.Nodes[i]; v.State != want || v.Fresh || !v.Offline(p.Now) {
+			t.Fatalf("%s: state %s, fresh %t", v.Name, v.State, v.Fresh)
+		}
 	}
 }

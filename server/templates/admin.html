@@ -28,10 +28,10 @@
 <header><span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M2 12h20 M12 2q-9 10 0 20 9-10 0-20"/></svg> 控制台 <i>/</i> {{.Title}}</span>
 <form method="post" action="/logout">{{template "csrf" .CSRF}}<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21q0-7 8-7t8 7"/></svg> 管理员 <button class="plain"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3H3v18h7m-1-9h13l-5-5m5 5-5 5"/></svg> 退出</button></form></header>
 <main><div class="row title"><h1>{{.Title}}</h1>
-<div class="sync"><small id="time" data-now="{{.Now.Unix}}">{{if not .From}}自动刷新（10s）· {{end}}更新于 {{.Now.Format "15:04:05"}} UTC</small>
-{{if not .From}}<button class="secondary" id="refresh"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 10a9 9 0 1 0-1 7 M21 4v6h-6"/></svg> 刷新</button>{{end}}
+<div class="sync"><small id="time" data-now="{{.Now.Unix}}">{{if not .History}}自动刷新（10s）· {{end}}更新于 {{.Now.Format "15:04:05"}} UTC</small>
+{{if not .History}}<button class="secondary" id="refresh"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 10a9 9 0 1 0-1 7 M21 4v6h-6"/></svg> 刷新</button>{{end}}
 {{if eq .Path "/nodes"}}<button id="add-node" aria-haspopup="dialog">添加节点</button>{{end}}</div></div>
-<p role="alert" id="error"></p>
+<p role="alert" id="error">{{.Error}}</p>
 {{if eq .Path "/nodes"}}
 <dialog id="register" aria-labelledby="register-title">
 <form class="action" method="post">{{template "csrf" .CSRF}}<input type="hidden" name="action" value="create">
@@ -55,13 +55,13 @@
 </footer></form>
 </dialog>{{end}}
 {{if eq .Path "/online"}}
-<form class="filters" id="search">
+<form class="filters" id="search" autocomplete="off">
 {{template "nodeFilter" .}}
 <label>用户名<input type="search" name="user" placeholder="按用户名筛选"></label>
 <label>IP 地址<input type="search" name="ip" placeholder="客户端 IP 或 VPN IP"></label>
 <button type="reset" class="secondary">重置</button>
 </form>{{end}}
-{{if .From}}{{template "history" .}}{{else}}
+{{if .History}}{{template "history" .}}{{else}}
 <div id="live">
 {{if eq .Path "/"}}{{template "overview" .}}{{end}}
 {{if eq .Path "/online"}}{{template "online" .}}{{else if eq .Path "/operations"}}{{template "operations" .}}{{else}}{{template "nodes" .}}{{end}}
@@ -95,8 +95,8 @@
 {{if eq .Path "/nodes"}}<th>数据世代</th><th>操作</th>{{end}}
 </tr></thead><tbody data-refresh="nodes">
 {{range .Nodes}}
-<tr {{if and (not .Fresh) (not .Received.IsZero)}}class="stale"{{end}}>
-<td><a href="/traffic?node={{.ID}}">{{.Name}}</a> <small>#{{.ID}}</small></td>
+<tr {{if .Stale}}class="stale"{{end}}>
+<td><a id="node-{{.ID}}" href="/traffic?node={{.ID}}">{{nodeLabel .Name .ID}}</a></td>
 <td>{{template "state" .}}</td>
 {{if eq $.Path "/"}}<td class="num">{{if .Fresh}}{{len .Online}}{{else}}—{{end}}</td>{{end}}
 <td><code>{{or .Version "—"}}</code></td>
@@ -104,36 +104,36 @@
 <td class="num">{{with .Clock}}{{if .Warning}}<span class="warn" title="节点与服务端时钟偏差过大，可能影响流量统计的时间归属">偏差过高</span> {{end}}{{printf "%+.2f s" .Offset}}{{else}}—{{end}}</td>
 {{if eq $.Path "/nodes"}}
 <td><button class="plain expand" id="toggle-{{.ID}}" aria-controls="epoch-{{.ID}}" aria-expanded="false">查看{{if .Pending}} <span class="tag partial">待确认 {{len .Pending}}</span>{{end}}</button></td>
-<td><details class="menu"><summary aria-label="节点操作">•••</summary>
-<form class="action" method="post" data-node-name="{{.Name}}">{{template "csrf" $.CSRF}}<input type="hidden" name="id" value="{{.ID}}">
+<td><button class="plain menu" id="trigger-{{.ID}}" popovertarget="actions-{{.ID}}" aria-label="节点操作">•••</button>
+<form popover id="actions-{{.ID}}" class="action" method="post" data-node-name="{{nodeLabel .Name .ID}}">{{template "csrf" $.CSRF}}<input type="hidden" name="id" value="{{.ID}}">
 <button class="plain" name="action" value="rotate" data-title="轮换节点 Token？">轮换 Token</button>
-{{if .Authorized}}<button class="plain warn" name="action" value="revoke" data-title="吊销节点 Token？">吊销 Token</button>{{end}}</form></details></td></tr>
-<tr class="epoch" id="epoch-{{.ID}}" hidden><td colspan="7">当前世代 <code>{{or .Epoch "等待首次连接"}}</code>
+{{if .Authorized}}<button class="plain warn" name="action" value="revoke" data-title="吊销节点 Token？">吊销 Token</button>{{end}}</form></td></tr>
+<tr class="epoch" id="epoch-{{.ID}}" hidden><td colspan="7"><div class="epoch-detail">当前世代 <code>{{or .Epoch "等待首次连接"}}</code>
 {{$node:=.}}{{range .Pending}}
-<form class="action" method="post" data-node-name="{{$node.Name}}">{{template "csrf" $.CSRF}}
+<form class="action" method="post" data-node-name="{{nodeLabel $node.Name $node.ID}}">{{template "csrf" $.CSRF}}
 <input type="hidden" name="id" value="{{$node.ID}}"><input type="hidden" name="epoch" value="{{.}}">
-待确认 <code>{{.}}</code><button name="action" value="confirm" data-title="启用新世代？">启用新世代</button></form>
-{{end}}</td>{{end}}</tr>
+待确认 <code>{{.}}</code><button id="confirm-{{$node.ID}}-{{.}}" name="action" value="confirm" data-title="启用新世代？">启用新世代</button></form>
+{{end}}</div></td>{{end}}</tr>
 {{else}}<tr><td colspan="{{if eq .Path "/"}}6{{else}}7{{end}}" class="empty">尚未添加任何节点</td></tr>{{end}}
 </tbody></table></div></section>{{end}}
-{{define "state"}}<span class="tag {{if .Fresh}}{{if .Partial}}partial{{else}}fresh{{end}}{{else if not .Received.IsZero}}danger{{else if .Authorized}}waiting{{end}}">{{.State}}</span>{{end}}
+{{define "state"}}<span class="tag {{if .Fresh}}{{if .Partial}}partial{{else}}fresh{{end}}{{else if .Stale}}danger{{else if .Authorized}}waiting{{end}}">{{.State}}</span>{{end}}
 
 {{define "online"}}
 <section><div class="row"><h2>活跃连接 <small id="count"></small></h2><small data-refresh="online-total">{{.Connections}} 条连接 · {{.Users}} 位用户</small></div>
-<div class="snapshots" data-refresh="snapshots">{{range .Nodes}}{{if or (not .Fresh) .Partial}}<span class="snapshot" data-node="{{.ID}}">{{.Name}} {{template "state" .}} {{if not .OnlineAt.IsZero}}{{stamp .OnlineAt.Unix}} UTC{{end}}</span>{{end}}{{else}}<a href="/nodes">添加节点 →</a>{{end}}</div>
+<div class="snapshots" data-refresh="snapshots">{{range .Nodes}}{{if or (not .Fresh) .Partial}}<span class="snapshot" data-node="{{.ID}}">{{nodeLabel .Name .ID}} {{template "state" .}} {{if not .OnlineAt.IsZero}}{{stamp .OnlineAt.Unix}} UTC{{end}}</span>{{end}}{{else}}<a href="/nodes">添加节点 →</a>{{end}}</div>
 <div class="scroll"><table id="connections"><thead><tr>
 <th><button class="sort">用户名</button></th><th><button class="sort">客户端 IP</button></th><th><button class="sort">VPN IP</button></th><th><button class="sort">时长</button></th><th><button class="sort">已上传</button></th><th><button class="sort">已下载</button></th><th><button class="sort">上传速率</button></th><th><button class="sort">下载速率</button></th><th><button class="sort">节点</button></th><th>操作</th></tr></thead><tbody data-refresh="connections">
 {{range .Nodes}}{{$node:=.}}{{range .Online}}
-<tr {{if not $node.Fresh}}class="stale"{{end}} data-node="{{$node.ID}}" data-user="{{.Username}}"><td><a href="/traffic?node={{$node.ID}}&user={{.Username}}">{{.Username}}</a> <small>#{{.PID}}</small></td>
+<tr {{if not $node.Fresh}}class="stale"{{end}} data-node="{{$node.ID}}" data-user="{{.Username}}"><td><a id="user-{{$node.ID}}-{{.SessionID}}" href="/traffic?node={{$node.ID}}&user={{.Username}}">{{.Username}}</a> <small>#{{.PID}}</small></td>
 <td>{{or .RemoteIP "—"}}</td><td>{{if or .IPv4 .IPv6}}{{.IPv4}}{{if and .IPv4 .IPv6}}<br>{{end}}{{.IPv6}}{{else}}—{{end}}</td>
 <td {{if $node.Fresh}}data-value="{{elapsed $node.NodeTime .ConnectedAt}}"{{end}}>{{if $node.Fresh}}{{duration $node.NodeTime .ConnectedAt}}{{else}}—{{end}}</td>
 {{if and $node.Fresh .CountedUp}}<td class="up" title="{{.CountedUp}} B">{{size .CountedUp}}</td><td class="down" title="{{.CountedDown}} B">{{size .CountedDown}}</td>{{else}}<td>—</td><td>—</td>{{end}}
 {{if and $node.Fresh .RateValid}}<td data-value="{{.UpRate}}" class="up">{{rate .UpRate}}/s</td><td data-value="{{.DownRate}}" class="down">{{rate .DownRate}}/s</td>{{else}}<td>—</td><td>—</td>{{end}}
-<td title="{{stamp $node.OnlineAt.Unix}} UTC">{{$node.Name}}{{if or (not $node.Fresh) $node.Partial}}<br>{{template "state" $node}}{{end}}</td>
-<td>{{if $node.Fresh}}<details class="menu"><summary aria-label="连接操作">•••</summary><form action="/operations" method="post" data-node-name="{{$node.Name}}">{{template "csrf" $.CSRF}}{{template "target" $node}}
+<td title="{{stamp $node.OnlineAt.Unix}} UTC">{{nodeLabel $node.Name $node.ID}}{{if or (not $node.Fresh) $node.Partial}}<br>{{template "state" $node}}{{end}}</td>
+<td>{{if $node.Fresh}}<button class="plain menu" id="trigger-{{$node.ID}}-{{.SessionID}}" popovertarget="actions-{{$node.ID}}-{{.SessionID}}" aria-label="连接操作">•••</button><form action="/operations" popover id="actions-{{$node.ID}}-{{.SessionID}}" method="post" data-node-name="{{nodeLabel $node.Name $node.ID}}">{{template "csrf" $.CSRF}}{{template "target" $node}}
 <input type="hidden" name="session" value="{{.SessionID}}"><input type="hidden" name="group" value="{{$node.GroupKey .Username}}">
 <button class="plain warn" name="action" value="disconnect" data-title="断开连接？" data-confirm="断开 {{.Username}} 的连接（PID {{.PID}}）">断开连接</button>
-{{if not $node.Partial}}<button class="plain warn" name="action" value="user" data-title="断开该用户全部连接？" data-confirm="断开 {{.Username}} 当前的全部连接">断开该用户全部连接</button>{{end}}</form></details>{{else}}—{{end}}</td></tr>
+{{if not $node.Partial}}<button class="plain warn" name="action" value="user" data-title="断开该用户全部连接？" data-confirm="断开 {{.Username}} 当前的全部连接">断开该用户全部连接</button>{{end}}</form>{{else}}—{{end}}</td></tr>
 {{end}}{{end}}
 <tr id="noMatch"><td colspan="10" class="empty">{{if not .Nodes}}尚未添加任何节点{{else if not .Connections}}当前无活跃连接{{else if or .Incomplete (ne .Online (len .Nodes))}}无匹配连接（部分节点数据暂不可用）{{else}}无匹配连接{{end}}</td></tr>
 </tbody></table></div></section>{{end}}

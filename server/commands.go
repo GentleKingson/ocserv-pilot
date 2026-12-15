@@ -22,13 +22,13 @@ type ban struct {
 	Score int
 }
 
-func (s Snapshot) bans() ([]ban, error) {
-	var rows []json.RawMessage
-	if s.Bans == nil {
-		return nil, nil
+func parseBans(data json.RawMessage) ([]ban, int, error) {
+	if data == nil {
+		return nil, 0, nil
 	}
-	if json.Unmarshal(s.Bans, &rows) != nil {
-		return nil, invalid
+	var rows []json.RawMessage
+	if json.Unmarshal(data, &rows) != nil || rows == nil {
+		return nil, 0, invalid
 	}
 	var list []ban
 	for _, row := range rows {
@@ -43,7 +43,7 @@ func (s Snapshot) bans() ([]ban, error) {
 		b.IP = ip.String()
 		list = append(list, b)
 	}
-	return list, nil
+	return list, len(rows) - len(list), nil
 }
 
 func (s Snapshot) GroupKey(user string) string {
@@ -72,11 +72,7 @@ func (s Snapshot) targets(f url.Values, now time.Time) ([]ocserv.Action, error) 
 		if now.Sub(s.BansAt) >= 90*time.Second {
 			return nil, badInput
 		}
-		list, err := s.bans()
-		if err != nil {
-			return nil, err
-		}
-		for _, b := range list {
+		for _, b := range s.BanList {
 			if b.IP == f.Get("ip") {
 				return []ocserv.Action{{Kind: "unban", IP: b.IP}}, nil
 			}
@@ -188,8 +184,8 @@ func exchange(tx *sql.Tx, h protocol.Heartbeat, ack *protocol.Receipt) error {
 
 type commandView struct {
 	ocserv.Action
-	ID, Name string
-	Created  int64
+	ID, Name        string
+	NodeID, Created int64
 	commandOutcome
 }
 
@@ -211,11 +207,6 @@ var outcomes = map[string]commandOutcome{
 func (p *page) operations(db *sql.DB, query url.Values) error {
 	for i := range p.Nodes {
 		v := &p.Nodes[i]
-		var err error
-		v.BanList, err = v.bans()
-		if err != nil {
-			return err
-		}
 		v.BansFresh = !v.Offline(p.Now) && p.Now.Sub(v.BansAt) < 90*time.Second
 	}
 	offset := 0
@@ -226,7 +217,7 @@ func (p *page) operations(db *sql.DB, query url.Values) error {
 			return badInput
 		}
 	}
-	rows, err := db.Query(`SELECT c.id,n.name,c.created_at,c.action,coalesce(c.result,CASE
+	rows, err := db.Query(`SELECT c.id,c.node_id,n.name,c.created_at,c.action,coalesce(c.result,CASE
  WHEN c.sent AND (c.expires_at<=unixepoch() OR e.state='retired') THEN 'unknown'
  WHEN e.state='retired' THEN 'retired' WHEN c.expires_at<=unixepoch() THEN 'expired'
  WHEN c.sent THEN 'sent' ELSE 'pending' END)
@@ -246,7 +237,7 @@ func (p *page) operations(db *sql.DB, query url.Values) error {
 		}
 		var v commandView
 		var data, code string
-		if err = rows.Scan(&v.ID, &v.Name, &v.Created, &data, &code); err != nil {
+		if err = rows.Scan(&v.ID, &v.NodeID, &v.Name, &v.Created, &data, &code); err != nil {
 			return err
 		}
 		if err = json.Unmarshal([]byte(data), &v.Action); err != nil {

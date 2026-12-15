@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"net/url"
+	"slices"
 	"strconv"
 	"time"
 
@@ -18,6 +19,7 @@ type volume struct {
 func (v volume) Total() int64 { return v.Up + v.Down }
 
 type auditView struct {
+	NodeID      int64
 	Name, Epoch string
 	protocol.Audit
 }
@@ -60,33 +62,37 @@ func (p *page) overview(db *sql.DB) error {
 
 func (p *page) history(db *sql.DB, q url.Values) error {
 	p.User = q.Get("user")
-	if s := q.Get("node"); s != "" {
-		id, err := strconv.ParseInt(s, 10, 64)
-		if err != nil || id <= 0 {
-			return badInput
-		}
-		p.Node = id
-	}
 	const layout = "2006-01-02T15:04"
 	to := p.Now.Truncate(time.Hour).Add(time.Hour)
 	from := to.Add(-24 * time.Hour)
 	if p.Path == "/audits" {
 		from = p.Now.Add(-30 * 24 * time.Hour).Truncate(time.Hour)
-	}
-	var err error
-	if q.Has("from") {
-		from, err = time.Parse(layout, q.Get("from"))
-		if err != nil {
-			return badInput
+	} else {
+		p.Group = q.Get("group")
+		if p.Group == "" {
+			p.Group = "hour"
 		}
+	}
+	p.From, p.To = from.Format(layout), to.Format(layout)
+	if q.Has("from") {
+		p.From = q.Get("from")
 	}
 	if q.Has("to") {
-		to, err = time.Parse(layout, q.Get("to"))
-		if err != nil {
+		p.To = q.Get("to")
+	}
+	if s := q.Get("node"); s != "" {
+		id, err := strconv.ParseInt(s, 10, 64)
+		if err != nil || id <= 0 || !slices.ContainsFunc(p.Nodes, func(n nodeView) bool { return n.ID == id }) {
+			p.InvalidNode = s
+			p.Error = "节点不存在，请重新选择节点。"
 			return badInput
 		}
+		p.Node = id
 	}
-	if !from.Before(to) {
+	from, startErr := time.Parse(layout, p.From)
+	to, endErr := time.Parse(layout, p.To)
+	if startErr != nil || endErr != nil || !from.Before(to) {
+		p.Error = "请输入有效的时间范围，起始时间须早于结束时间。"
 		return badInput
 	}
 	if p.Path != "/audits" {
@@ -102,6 +108,7 @@ func (p *page) history(db *sql.DB, q url.Values) error {
 		args[0] = max(from.Unix(), p.Now.Unix()-retention)
 		offset := 0
 		if q.Has("offset") {
+			var err error
 			offset, err = strconv.Atoi(q.Get("offset"))
 			if err != nil || offset < 0 || offset > 1<<31 {
 				return badInput
@@ -113,7 +120,7 @@ func (p *page) history(db *sql.DB, q url.Values) error {
 			q.Set("offset", strconv.Itoa(max(0, offset-50)))
 			p.Prev = "?" + q.Encode()
 		}
-		rows, err := db.Query(`SELECT name,epoch_id,detail FROM session_audits JOIN nodes ON nodes.id=node_id WHERE ended_at>=? AND ended_at<?`+filter+`ORDER BY ended_at DESC,session_audits.rowid DESC LIMIT 51 OFFSET ?`, append(args, offset)...)
+		rows, err := db.Query(`SELECT node_id,name,epoch_id,detail FROM session_audits JOIN nodes ON nodes.id=node_id WHERE ended_at>=? AND ended_at<?`+filter+`ORDER BY ended_at DESC,session_audits.rowid DESC LIMIT 51 OFFSET ?`, append(args, offset)...)
 		if err != nil {
 			return err
 		}
@@ -126,7 +133,7 @@ func (p *page) history(db *sql.DB, q url.Values) error {
 			}
 			var a auditView
 			var data []byte
-			if err = rows.Scan(&a.Name, &a.Epoch, &data); err != nil {
+			if err = rows.Scan(&a.NodeID, &a.Name, &a.Epoch, &data); err != nil {
 				return err
 			}
 			if err = json.Unmarshal(data, &a.Audit); err != nil {
@@ -135,10 +142,6 @@ func (p *page) history(db *sql.DB, q url.Values) error {
 			p.Audits = append(p.Audits, a)
 		}
 		return rows.Err()
-	}
-	p.Group = q.Get("group")
-	if p.Group == "" {
-		p.Group = "hour"
 	}
 	format := map[string]string{"hour": "%Y-%m-%d %H:00", "day": "%Y-%m-%d", "month": "%Y-%m"}[p.Group]
 	if format == "" {

@@ -1,12 +1,13 @@
-{{define "nodeFilter"}}<label>节点<select name="node"><option value="">全部节点</option>{{range .Nodes}}<option value="{{.ID}}" {{if eq $.Node .ID}}selected{{end}}>{{.Name}} #{{.ID}}</option>{{end}}</select></label>{{end}}
+{{define "nodeFilter"}}<label>节点<select name="node"><option value="">全部节点</option>{{if .InvalidNode}}<option selected value="{{.InvalidNode}}">无效节点 #{{.InvalidNode}}</option>{{end}}{{range .Nodes}}<option value="{{.ID}}" {{if eq $.Node .ID}}selected{{end}}>{{nodeLabel .Name .ID}}</option>{{end}}</select></label>{{end}}
 {{define "history"}}
-<form class="filters">
+<form class="filters" autocomplete="off">
 {{template "nodeFilter" .}}
 <label>用户名<input name="user" value="{{.User}}" placeholder="完整用户名"></label>
 <label>起始时间（UTC）<input type="datetime-local" step="60" required name="from" value="{{.From}}"></label>
 <label>结束时间（UTC）<input type="datetime-local" step="60" required name="to" value="{{.To}}"></label>
 {{if .Group}}<label>粒度<select name="group"><option value="hour">小时</option><option value="day" {{if eq .Group "day"}}selected{{end}}>日</option><option value="month" {{if eq .Group "month"}}selected{{end}}>月</option></select></label>{{end}}
 <button>查询</button><a href="{{.Path}}">重置</a></form>
+{{if not .Error}}
 {{if .Group}}
 <section class="trend">
 <div class="row"><h2>流量趋势 <small>按 UTC 整点统计 · 空白处无数据</small></h2><div class="ranges"><button data-hours="24">最近 24 小时</button><button data-hours="168">最近 7 天</button><button data-hours="720">最近 30 天</button></div></div>
@@ -21,7 +22,7 @@
 </tr>{{else}}<tr><td colspan="5" class="empty">所选时段暂无流量数据</td></tr>{{end}}</tbody></table></div></section></div>
 {{else}}<section><div class="row"><h2>历史连接 <small>按断开时间筛选 · 保留 30 天</small></h2>{{template "legend"}}</div>
 <div class="scroll"><table class="audits"><thead><tr><th>节点 / 用户</th><th>开始 / 结束</th><th>客户端 IP / VPN IP</th><th>采样累计</th><th>断开上报</th><th>差值</th><th>结束方式</th></tr></thead><tbody>
-{{range $i, $audit := .Audits}}<tr><td>{{.Name}}<br><small>{{.Username}}</small></td><td>{{with .StartedAt}}{{stamp .}}{{else}}—{{end}}<br>{{stamp .EndedAt}}</td><td>{{or .RemoteIP "—"}}<br>{{if or .IPv4 .IPv6}}{{.IPv4}} {{.IPv6}}{{else}}—{{end}}</td>
+{{range $i, $audit := .Audits}}<tr><td>{{nodeLabel .Name .NodeID}}<br><small>{{.Username}}</small></td><td>{{with .StartedAt}}{{stamp .}}{{else}}—{{end}}<br>{{stamp .EndedAt}}</td><td>{{or .RemoteIP "—"}}<br>{{if or .IPv4 .IPv6}}{{.IPv4}} {{.IPv6}}{{else}}—{{end}}</td>
 <td><span class="up" title="{{.CountedUp}} B">{{size .CountedUp}}</span><br><span class="down" title="{{.CountedDown}} B">{{size .CountedDown}}</span></td>
 <td>{{with .FinalUp}}<span class="up" title="{{.}} B">{{size .}}</span>{{else}}—{{end}}<br>{{with .FinalDown}}<span class="down" title="{{.}} B">{{size .}}</span>{{else}}—{{end}}</td>
 <td>{{with .DiffUp}}<span class="up" title="{{.}} B">{{size .}}</span>{{else}}—{{end}}<br>{{with .DiffDown}}<span class="down" title="{{.}} B">{{size .}}</span>{{else}}—{{end}}</td>
@@ -30,6 +31,6 @@
 <div><span>连接信息</span>PID {{.PID}} · {{.Device}}<br>数据世代 <code>{{.Epoch}}</code><br>会话 <code>{{.SessionID}}</code></div>
 <div><span>字节数（上传 / 下载）</span>采样累计 {{.CountedUp}} / {{.CountedDown}}<br>断开上报 {{or .FinalUp "—"}} / {{or .FinalDown "—"}}<br>差值 {{or .DiffUp "—"}} / {{or .DiffDown "—"}}<br>基线 {{.BaseUp}} / {{.BaseDown}}</div></div></td></tr>
 {{else}}<tr><td colspan="7" class="empty">所选时段暂无历史连接</td></tr>{{end}}</tbody></table></div>
-{{if .Prev}}<a href="{{.Prev}}">上一页</a>{{end}} {{if .Next}}<a href="{{.Next}}">下一页</a>{{end}}</section>{{end}}{{end}}
+{{if .Prev}}<a href="{{.Prev}}">上一页</a>{{end}} {{if .Next}}<a href="{{.Next}}">下一页</a>{{end}}</section>{{end}}{{end}}{{end}}
 {{define "bytes"}}<td class="up" title="{{.Up}} B">{{size .Up}}</td><td class="down" title="{{.Down}} B">{{size .Down}}</td><td title="{{.Total}} B">{{size .Total}}</td>{{end}}
 {{define "empty"}}<tr><td colspan="4" class="empty">所选时段暂无流量数据</td></tr>{{end}}

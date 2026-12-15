@@ -86,8 +86,12 @@ func (n *Nodes) heartbeat(ctx context.Context, auth string, h protocol.Heartbeat
 	if !validID(h.EpochID) || h.NodeTime <= 0 || h.Version == "" || h.Clock != nil && h.Clock.RTT < 0 {
 		return invalid
 	}
-	if len(h.Status) > 0 && h.Status[0] != '{' || len(h.Bans) > 0 && h.Bans[0] != '[' {
+	if len(h.Status) > 0 && h.Status[0] != '{' {
 		return invalid
+	}
+	bans, skipped, err := parseBans(h.Bans)
+	if err != nil {
+		return err
 	}
 	seen := make(map[int]bool)
 	sessions := make(map[string]bool)
@@ -135,6 +139,9 @@ func (n *Nodes) heartbeat(ctx context.Context, auth string, h protocol.Heartbeat
 	if err = tx.Commit(); err != nil {
 		return err
 	}
+	if skipped > 0 {
+		slog.Warn("跳过无效封禁记录", "node_id", h.NodeID, "count", skipped)
+	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	h.Results = nil
@@ -153,7 +160,7 @@ func (n *Nodes) heartbeat(ctx context.Context, auth string, h protocol.Heartbeat
 	if h.Bans == nil {
 		h.Bans = s.Bans
 	} else {
-		s.BansAt = now
+		s.BanList, s.InvalidBans, s.BansAt = bans, skipped, now
 	}
 	s.Heartbeat, s.Received = h, now
 	n.latest[h.NodeID] = s
