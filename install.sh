@@ -30,6 +30,9 @@ install_deb() (
     awk -v f="$file" 'NF == 2 && $2 == f {print $1 "  " f}' SHA256SUMS | sha256sum -c -
     [[ $(dpkg-deb -f "$file" Package) == "$pkg" && $(dpkg-deb -f "$file" Version) == "$deb_version" &&
        $(dpkg-deb -f "$file" Architecture) == "$arch" ]] || die 'DEB 元数据不匹配'
+    # 允许 _apt 穿过临时目录并读取已校验的安装包。
+    chmod 0711 "$dir"
+    chmod 0644 "$file"
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-remove "./$file" </dev/null
 )
 

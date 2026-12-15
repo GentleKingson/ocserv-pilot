@@ -597,6 +597,7 @@ def installer(current):
     password = Path("password").read_text()
     failed = sp.run(command, input=password + "wrong\n", capture_output=True, text=True, timeout=180)
     assert failed.returncode != 0 and "两次密码不一致" in failed.stdout
+    assert "unsandboxed" not in failed.stdout + failed.stderr
     assert password.strip() not in failed.stdout and not sql("server", "SELECT id FROM admins")
     assert installed(SERVER, current) and state(SERVER, "ActiveState") == "inactive"
     output = run(*command, data=password * 2, timeout=180)
@@ -610,7 +611,8 @@ def installer(current):
 
     def agent(flag, secret):
         args = f"set -- agent --version {current} --server {BASE} --node-id 1 {flag} {secret}\n"
-        run("bash", data=args + Path("install.sh").read_text(), timeout=180)
+        output = run("bash", data=args + Path("install.sh").read_text(), timeout=180)
+        assert "unsandboxed" not in output
         assert run("stat", "-c", "%U:%G:%a", CONFIG) == "root:ocservpilot:640"
 
     stage("install-agent")

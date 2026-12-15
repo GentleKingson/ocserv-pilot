@@ -18,6 +18,36 @@ for version in 1.2.3-rc.0 1.2.3-rc.01 1.2.3~rc.1; do
     if (resolve_version) 2>/dev/null; then exit 1; fi
 done
 
+# 用真实 DEB 和摘要验证交给 APT 时的权限及退出清理。
+(
+    repo=https://example.org
+    version=1.2.3
+    resolve_version
+    arch=$(dpkg --print-architecture)
+    mkdir -p -m 0755 "$work/package/DEBIAN"
+    curl() { cat "$work/${4##*/}" >"$6"; }
+    apt-get() {
+        [[ $* == "install -y --no-remove ./$deb" ]]
+        [[ $(umask) == 0077 && $(stat -c %a .) == 711 ]]
+        [[ $(stat -c %a "$deb") == 644 && $(stat -c %a SHA256SUMS) == 600 ]]
+        pwd >"$work/$pkg.dir"
+    }
+    for pkg in ocservpilot-server ocservpilot-agent; do
+        deb=${pkg}_${version}_${arch}.deb
+        cat >"$work/package/DEBIAN/control" <<EOF
+Package: $pkg
+Version: $deb_version
+Architecture: $arch
+Maintainer: Test <test@example.org>
+Description: Installer regression test
+EOF
+        dpkg-deb --root-owner-group --build "$work/package" "$work/$deb"
+        (cd "$work" && sha256sum "$deb" >SHA256SUMS)
+        install_deb
+        [[ -s $work/$pkg.dir && ! -e $(<"$work/$pkg.dir") ]]
+    done
+)
+
 # 首装、普通重跑、显式轮换及错节点保护使用同一份真实配置。
 config=$work/agent.json
 cp deploy/config/agent.json "$config"
