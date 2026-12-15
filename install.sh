@@ -60,47 +60,10 @@ configure_agent() (
     mv -fT "$tmp" "$config"
 )
 
-# 优先使用管理员指定的路径，否则核对运行中 ocserv 的启动参数。
-ocserv_config() {
-    if [[ -n ${OCSERV_CONF:-} ]]; then echo "$OCSERV_CONF"; return; fi
-    local pid arg i conf=/etc/ocserv/ocserv.conf
-    local -a args
-    pid=$(systemctl show -p MainPID --value ocserv.service) || return 0
-    [[ $pid =~ ^[1-9][0-9]*$ && -r /proc/$pid/cmdline ]] || return 0
-    mapfile -d '' -t args <"/proc/$pid/cmdline"
-    # ocserv 1.6.0/1.6.1 改写进程标题并清空其余参数。daemon-reload 后用主进程的可执行文件核对 ExecStart。
-    if [[ ${args[0]:-} == ocserv-main ]]; then
-        mapfile -d '' -t args < <(
-            busctl --json=short get-property org.freedesktop.systemd1 \
-                /org/freedesktop/systemd1/unit/ocserv_2eservice org.freedesktop.systemd1.Service ExecStart |
-            python3 -I -c '
-import json, os, sys
-commands = json.load(sys.stdin)["data"]
-if len(commands) == 1:
-    path, argv = commands[0][:2]
-    if (os.path.basename(path) == "ocserv" and os.path.samefile(path, "/proc/" + sys.argv[1] + "/exe")
-            and not any("$" in arg for arg in argv)):
-        sys.stdout.buffer.write(b"\0".join(map(os.fsencode, argv)) + b"\0")
-' "$pid"
-        )
-        conf=''
-    fi
-    (( ${#args[@]} )) && [[ ${args[0]##*/} == ocserv ]] || return 0
-    for ((i=1; i<${#args[@]}; i++)); do
-        arg=${args[i]}
-        case $arg in
-            -c|--config) conf=${args[++i]:-} ;;
-            --config=*) conf=${arg#*=} ;;
-            -c*) conf=${arg#-c} ;;
-        esac
-    done
-    echo "$conf"
-}
-
 configure_hook() (
     local conf=$1 hook='disconnect-script = /etc/ocservpilot/disconnect-hook' existing backup tmp
     if [[ $conf != /* || ! -f $conf || -L $conf || $(stat -c %u "$conf") != "$EUID" || $(realpath "$conf") != "$conf" ]]; then
-        echo '无法确定 ocserv 配置，请手动接入断线 Hook' >&2
+        echo 'ocserv 配置路径或权限无效，请手动接入断线 Hook' >&2
         return
     fi
     existing=$(awk '/^[[:space:]]*(disconnect-script[[:space:]=]|include[[:space:]=]|\[)/ {print}' "$conf")
@@ -202,7 +165,7 @@ main() {
         sudo -u ocservpilot-server /usr/bin/ocpilot-server admin reset-password </dev/tty
     else
         configure_agent
-        configure_hook "$(ocserv_config)"
+        configure_hook "${OCSERV_CONF:-/etc/ocserv/ocserv.conf}"
     fi
     systemctl enable --now "$pkg"
     systemctl is-active "$pkg"

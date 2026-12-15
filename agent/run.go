@@ -17,6 +17,8 @@ import (
 
 	"github.com/GentleKingson/ocserv-pilot/ocserv"
 	"github.com/GentleKingson/ocserv-pilot/protocol"
+
+	"golang.org/x/sys/unix"
 )
 
 func Run(ctx context.Context, db *sql.DB, cfg *Config) error {
@@ -162,29 +164,24 @@ func (l *ledger) drain(dir string, owner uint32) error {
 		return err
 	}
 	var first error
-	bad := make(map[string]syscall.Stat_t)
 	for _, f := range files {
 		if !strings.HasSuffix(f.Name(), ".json") {
 			continue
 		}
 		path := filepath.Join(dir, f.Name())
-		info, err := f.Info()
-		if err != nil {
-			if first == nil {
-				first = err
+		var e ocserv.Disconnect
+		err := invalidEvent
+		if f.Type().IsRegular() {
+			e, err = readEvent(path, owner)
+		}
+		if errors.Is(err, invalidEvent) || errors.Is(err, syscall.ELOOP) {
+			// 不覆盖已有隔离文件，改名失败时保留原件重试。
+			if renameErr := unix.Renameat2(unix.AT_FDCWD, path, unix.AT_FDCWD, path+".bad", unix.RENAME_NOREPLACE); renameErr != nil {
+				err = fmt.Errorf("%w，隔离 %q 失败: %w", err, f.Name(), renameErr)
+			} else {
+				err = fmt.Errorf("%w，已隔离 %q", err, f.Name())
 			}
-			continue
-		}
-		st := *info.Sys().(*syscall.Stat_t)
-		if old, ok := l.bad[path]; ok && old.Ino == st.Ino && old.Dev == st.Dev && old.Ctim == st.Ctim {
-			bad[path] = old
-			continue
-		}
-		e, err := readEvent(path, owner)
-		if errors.Is(err, invalidEvent) || errors.Is(err, syscall.ELOOP) || errors.Is(err, os.ErrPermission) || !info.Mode().IsRegular() {
-			bad[path] = st
-		}
-		if err == nil {
+		} else if err == nil {
 			err = l.settle(e)
 		}
 		if err == nil {
@@ -194,7 +191,6 @@ func (l *ledger) drain(dir string, owner uint32) error {
 			first = err
 		}
 	}
-	l.bad = bad
 	return first
 }
 

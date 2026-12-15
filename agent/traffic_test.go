@@ -154,8 +154,8 @@ func TestTrafficSpoolRestart(t *testing.T) {
 	if err = os.WriteFile(file, data, 0640); err != nil {
 		t.Fatal(err)
 	}
-	if err = os.Remove(filepath.Join(dir, "!bad.json")); err != nil {
-		t.Fatal(err)
+	if target, err := os.Readlink(filepath.Join(dir, "!bad.json.bad")); err != nil || target != file {
+		t.Fatalf("隔离符号链接: %q, %v", target, err)
 	}
 	if err := l.drain(dir, owner); err != nil {
 		t.Fatalf("duplicate: %v", err)
@@ -211,8 +211,31 @@ func TestTrafficSessionCleanup(t *testing.T) {
 	if err := l.drain(dir, uint32(os.Getuid())); err == nil {
 		t.Fatal("未报告损坏事件")
 	}
+	if data, err := os.ReadFile(filepath.Join(dir, "broken.json.bad")); err != nil || string(data) != "{" {
+		t.Fatalf("隔离文件: %q, %v", data, err)
+	}
 	if err = l.drain(dir, uint32(os.Getuid())); err != nil {
 		t.Fatal(err)
+	}
+	// 同名隔离文件未清理前不能覆盖，清理后下一轮继续隔离。
+	broken := filepath.Join(dir, "broken.json")
+	if err = os.WriteFile(broken, []byte("["), 0640); err != nil {
+		t.Fatal(err)
+	}
+	if err = l.drain(dir, uint32(os.Getuid())); err == nil {
+		t.Fatal("未报告隔离冲突")
+	}
+	if data, err := os.ReadFile(broken + ".bad"); err != nil || string(data) != "{" {
+		t.Fatalf("原隔离文件被覆盖: %q, %v", data, err)
+	}
+	if err = os.Remove(broken + ".bad"); err != nil {
+		t.Fatal(err)
+	}
+	if err = l.drain(dir, uint32(os.Getuid())); err == nil {
+		t.Fatal("未重试隔离")
+	}
+	if data, err := os.ReadFile(broken + ".bad"); err != nil || string(data) != "[" {
+		t.Fatalf("重试隔离失败: %q, %v", data, err)
 	}
 	s := Sample{User: ocserv.User{PID: 2, Username: "a", Device: "tun0", ConnectedAt: 86390}, IfIndex: 5}
 	if err = l.sample(time.Unix(86401, 0), []Sample{s}); err != nil {

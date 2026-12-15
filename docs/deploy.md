@@ -30,10 +30,10 @@ curl -fsSL https://raw.githubusercontent.com/GentleKingson/ocserv-pilot/main/ins
 
 ### 一键安装时的断线 Hook
 
-首装优先使用 `OCSERV_CONF`，否则核对运行中的 ocserv 启动参数。ocserv 1.6.0 和 1.6.1 会清空进程参数，脚本通过 systemd 的 `busctl` 读取 `ExecStart`，核对主进程的可执行文件，只采用其中明确指定的配置路径。ocserv-pkg 默认指定 `/etc/ocserv/ocserv.conf`。自定义路径可将复制命令末尾的 `sudo bash` 改为 `sudo OCSERV_CONF=/实际路径/ocserv.conf bash`。请确认该文件和父目录由 root 控制。
+首装默认使用 `/etc/ocserv/ocserv.conf`，不探测运行中的 ocserv 启动参数。若 ocserv 使用其他主配置，安装前请将复制命令中的 `sudo bash` 改为 `sudo OCSERV_CONF=/实际路径/ocserv.conf bash`，以免改动未使用的默认配置。请确认该文件和父目录由 root 控制。
 
 - 无 Hook 时在同目录创建 `.bak.随机后缀` 备份，在临时副本追加项目 Hook。通过 `ocserv --test-config` 后替换原文件并执行 `occtl reload`。检查失败保留原文件，重载失败恢复备份并报错。修复后按[手动步骤](#配置断线-hook)完成接入及启动，脚本不会重启 VPN。
-- 已有项目 Hook 时跳过。发现第三方 Hook、附加配置或无法确定主配置时，保留现场并继续启动 Agent，请[人工核对或串联](#配置断线-hook)。心跳上线后仍需验证断线事件。
+- 已有项目 Hook 时跳过。发现第三方 Hook、附加配置或配置路径或权限无效时，保留现场并继续启动 Agent，请[人工核对或串联](#配置断线-hook)。心跳上线后仍需验证断线事件。
 
 ## 准备发布包
 
@@ -358,4 +358,4 @@ sudo env OCSERV_CONF=/etc/ocserv/custom.conf HOOK_DETACHED=yes apt remove ocserv
 | Agent 连接日志 | 对应版本获中心确认后清理 |
 | Agent 命令记录 | 去重至少 24 小时，未确认结果继续保留 |
 | Agent 待传统计、日志和结果 | 持续保留至中心确认 |
-| 断线 Spool | 成功入库后删除，重复事件按事件 ID 去重 |
+| 断线 Spool | 按事件 ID 去重，事务提交后删除。无效文件原地追加 `.bad` 后缀，留待人工检查。读取、入库、删除或隔离失败时保留原文件，下轮重试 |

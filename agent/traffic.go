@@ -2,7 +2,6 @@ package agent
 
 import (
 	"database/sql"
-	"syscall"
 	"time"
 
 	"github.com/GentleKingson/ocserv-pilot/protocol"
@@ -12,7 +11,6 @@ import (
 
 // 一个 Agent 库只属于一个世代。起点在首次消费积压文件前固定。
 type ledger struct {
-	bad    map[string]syscall.Stat_t
 	db     *sql.DB
 	since  int64
 	last   map[string]time.Time
