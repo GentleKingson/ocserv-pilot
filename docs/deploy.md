@@ -16,7 +16,7 @@ curl -fsSL https://raw.githubusercontent.com/GentleKingson/ocserv-pilot/main/ins
 ### 从控制台接入节点
 
 1. 用节点可访问的 HTTPS 地址打开中心。在「节点」添加节点，复制弹窗中的整条命令，到已启用 occtl 的 ocserv 主机执行。交互菜单的 Agent 选项也会指向这里。
-2. 命令使用浏览器当前 HTTPS 源地址、节点 ID、`--token` 和中心 DEB 的版本，脚本取自同版本 Git 标签。源码开发构建无发布版本时请[手动接入](#接入节点)。旧标签缺少脚本时也请使用手动方式。版本仅用于选择安装包，心跳和认证协议保持原样。
+2. 从 v0.1.1 起，中心 DEB 支持生成命令。命令使用浏览器当前 HTTPS 源地址、节点 ID、`--token` 和中心 DEB 的版本，脚本取自同版本 Git 标签。使用 v0.1.0 或无发布版本的开发构建时请[手动接入](#接入节点)。版本仅用于选择安装包，心跳和认证协议保持原样。
 3. Agent 首装检查 occtl，写入 `root:ocservpilot 0640` 的配置，处理断线 Hook，启用并启动服务。脚本检查 systemd 状态。到「节点」查看首次心跳确认上线，按[启动并验证](#启动并验证)检查真实连接和断线入账。
 
 **保护凭据**。Token 和命令只在签发或轮换时显示。复制命令通过标准输入向 sudo Bash 传递参数，避免在 sudo 参数中记录 Token。剪贴板、Shell 历史、终端录屏或输入审计仍可能留存明文。仅在可信终端执行，关闭命令跟踪，避免粘贴到工单、日志或聊天。直接以命令行参数调用脚本还会暴露进程参数，敏感环境建议手动编辑配置。
@@ -44,21 +44,21 @@ curl -fsSL https://raw.githubusercontent.com/GentleKingson/ocserv-pilot/main/ins
 | 中心 | 指向本机的域名，Caddy 或 Nginx 提供 HTTPS |
 | 节点 | 原生安装并运行 ocserv，启用 `use-occtl` 和默认控制套接字，能通过 HTTPS 访问中心 |
 
-从 [GitHub Releases](https://github.com/GentleKingson/ocserv-pilot/releases) 下载对应角色、架构的 DEB 和同一版本的 `SHA256SUMS`。在空目录中核对来源和摘要，确认每个要安装的文件均显示 OK。以下以 0.1.0 为例。
+从 [GitHub Releases](https://github.com/GentleKingson/ocserv-pilot/releases) 下载对应角色、架构的 DEB 和同一版本的 `SHA256SUMS`。在空目录中核对来源和摘要，确认每个要安装的文件均显示 OK。以下以 0.1.1 为例。
 
 ```sh
 dpkg --print-architecture
 sha256sum --check --ignore-missing SHA256SUMS
 ```
 
-源码打包运行 `sh deploy/package.sh 0.1.0`，在 `dist/` 生成四个 DEB 和摘要。只构建本机架构可在版本后追加 `"$(dpkg --print-architecture)"`。仅支持全新部署或 DEB 升级，不接管旧脚本安装。单独安装 DEB 时创建配置，不自动启用或启动服务。Agent 依赖 sudo 和系统 CA，ocserv 由管理员自行安装。
+源码打包运行 `sh deploy/package.sh 0.1.1`，在 `dist/` 生成四个 DEB 和摘要。只构建本机架构可在版本后追加 `"$(dpkg --print-architecture)"`。仅支持全新部署或 DEB 升级，不接管旧脚本安装。单独安装 DEB 时创建配置，不自动启用或启动服务。Agent 依赖 sudo 和系统 CA，ocserv 由管理员自行安装。
 
 ## 部署中心
 
 ### 安装和初始化管理员
 
 ```sh
-sudo apt install ./ocservpilot-server_0.1.0_$(dpkg --print-architecture).deb
+sudo apt install ./ocservpilot-server_0.1.1_$(dpkg --print-architecture).deb
 ```
 
 安装程序创建独立账户 `ocservpilot-server`。默认配置可直接使用。`/etc/ocservpilot/server.json` 展开默认监听地址后如下。
@@ -146,7 +146,7 @@ sudo systemctl is-active ocservpilot-server
 
 ```sh
 sudo occtl --json show users
-sudo apt install ./ocservpilot-agent_0.1.0_$(dpkg --print-architecture).deb
+sudo apt install ./ocservpilot-agent_0.1.1_$(dpkg --print-architecture).deb
 sudoedit /etc/ocservpilot/agent.json
 ```
 
@@ -228,7 +228,7 @@ sudo ocpilot doctor agent
 
 ### 先升级 Server，再升级 Agent
 
-旧中心会拒绝新 Agent 上报的未知字段。升级前记录节点世代、小时流量和待传进度。从 Releases 下载并校验新版包，以下以 0.1.1 为例。普通 `apt upgrade` 无法发现 Releases 上的新版本。服务运行中会拒绝升级或同版重装。停服后安装保留配置和开机自启状态，需手动启动。
+以下以 v0.1.0 升级到 v0.1.1 为例。旧中心会拒绝新 Agent 上报的未知字段。升级前记录节点世代、小时流量和待传进度。从 Releases 下载并校验新版包。普通 `apt upgrade` 无法发现 Releases 上的新版本。服务运行中会拒绝升级或同版重装。停服后安装保留配置和开机自启状态，需手动启动。
 
 1. 在中心执行 `sudo systemctl stop ocservpilot-server`。备份中心配置和数据目录，保留属主、权限、数据库及伴随文件。
 2. 在新包目录执行以下命令。首次启动会迁移数据库。检查诊断结果，登录确认节点和历史流量可见。

@@ -53,18 +53,18 @@ curl -fsSL https://raw.githubusercontent.com/GentleKingson/ocserv-pilot/main/ins
 
 按[部署手册](docs/deploy.md#配置-https-反向代理)配置 HTTPS。登录后在「节点」添加节点，复制 Agent 命令到运行 ocserv 的主机执行。轮换 Token 后复制新的更新命令。命令含明文凭据，请保护剪贴板和终端历史。服务启动后在「节点」确认心跳。
 
-[一键安装说明](docs/deploy.md#一键安装)包含 CLI、指定版本、Hook 备份和重复执行规则。命令生成需要包含此功能的发布版本。
+从 v0.1.1 起，Server 发布包支持生成 Agent 安装和 Token 更新命令。已有 v0.1.0 实例请按[升级步骤](docs/deploy.md#先升级-server再升级-agent)先升级 Server，再升级 Agent。[一键安装说明](docs/deploy.md#一键安装)包含 CLI、指定版本、Hook 备份和重复执行规则。
 
 ## 手动安装
 
 ### 1. 下载 DEB
 
-在 [GitHub Releases](https://github.com/GentleKingson/ocserv-pilot/releases) 下载对应角色和架构的 DEB 与 `SHA256SUMS`，按[部署手册](docs/deploy.md#准备发布包)核对摘要。以下以 0.1.0 为例。首装不会自动启动或启用服务。
+在 [GitHub Releases](https://github.com/GentleKingson/ocserv-pilot/releases) 下载对应角色和架构的 DEB 与 `SHA256SUMS`，按[部署手册](docs/deploy.md#准备发布包)核对摘要。以下以 0.1.1 为例。首装不会自动启动或启用服务。
 
 ### 2. 部署 Server
 
 ```sh
-sudo apt install ./ocservpilot-server_0.1.0_$(dpkg --print-architecture).deb
+sudo apt install ./ocservpilot-server_0.1.1_$(dpkg --print-architecture).deb
 sudo -u ocservpilot-server ocpilot admin reset-password
 sudo ocpilot doctor server
 sudo systemctl enable --now ocservpilot-server
@@ -75,7 +75,7 @@ sudo systemctl enable --now ocservpilot-server
 ### 3. 接入 Agent
 
 ```sh
-sudo apt install ./ocservpilot-agent_0.1.0_$(dpkg --print-architecture).deb
+sudo apt install ./ocservpilot-agent_0.1.1_$(dpkg --print-architecture).deb
 sudoedit /etc/ocservpilot/agent.json
 ```
 
