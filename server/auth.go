@@ -51,12 +51,16 @@ func ResetPassword(ctx context.Context, db *sql.DB) (err error) {
 
 func readPassword() ([]byte, error) {
 	s := bufio.NewScanner(os.Stdin)
-	fmt.Fprint(os.Stderr, "管理员新密码：")
+	if _, err := fmt.Fprint(os.Stderr, "管理员新密码："); err != nil {
+		return nil, fmt.Errorf("写入密码提示失败: %w", err)
+	}
 	if !s.Scan() || len(s.Bytes()) == 0 || bytes.ContainsRune(s.Bytes(), '\x03') {
 		return nil, errors.New("未输入有效密码")
 	}
 	password := bytes.Clone(s.Bytes())
-	fmt.Fprint(os.Stderr, "\n再次输入：")
+	if _, err := fmt.Fprint(os.Stderr, "\n再次输入："); err != nil {
+		return nil, fmt.Errorf("写入确认提示失败: %w", err)
+	}
 	if !s.Scan() || !bytes.Equal(password, s.Bytes()) {
 		return nil, errors.New("两次密码不一致")
 	}

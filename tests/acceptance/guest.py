@@ -4,9 +4,9 @@ import hashlib
 import http.cookiejar
 import json
 import os
-import pty
 import pwd
 import re
+import select
 import socket
 import subprocess as sp
 import sys
@@ -142,6 +142,41 @@ def node_token(form):
     return re.fullmatch(r"node_id: 1\ntoken: ([\w-]{43})", reply)[1]
 
 
+def password_session(command, *, mismatch=False, timeout=180):
+    password = Path("password").read_bytes()
+    deadline = time.monotonic() + timeout
+    output = bytearray()
+    # Start with echo enabled so only the application can hide the password.
+    with sp.Popen(["script", "-qe", "-E", "always", "-c", command, "/dev/null"],
+                  stdin=sp.PIPE, stdout=sp.PIPE, stderr=sp.STDOUT) as proc:
+        try:
+            for prompt, reply in (("管理员新密码：", password), ("再次输入：", b"wrong\n" if mismatch else password)):
+                while prompt.encode() not in output:
+                    if not select.select([proc.stdout], [], [], max(0, deadline - time.monotonic()))[0]:
+                        raise TimeoutError(prompt)
+                    chunk = os.read(proc.stdout.fileno(), 4096)
+                    if not chunk:
+                        raise AssertionError(prompt)
+                    output.extend(chunk)
+                stage("password-prompt" if prompt == "管理员新密码：" else "password-confirm")
+                proc.stdin.write(reply)
+                proc.stdin.flush()
+            output.extend(proc.communicate(timeout=deadline - time.monotonic())[0])
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(5)
+                except sp.TimeoutExpired:
+                    proc.kill()
+    assert password.strip() not in output and b"unsandboxed" not in output
+    if mismatch:
+        assert proc.returncode != 0 and "两次密码不一致".encode() in output
+    else:
+        assert proc.returncode == 0
+    return output.decode()
+
+
 def install(old, current):
     stage("install")
     for pkg in (AGENT, SERVER):
@@ -150,14 +185,7 @@ def install(old, current):
         assert state(pkg, "UnitFileState") == "disabled"
         assert os.path.realpath(BIN) == (AGENT_BIN if pkg == AGENT else SERVER_BIN)
     service("enable", SERVER)
-    master, slave = pty.openpty()
-    try:
-        with sp.Popen(["runuser", "-u", SERVER, "--", BIN, "admin", "reset-password"], stdin=slave) as proc:
-            os.write(master, Path("password").read_bytes() * 2)
-            assert proc.wait(90) == 0
-    finally:
-        os.close(master)
-        os.close(slave)
+    password_session(f"runuser -u {SERVER} -- {BIN} admin reset-password", timeout=90)
     service("start", SERVER)
     token = node_token({"csrf": login(), "action": "create", "name": "pilot"})
     CONFIG.write_text(json.dumps(dict(json.loads(CONFIG.read_text()), server=BASE, token=token)))
@@ -593,15 +621,17 @@ def installer(current):
     stage("install-server")
     # Keep the script on stdin and give /dev/tty a separate controlling terminal.
     options = f" --version {current}" if "-rc." in current else ""
-    command = ["script", "-qe", "-E", "never", "-c", f"bash -s -- server{options} <install.sh", "/dev/null"]
-    password = Path("password").read_text()
-    failed = sp.run(command, input=password + "wrong\n", capture_output=True, text=True, timeout=180)
-    assert failed.returncode != 0 and "两次密码不一致" in failed.stdout
-    assert "unsandboxed" not in failed.stdout + failed.stderr
-    assert password.strip() not in failed.stdout and not sql("server", "SELECT id FROM admins")
+    command = f"bash -s -- server{options} <install.sh"
+    pending = Path("/etc/ocservpilot/.server-installing")
+    failed = password_session(command, mismatch=True)
+    assert failed.index("APT 已完成") < failed.index("正在打开中心数据库")
+    assert failed.index("正在打开中心数据库") < failed.index("中心数据库已就绪") < failed.index("管理员新密码：")
+    assert "管理员初始化失败" in failed and not sql("server", "SELECT id FROM admins")
     assert installed(SERVER, current) and state(SERVER, "ActiveState") == "inactive"
-    output = run(*command, data=password * 2, timeout=180)
-    assert "管理员新密码" in output and "再次输入" in output and password.strip() not in output
+    assert pending.is_dir()
+    output = password_session(command)
+    assert not pending.exists()
+    assert output.index("再次输入：") < output.index("管理员密码已保存") < output.index("正在启动 ocservpilot-server")
     pid = state(SERVER, "MainPID")
     run("bash", "-s", "--", "server", "--version", current, data=Path("install.sh").read_text())
     assert state(SERVER, "MainPID") == pid

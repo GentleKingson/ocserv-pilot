@@ -215,14 +215,18 @@ func run(ctx context.Context, args []string) error {
 	if diagnose {
 		return serviceChecks(ctx, role, cfg.Database, cfg.Config)
 	}
+	if reset {
+		fmt.Fprintln(os.Stderr, "正在打开中心数据库并检查迁移")
+	}
 	db, err := open(cfg.Database)
 	if err != nil {
-		return err
+		return fmt.Errorf("打开或迁移 %s 数据库失败: %w", role, err)
 	}
 
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if reset {
+		fmt.Fprintln(os.Stderr, "中心数据库已就绪，正在准备密码输入终端")
 		return errors.Join(server.ResetPassword(ctx, db), db.Close())
 	}
 	if role == "server" {

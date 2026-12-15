@@ -27,9 +27,9 @@ done
     mkdir -p -m 0755 "$work/package/DEBIAN"
     curl() { cat "$work/${4##*/}" >"$6"; }
     apt-get() {
-        [[ $* == "install -y --no-remove ./$deb" ]]
-        [[ $(umask) == 0077 && $(stat -c %a .) == 711 ]]
-        [[ $(stat -c %a "$deb") == 644 && $(stat -c %a SHA256SUMS) == 600 ]]
+        [[ $* == "install -y --no-remove ./$deb" ]] || return 1
+        [[ $(umask) == 0077 && $(stat -c %a .) == 711 ]] || return 1
+        [[ $(stat -c %a "$deb") == 644 && $(stat -c %a SHA256SUMS) == 600 ]] || return 1
         pwd >"$work/$pkg.dir"
     }
     for pkg in ocservpilot-server ocservpilot-agent; do

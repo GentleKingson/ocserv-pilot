@@ -25,6 +25,7 @@ install_deb() (
     dir=$(mktemp -d)
     trap 'rm -rf -- "$dir"' EXIT
     cd "$dir"
+    echo "正在下载并校验 $file" >&2
     curl -fsSL --proto '=https' "$url/SHA256SUMS" -o SHA256SUMS
     curl -fsSL --proto '=https' "$url/$file" -o "$file"
     awk -v f="$file" 'NF == 2 && $2 == f {print $1 "  " f}' SHA256SUMS | sha256sum -c -
@@ -33,7 +34,9 @@ install_deb() (
     # 允许 _apt 穿过临时目录并读取已校验的安装包。
     chmod 0711 "$dir"
     chmod 0644 "$file"
-    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-remove "./$file" </dev/null
+    echo "正在通过 APT 安装 $pkg" >&2
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-remove "./$file" </dev/null ||
+        die "APT 安装 $pkg 失败，请检查上方输出"
 )
 
 # 不把 Token 传入子进程参数。沿用 DEB 模板或原配置，仅替换指定字段。
@@ -63,6 +66,7 @@ PY
 
 configure_agent() (
     local tmp
+    echo '正在检查并配置 Agent' >&2
     [[ -f $config && ! -L $config && $(stat -c %u:%G:%a "$config") == 0:ocservpilot:640 ]] ||
         die '请检查 agent.json 文件、属主和权限'
     tmp=$(mktemp "$config.XXXXXX")
@@ -107,11 +111,19 @@ server_initialized() {
     if [[ ! -e $db && ! -L $db ]] && cmp -s "$config" "$template"; then
         return 1
     fi
+    echo '正在检查已有中心数据库和管理员状态' >&2
     if report=$(/usr/bin/ocpilot-server doctor server 2>&1); then
         return 0
     fi
     [[ ${report##*$'\n'} == '[失败] 请以中心服务账户执行 admin reset-password' ]] || die "$report"
     return 1
+}
+
+start_service() {
+    local unit=$1 action=$2
+    echo "正在启动 $unit（systemctl $action）" >&2
+    systemctl "$action" "$unit" </dev/null && systemctl is-active "$unit" </dev/null ||
+        die "$unit 启动失败，请运行 systemctl status $unit --no-pager 和 journalctl -u $unit -b --no-pager"
 }
 
 main() {
@@ -176,8 +188,7 @@ main() {
         elif [[ -n $installed ]]; then
             configure_agent
             if [[ $mode == --update-token ]]; then
-                systemctl restart "$pkg"
-                systemctl is-active "$pkg"
+                start_service "$pkg" restart
                 if [[ ! -d $pending ]]; then echo 'Token 已更新，请在控制台查看心跳'; return; fi
             elif [[ ! -d $pending ]]; then
                 echo 'Agent 已安装，保留现状'
@@ -194,21 +205,29 @@ main() {
         : <>/dev/tty || die '初始化管理员需要终端'
         initialize=yes
     fi
-    if [[ -z $installed ]]; then install_deb; fi
+    if [[ -z $installed ]]; then
+        install_deb
+        echo "APT 已完成 $pkg 安装" >&2
+    fi
     # 密码或配置写入后仍可能中断，直到服务启动成功才结束首装。
-    mkdir -p "$pending"
+    mkdir -p "$pending" || die "无法创建安装恢复标记 $pending"
     if [[ $role == server && -n $initialize ]]; then
-        runuser -u ocservpilot-server -- /usr/bin/ocpilot-server admin reset-password <>/dev/tty >&0 2>&0
+        echo '正在初始化中心管理员，请等待密码提示后输入两次，输入时不回显' >&2
+        runuser -u ocservpilot-server -- /usr/bin/ocpilot-server admin reset-password <>/dev/tty >&0 2>&0 ||
+            die '管理员初始化失败，请检查终端和上方错误，修复后用相同版本重跑安装命令'
+        echo '管理员密码已保存' >&2
     elif [[ $role == agent ]]; then
         if [[ -z $installed || -n $initialize ]]; then
             cmp -s "$config" "$template" || die 'Agent 配置与安装模板不符，拒绝覆盖'
             installed=''
             configure_agent
         fi
+        echo '正在检查 ocserv 断线 Hook' >&2
         configure_hook "${OCSERV_CONF:-/etc/ocserv/ocserv.conf}"
     fi
-    systemctl enable --now "$pkg"
-    systemctl is-active "$pkg"
+    echo "正在设置 $pkg 开机自启" >&2
+    systemctl enable "$pkg" </dev/null || die "无法启用 $pkg，请运行 systemctl status $pkg --no-pager"
+    start_service "$pkg" start
     rmdir "$pending"
     if [[ $role == server ]]; then
         echo 'Server 已启动，请按 docs/deploy.md 配置 HTTPS 反向代理到 127.0.0.1:8080'
