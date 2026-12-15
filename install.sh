@@ -128,11 +128,12 @@ start_service() {
 
 main() {
     local role deb_version version='' server='' node='' mode='' secret='' pkg config state installed='' occtl
-    local template pending initialize=''
+    local template pending initialize='' terminal_ready=''
     local repo=https://github.com/GentleKingson/ocserv-pilot
     if (( $# == 0 )); then
         echo '1) 安装 Server  2) 接入 Agent'
-        read -rp '请选择 [1]：' role </dev/tty
+        read -rp '请选择 [1]：' role </dev/tty || die '请选择安装角色，需在交互终端运行'
+        terminal_ready=yes
         case $role in
             1|'') set -- server ;;
             2) echo '请在中心控制台「节点」创建节点或轮换 Token，复制命令到节点执行。'; return ;;
@@ -202,7 +203,11 @@ main() {
         if [[ ! -d $pending ]]; then echo 'Server 已安装，保留现状'; return; fi
     else
         command -v runuser >/dev/null || die '初始化管理员需要 runuser'
-        : <>/dev/tty || die '初始化管理员需要终端'
+        # 管道下 sudo 可能让 Bash 在 PTY 后台启动。先读终端，让 sudo 处理
+        # SIGTTIN 并切到前台，避免 runuser 子进程首次 TCSETS 触发 SIGTTOU。
+        if [[ -z $terminal_ready ]]; then
+            read -rp '初始化管理员前请按回车继续：' </dev/tty || die '初始化管理员需要交互终端'
+        fi
         initialize=yes
     fi
     if [[ -z $installed ]]; then

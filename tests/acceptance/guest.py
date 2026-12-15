@@ -142,15 +142,19 @@ def node_token(form):
     return re.fullmatch(r"node_id: 1\ntoken: ([\w-]{43})", reply)[1]
 
 
-def password_session(command, *, mismatch=False, timeout=180):
+def password_session(command, *, installer=False, mismatch=False, timeout=180):
     password = Path("password").read_bytes()
+    replies = [("管理员新密码：", password), ("再次输入：", b"wrong\n" if mismatch else password)]
+    if installer:
+        replies.insert(0, ("初始化管理员前请按回车继续：", b"\n"))
     deadline = time.monotonic() + timeout
     output = bytearray()
+    command = f'before=$(stty -g) || exit 1; {command}; rc=$?; [ "$(stty -g)" = "$before" ] || exit 99; exit "$rc"'
     # Start with echo enabled so only the application can hide the password.
     with sp.Popen(["script", "-qe", "-E", "always", "-c", command, "/dev/null"],
                   stdin=sp.PIPE, stdout=sp.PIPE, stderr=sp.STDOUT) as proc:
         try:
-            for prompt, reply in (("管理员新密码：", password), ("再次输入：", b"wrong\n" if mismatch else password)):
+            for prompt, reply in replies:
                 while prompt.encode() not in output:
                     if not select.select([proc.stdout], [], [], max(0, deadline - time.monotonic()))[0]:
                         raise TimeoutError(prompt)
@@ -158,7 +162,10 @@ def password_session(command, *, mismatch=False, timeout=180):
                     if not chunk:
                         raise AssertionError(prompt)
                     output.extend(chunk)
-                stage("password-prompt" if prompt == "管理员新密码：" else "password-confirm")
+                if prompt == "管理员新密码：":
+                    stage("password-prompt")
+                elif prompt == "再次输入：":
+                    stage("password-confirm")
                 proc.stdin.write(reply)
                 proc.stdin.flush()
             output.extend(proc.communicate(timeout=deadline - time.monotonic())[0])
@@ -171,7 +178,7 @@ def password_session(command, *, mismatch=False, timeout=180):
                     proc.kill()
     assert password.strip() not in output and b"unsandboxed" not in output
     if mismatch:
-        assert proc.returncode != 0 and "两次密码不一致".encode() in output
+        assert proc.returncode not in (0, 99) and "两次密码不一致".encode() in output
     else:
         assert proc.returncode == 0
     return output.decode()
@@ -619,17 +626,19 @@ def purge():
 
 def installer(current):
     stage("install-server")
-    # Keep the script on stdin and give /dev/tty a separate controlling terminal.
+    # Exercise sudo with piped stdin and a controlling PTY, as in an SSH session.
     options = f" --version {current}" if "-rc." in current else ""
-    command = f"bash -s -- server{options} <install.sh"
+    command = f"curl -fsSL https://github.com/install.sh | sudo -n bash -s -- server{options}"
     pending = Path("/etc/ocservpilot/.server-installing")
-    failed = password_session(command, mismatch=True)
+    failed = password_session(command, installer=True, mismatch=True)
     assert failed.index("APT 已完成") < failed.index("正在打开中心数据库")
     assert failed.index("正在打开中心数据库") < failed.index("中心数据库已就绪") < failed.index("管理员新密码：")
     assert "管理员初始化失败" in failed and not sql("server", "SELECT id FROM admins")
     assert installed(SERVER, current) and state(SERVER, "ActiveState") == "inactive"
     assert pending.is_dir()
-    output = password_session(command)
+    rejected(["setsid", "bash", "install.sh", "server", "--version", current], "初始化管理员需要交互终端")
+    assert pending.is_dir()
+    output = password_session(command, installer=True)
     assert not pending.exists()
     assert output.index("再次输入：") < output.index("管理员密码已保存") < output.index("正在启动 ocservpilot-server")
     pid = state(SERVER, "MainPID")

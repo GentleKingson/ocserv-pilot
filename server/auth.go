@@ -17,15 +17,22 @@ import (
 
 func ResetPassword(ctx context.Context, db *sql.DB) (err error) {
 	fd := int(os.Stdin.Fd())
+	foreground, err := unix.IoctlGetInt(fd, unix.TIOCGPGRP)
+	if err != nil {
+		return fmt.Errorf("管理员密码需要交互终端: %w", err)
+	}
+	if foreground != unix.Getpgrp() {
+		return errors.New("请在终端前台运行管理员密码初始化")
+	}
 	old, err := unix.IoctlGetTermios(fd, unix.TCGETS)
 	if err != nil {
-		return err
+		return fmt.Errorf("读取终端属性失败: %w", err)
 	}
 	hidden := *old
 	hidden.Lflag &^= unix.ECHO
 	hidden.Lflag |= unix.ICANON | unix.ISIG
 	if err = unix.IoctlSetTermios(fd, unix.TCSETS, &hidden); err != nil {
-		return err
+		return fmt.Errorf("关闭密码回显失败: %w", err)
 	}
 	defer func() { err = errors.Join(err, unix.IoctlSetTermios(fd, unix.TCSETS, old)) }()
 	// 只有 CLI 入口读取标准输入。中断时由调用线程恢复终端后退出。

@@ -40,6 +40,7 @@ if [[ $current == *-rc.* ]]; then latest=$baseline; fi
 release=/GentleKingson/ocserv-pilot/releases
 dir=/var/www/pilot$release/download/v$current
 install -d -m755 "$dir"
+install -m644 install.sh /var/www/pilot/install.sh
 install -m644 candidate.sha256 "$dir/SHA256SUMS"
 install -m644 ocservpilot-{server,agent}_"$current"_"$2".deb "$dir/"
 openssl req -new -nodes -newkey rsa:2048 -subj /CN=github.com -keyout github.key -out github.csr

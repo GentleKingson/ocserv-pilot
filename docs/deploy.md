@@ -4,7 +4,7 @@
 
 ## 一键安装
 
-先核对[平台和主机条件](#准备发布包)。两端需要 curl，Agent 安装脚本使用 Python 3 标准库读写 JSON。下列命令任选一条，在带终端的中心主机执行。直接指定角色可跳过菜单，仍需交互输入两次管理员密码。脚本从 `/dev/tty` 读取输入。
+先核对[平台和主机条件](#准备发布包)。两端需要 curl，Agent 安装脚本使用 Python 3 标准库读写 JSON。下列命令任选一条，在带终端的中心主机执行。直接指定 Server 可跳过菜单，首次初始化时按提示回车，再等密码提示出现后输入两次管理员密码。脚本从 `/dev/tty` 读取输入。
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/GentleKingson/ocserv-pilot/main/install.sh | sudo bash

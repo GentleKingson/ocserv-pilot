@@ -32,7 +32,7 @@
 - 运行 `doctor server` 检查中心。无连接时确认 `doctor agent` 通过 HTTPS 认证并跳过 TUN 检查，有连接时要求身份字段与 TUN 计数可读。
 - 独立比对已安装的 sudoers、Hook 与当前提交的模板指令。以节点账户实测 users、status、bans 采集和两次 sudo 拒绝。按 sudo PID 核对三次采集均无成功或 PAM 会话日志，并要求同账户拒绝对照可见。journal 不可读、格式异常或缺少对照均阻断验收。
 
-清除两端后运行当前提交的 [install.sh](../../install.sh)。正式版经 `releases/latest` 安装，RC 验收时该地址仍指向上一正式版，Server 显式指定 RC。在伪终端验证密码不一致、重跑、登录和控制台内嵌版本。Agent 按指定版本安装，检查断线 Hook、服务启用、首次心跳、普通重跑和 Token 轮换后的新心跳。
+清除两端后运行当前提交的 [install.sh](../../install.sh)。正式版经 `releases/latest` 安装，RC 验收时该地址仍指向上一正式版，Server 显式指定 RC。在伪终端用 `curl | sudo -n bash` 验证密码隐藏、终端恢复、确认不一致、无终端拒绝、断点重跑、登录和控制台内嵌版本。Agent 按指定版本安装，检查断线 Hook、服务启用、首次心跳、普通重跑和 Token 轮换后的新心跳。
 
 仅在一次性容器内将 `github.com` 解析到 `127.0.0.1`，由容器 CA 签发域名证书。Nginx 在回环地址提供候选包和同一 Artifact 的摘要。验收先用 curl 核对 HTTPS 连接地址和摘要文件，保留脚本自身的 TLS、摘要和包元数据校验。
 
