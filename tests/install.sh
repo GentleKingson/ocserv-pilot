@@ -30,6 +30,8 @@ done
         [[ $* == "install -y --no-remove ./$deb" ]] || return 1
         [[ $(umask) == 0077 && $(stat -c %a .) == 711 ]] || return 1
         [[ $(stat -c %a "$deb") == 644 && $(stat -c %a SHA256SUMS) == 600 ]] || return 1
+        echo 'dpkg output'
+        echo 'needrestart output' >&2
         pwd >"$work/$pkg.dir"
     }
     for pkg in ocservpilot-server ocservpilot-agent; do
@@ -43,9 +45,22 @@ Description: Installer regression test
 EOF
         dpkg-deb --root-owner-group --build "$work/package" "$work/$deb"
         (cd "$work" && sha256sum "$deb" >SHA256SUMS)
-        install_deb
+        TERM=xterm install_deb "$work" >"$work/out" 2>"$work/progress"
+        logs=("$work/$pkg-install."*)
+        [[ ${#logs[@]} == 1 && $(stat -c %a "${logs[0]}") == 600 ]]
+        grep -q 'dpkg output' "${logs[0]}"
+        grep -q 'needrestart output' "${logs[0]}"
+        [[ ! -s $work/out && $(<"$work/progress") == *"${logs[0]}"* ]]
+        if grep -Eq $'dpkg output|needrestart output|\033' "$work/progress"; then exit 1; fi
         [[ -s $work/$pkg.dir && ! -e $(<"$work/$pkg.dir") ]]
     done
+
+    # APT 失败时保留诊断信息，终端不回显软件源凭据。
+    apt-get() { echo 'E: Failed to fetch https://user:private@example.org/pkg' >&2; return 100; }
+    if install_deb "$work" >"$work/error" 2>&1; then exit 1; fi
+    error=$(<"$work/error")
+    [[ $error == *'退出码 100'*网络*日志*"$work/$pkg-install."* && $error != *private* ]]
+    [[ ! -e $(<"$work/$pkg.dir") ]]
 )
 
 # 首装、普通重跑、显式轮换及错节点保护使用同一份真实配置。

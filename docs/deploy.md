@@ -13,6 +13,10 @@ curl -fsSL https://raw.githubusercontent.com/GentleKingson/ocserv-pilot/main/ins
 
 默认取最新稳定 Release，在 `server` 后追加 `--version X.Y.Z` 可指定已发布版本。脚本按 dpkg 架构下载 DEB，核对该版本的 SHA256SUMS、角色、版本和架构，再交给 apt 安装。Server 首装以服务账户初始化管理员，启用并启动服务。随后[配置 HTTPS 反向代理](#配置-https-反向代理)，指向默认的 `127.0.0.1:8080`。若密码输入失败或安装在 DEB 配置完成后中断，用相同版本重跑原命令。脚本通过 `runuser` 让服务账户直接读写终端。已有数据库时用 `doctor server` 检查管理员，已设置的密码会保留。
 
+安装进度写入标准错误，结果写入标准输出。重定向的输出使用纯文本，终端下可设置 `NO_COLOR=1` 关闭颜色。Agent 可无终端执行，Server 首次设置密码仍需交互终端。
+
+安装新包时，脚本将摘要校验结果和 APT、dpkg、needrestart 输出写入 `/var/log/ocservpilot-<角色>-install.XXXXXX`（随机后缀，root 所有，权限 `0600`）。密码交互和 Agent 配置不写入该日志。APT 失败时按提示查看对应日志，分享前请去除软件源凭据等敏感信息。
+
 ### 安装候选版
 
 默认安装只跟随 GitHub 的最新正式版。真机验收时显式指定已发布的 RC，脚本和安装包使用同一个标签。例如：
