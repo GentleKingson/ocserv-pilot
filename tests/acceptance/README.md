@@ -1,12 +1,26 @@
 # OcservPilot DEB 验收
 
-在 [Actions](https://github.com/GentleKingson/ocserv-pilot/actions/workflows/acceptance.yml) 选择 **Run workflow**，填写候选版本 `X.Y.Z`。手动运行只验收，即使选择 Tag 也不会发布。推送正式标签 `vX.Y.Z` 会运行同一套流程，通过后自动发布。
+在 [Actions](https://github.com/GentleKingson/ocserv-pilot/actions/workflows/acceptance.yml) 选择 **Run workflow**，填写 `X.Y.Z` 或 `X.Y.Z-rc.N`。手动运行只验收，即使选择 Tag 也不会发布。
+
+## 候选版发布与真机验收
+
+1. 在待验收提交上打标签，例如 `git tag v0.1.2-rc.1 <提交SHA>`，然后 `git push origin refs/tags/v0.1.2-rc.1`。编号 N 为无前导零的正整数。八项验收通过后自动创建 GitHub Pre-release，Latest 仍指向正式版。
+2. 用[指定 RC 的安装命令](../../docs/deploy.md#安装候选版)在目标真机验收。检查管理员密码隐藏、输错确认后同版本重跑、登录、节点接入和心跳。修复后递增 RC 编号重新验收，保留原标签。
+3. **推送正式标签即确认真机验收通过。** 核对通过验收的 RC，在其原提交上打正式标签。即使 main 已前进，也使用 RC 对应的提交。
+
+   ```sh
+   git fetch origin tag v0.1.2-rc.1
+   git tag v0.1.2 'v0.1.2-rc.1^{commit}'
+   git push origin refs/tags/v0.1.2
+   ```
+
+正式标签重新构建正式版本号的 DEB 并执行完整验收。发布前校验同一 `X.Y.Z` 下至少有一个已发布的 Pre-release，其 RC 标签解析到同一提交。草稿、仅有标签或提交不同都会阻止发布。正式 Release 成为 Latest。两类发布均使用 GitHub 自动生成的更新日志，比较起点为上一正式版。
 
 ## 三阶段
 
 1. **build** 运行 [一键安装脚本回归](../install.sh) 和 Go 回归，确定上一正式 Release 和 ocserv 版本。首次无正式版时只接受 `0.1.0`，后续版本必须递增，草稿与预发布不作基线。[打包脚本](../../deploy/package.sh) 生成双架构 Server、Agent 四个 DEB 和 `SHA256SUMS`，作为同一份 Artifact 保留 30 天。
 2. **acceptance** 按构建输出的 Artifact ID 下载并核对四个包的摘要。Debian 12/13、Ubuntu 22.04/24.04 分别使用原生 amd64 和 arm64 GitHub Hosted Runner，八项并行。每项用 rootful Podman 从[固定多架构索引摘要](images)构建本地镜像，校验 ocserv 和所需旧版 DEB，在一次性容器内依次验收手动部署和一键安装。
-3. **release** 仅正式标签推送且八项全部成功时执行。只有此任务有仓库写权限。复核标签提交和同一 Artifact 的摘要后，发布四个 DEB 和摘要文件。
+3. **release** 仅 RC 或正式标签推送且八项全部成功时执行。只有此任务有仓库写权限。复核标签提交和同一 Artifact 的摘要后，发布四个 DEB 和摘要文件。
 
 失败时在对应矩阵任务查看阶段、异常类型和行号。其余环境继续执行。修复临时环境问题后使用 **Re-run failed jobs**。变更代码或需要重新构建时发起新的验收。禁止上传容器镜像、原始日志、密码或 Token。
 
@@ -18,7 +32,7 @@
 - 运行 `doctor server` 检查中心。无连接时确认 `doctor agent` 通过 HTTPS 认证并跳过 TUN 检查，有连接时要求身份字段与 TUN 计数可读。
 - 独立比对已安装的 sudoers、Hook 与当前提交的模板指令。以节点账户实测 users、status、bans 采集和两次 sudo 拒绝。按 sudo PID 核对三次采集均无成功或 PAM 会话日志，并要求同账户拒绝对照可见。journal 不可读、格式异常或缺少对照均阻断验收。
 
-清除两端后运行当前提交的 [install.sh](../../install.sh)。Server 经 `releases/latest` 选择候选版本，在伪终端初始化管理员并验证登录。Agent 按指定版本安装，检查断线 Hook、服务启用、首次心跳、普通重跑和 Token 轮换后的新心跳。
+清除两端后运行当前提交的 [install.sh](../../install.sh)。正式版经 `releases/latest` 安装，RC 验收时该地址仍指向上一正式版，Server 显式指定 RC。在伪终端验证密码不一致、重跑、登录和控制台内嵌版本。Agent 按指定版本安装，检查断线 Hook、服务启用、首次心跳、普通重跑和 Token 轮换后的新心跳。
 
 仅在一次性容器内将 `github.com` 解析到 `127.0.0.1`，由容器 CA 签发域名证书。Nginx 在回环地址提供候选包和同一 Artifact 的摘要。验收先用 curl 核对 HTTPS 连接地址和摘要文件，保留脚本自身的 TLS、摘要和包元数据校验。
 

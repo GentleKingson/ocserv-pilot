@@ -34,7 +34,9 @@ server {
 }
 EOF
 # Only the disposable guest resolves github.com to this loopback listener.
-read -r _ current <versions
+read -r baseline current <versions
+latest=$current
+if [[ $current == *-rc.* ]]; then latest=$baseline; fi
 release=/GentleKingson/ocserv-pilot/releases
 dir=/var/www/pilot$release/download/v$current
 install -d -m755 "$dir"
@@ -51,8 +53,8 @@ server {
     ssl_certificate_key /root/github.key;
     root /var/www/pilot;
     access_log off;
-    location = $release/latest { return 302 $release/tag/v$current; }
-    location = $release/tag/v$current { return 200 'v$current'; }
+    location = $release/latest { return 302 $release/tag/v$latest; }
+    location = $release/tag/v$latest { return 200 'v$latest'; }
 }
 EOF
 systemctl restart nginx

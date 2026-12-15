@@ -35,7 +35,7 @@ check_deb() {
 }
 for pkg in ocservpilot-{agent,server}; do
     for arch in amd64 arm64; do
-        check_deb "dist/${pkg}_${CURRENT}_$arch.deb" "$pkg" "$CURRENT" "$arch"
+        check_deb "dist/${pkg}_${CURRENT}_$arch.deb" "$pkg" "${CURRENT/-rc./~rc.}" "$arch"
     done
     cp "dist/${pkg}_${CURRENT}_$ARCH.deb" "$work/"
 done

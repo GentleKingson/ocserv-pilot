@@ -5,6 +5,19 @@ source ./install.sh
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 
+# 发布文件使用标签版本，dpkg 用波浪号将候选版排在正式版之前。
+version=1.2.3-rc.2
+resolve_version
+[[ $version == 1.2.3-rc.2 && $deb_version == 1.2.3~rc.2 ]]
+dpkg --compare-versions "$deb_version" lt '1.2.3~rc.10'
+version=1.2.3
+resolve_version
+[[ $deb_version == 1.2.3 ]]
+dpkg --compare-versions '1.2.3~rc.10' lt "$deb_version"
+for version in 1.2.3-rc.0 1.2.3-rc.01 1.2.3~rc.1; do
+    if (resolve_version) 2>/dev/null; then exit 1; fi
+done
+
 # 首装、普通重跑、显式轮换及错节点保护使用同一份真实配置。
 config=$work/agent.json
 cp deploy/config/agent.json "$config"

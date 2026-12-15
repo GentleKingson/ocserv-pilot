@@ -13,6 +13,16 @@ curl -fsSL https://raw.githubusercontent.com/GentleKingson/ocserv-pilot/main/ins
 
 默认取最新稳定 Release，在 `server` 后追加 `--version X.Y.Z` 可指定已发布版本。脚本按 dpkg 架构下载 DEB，核对该版本的 SHA256SUMS、角色、版本和架构，再交给 apt 安装。Server 首装以服务账户初始化管理员，启用并启动服务。随后[配置 HTTPS 反向代理](#配置-https-反向代理)，指向默认的 `127.0.0.1:8080`。若密码输入失败或安装在 DEB 配置完成后中断，用相同版本重跑原命令。脚本通过 `runuser` 让服务账户直接读写终端。已有数据库时用 `doctor server` 检查管理员，已设置的密码会保留。
 
+### 安装候选版
+
+默认安装只跟随 GitHub 的最新正式版。真机验收时显式指定已发布的 RC，脚本和安装包使用同一个标签。例如：
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/GentleKingson/ocserv-pilot/v0.1.2-rc.1/install.sh | sudo bash -s -- server --version 0.1.2-rc.1
+```
+
+`--version` 接受可选的 `v` 前缀。RC 编号从 1 开始，不带前导零。RC 中心生成的 Agent 安装和 Token 更新命令会固定同一个 RC。中断后重跑时保留版本参数。维护者按[候选版发布与真机验收](../tests/acceptance/README.md#候选版发布与真机验收)确认正式发布。
+
 ### 从控制台接入节点
 
 1. 用节点可访问的 HTTPS 地址打开中心。在「节点」添加节点，复制弹窗中的整条命令，到已启用 occtl 的 ocserv 主机执行。交互菜单的 Agent 选项也会指向这里。
@@ -52,7 +62,9 @@ dpkg --print-architecture
 sha256sum --check --ignore-missing SHA256SUMS
 ```
 
-源码打包运行 `sh deploy/package.sh 0.1.1`，在 `dist/` 生成四个 DEB 和摘要。只构建本机架构可在版本后追加 `"$(dpkg --print-architecture)"`。仅支持全新部署或 DEB 升级，不接管旧脚本安装。单独安装 DEB 时创建配置，不自动启用或启动服务。Agent 依赖 sudo 和系统 CA，ocserv 由管理员自行安装。
+候选版可用 `sh deploy/package.sh 0.1.2-rc.1` 打包。文件名保留发布版本，例如 `ocservpilot-server_0.1.2-rc.1_amd64.deb`。用 `dpkg-deb -f 文件名 Version` 查到的包版本是 `0.1.2~rc.1`，dpkg 排序为 `0.1.1 < 0.1.2~rc.1 < 0.1.2~rc.2 < 0.1.2`。从 RC 升级到后续 RC 或正式版均按[停服升级步骤](#先升级-server再升级-agent)操作。
+
+正式版源码打包运行 `sh deploy/package.sh 0.1.1`，在 `dist/` 生成四个 DEB 和摘要。只构建本机架构可在版本后追加 `"$(dpkg --print-architecture)"`。仅支持全新部署或 DEB 升级，不接管旧脚本安装。单独安装 DEB 时创建配置，不自动启用或启动服务。Agent 依赖 sudo 和系统 CA，ocserv 由管理员自行安装。
 
 ## 部署中心
 

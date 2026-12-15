@@ -5,6 +5,17 @@ umask 077
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 die() { echo "$*" >&2; exit 1; }
 
+resolve_version() {
+    local pattern='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?$'
+    if [[ -z $version ]]; then
+        version=$(curl -fsSL --proto '=https' -o /dev/null -w '%{url_effective}' "$repo/releases/latest")
+        version=${version##*/v}
+        [[ $version != *-* ]] || die 'latest 必须指向正式版'
+    fi
+    [[ $version =~ $pattern ]] || die '版本必须为 X.Y.Z 或 X.Y.Z-rc.N'
+    deb_version=${version/-rc./~rc.}
+}
+
 install_deb() (
     local arch file dir url
     arch=$(dpkg --print-architecture)
@@ -17,7 +28,7 @@ install_deb() (
     curl -fsSL --proto '=https' "$url/SHA256SUMS" -o SHA256SUMS
     curl -fsSL --proto '=https' "$url/$file" -o "$file"
     awk -v f="$file" 'NF == 2 && $2 == f {print $1 "  " f}' SHA256SUMS | sha256sum -c -
-    [[ $(dpkg-deb -f "$file" Package) == "$pkg" && $(dpkg-deb -f "$file" Version) == "$version" &&
+    [[ $(dpkg-deb -f "$file" Package) == "$pkg" && $(dpkg-deb -f "$file" Version) == "$deb_version" &&
        $(dpkg-deb -f "$file" Architecture) == "$arch" ]] || die 'DEB 元数据不匹配'
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-remove "./$file" </dev/null
 )
@@ -101,7 +112,7 @@ server_initialized() {
 }
 
 main() {
-    local role version='' server='' node='' mode='' secret='' pkg config state installed='' occtl
+    local role deb_version version='' server='' node='' mode='' secret='' pkg config state installed='' occtl
     local template pending initialize=''
     local repo=https://github.com/GentleKingson/ocserv-pilot
     if (( $# == 0 )); then
@@ -115,11 +126,11 @@ main() {
     fi
     role=$1
     shift
-    [[ $role == server || $role == agent ]] || die '用法：install.sh server|agent [--version X.Y.Z]'
+    [[ $role == server || $role == agent ]] || die '用法：install.sh server|agent [--version X.Y.Z[-rc.N]]'
     while (( $# )); do
         (( $# >= 2 )) && [[ -n $2 ]] || die '缺少参数值'
         case $1 in
-            --version) version=${2#v} ;;
+            --version) version=${2#v}; [[ -n $version ]] || die '版本不能为空' ;;
             --server) server=${2%/} ;;
             --node-id) node=$2 ;;
             --token|--update-token)
@@ -141,11 +152,7 @@ main() {
     fi
     (( EUID == 0 )) || die '请使用 sudo 或 root 运行'
     [[ -d /run/systemd/system ]] || die '需要 systemd'
-    if [[ -z $version ]]; then
-        version=$(curl -fsSL --proto '=https' -o /dev/null -w '%{url_effective}' "$repo/releases/latest")
-        version=${version##*/v}
-    fi
-    [[ $version =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || die '版本必须为 X.Y.Z'
+    resolve_version
     pkg=ocservpilot-$role
     config=/etc/ocservpilot/$role.json
     template=/usr/share/$pkg/$role.json
@@ -155,7 +162,7 @@ main() {
         state=''
     }
     if [[ -n $state ]]; then
-        [[ $state == "installed $version" ]] || die "已有 $pkg ($state)，请按部署手册手动升级或修复"
+        [[ $state == "installed $deb_version" ]] || die "已有 $pkg ($state)，请按部署手册手动升级或修复"
         installed=yes
     elif [[ -e $config || -L $config || -e /var/lib/ocservpilot/$role ]]; then
         die '检测到已有配置或数据，请按部署手册手动安装'

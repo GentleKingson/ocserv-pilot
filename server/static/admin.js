@@ -388,7 +388,7 @@ function showToken(text, action) {
   const version = token.dataset.version;
   const origin = location.origin;
   // 参数通过标准输入交给 Bash，避免 sudo 记录 Token。
-  if (match && /^\d+\.\d+\.\d+$/.test(version) && /^https:\/\/[a-zA-Z0-9.\-:\[\]_]+$/.test(origin)) {
+  if (match && /^\d+\.\d+\.\d+(-rc\.[1-9]\d*)?$/.test(version) && /^https:\/\/[a-zA-Z0-9.\-:\[\]_]+$/.test(origin)) {
     const flag = action === "rotate" ? "--update-token" : "--token";
     const url = `https://raw.githubusercontent.com/GentleKingson/ocserv-pilot/v${version}/install.sh`;
     command.textContent = `{ printf '%s\\n' 'set -- agent --version ${version} --server "${origin}" --node-id ${match[1]} ${flag} ${match[2]}'; curl -fsSL ${url} || echo 'exit 1'; } | sudo bash`;

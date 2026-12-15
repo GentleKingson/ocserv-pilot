@@ -53,7 +53,7 @@ curl -fsSL https://raw.githubusercontent.com/GentleKingson/ocserv-pilot/main/ins
 
 按[部署手册](docs/deploy.md#配置-https-反向代理)配置 HTTPS。登录后在「节点」添加节点，复制 Agent 命令到运行 ocserv 的主机执行。轮换 Token 后复制新的更新命令。命令含明文凭据，请保护剪贴板和终端历史。服务启动后在「节点」确认心跳。
 
-从 v0.1.1 起，Server 发布包支持生成 Agent 安装和 Token 更新命令。已有 v0.1.0 实例请按[升级步骤](docs/deploy.md#先升级-server再升级-agent)先升级 Server，再升级 Agent。[一键安装说明](docs/deploy.md#一键安装)包含 CLI、指定版本、Hook 备份和重复执行规则。
+默认安装最新正式版，真机验收可[指定 RC](docs/deploy.md#安装候选版)。从 v0.1.1 起，Server 发布包支持生成 Agent 安装和 Token 更新命令。已有 v0.1.0 实例请按[升级步骤](docs/deploy.md#先升级-server再升级-agent)先升级 Server，再升级 Agent。[一键安装说明](docs/deploy.md#一键安装)包含 CLI、指定版本、Hook 备份和重复执行规则。
 
 ## 手动安装
 

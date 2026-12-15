@@ -118,8 +118,8 @@ def login():
     return csrf(page)
 
 
-def installed(pkg):
-    return run("dpkg-query", "-W", "-f=${Version}", pkg)
+def installed(pkg, version):
+    return run("dpkg-query", "-W", "-f=${Version}", pkg) == version.replace("-rc.", "~rc.")
 
 
 def install_cmd(pkg, version, reinstall=False):
@@ -146,7 +146,7 @@ def install(old, current):
     stage("install")
     for pkg in (AGENT, SERVER):
         run(*install_cmd(pkg, old))
-        assert installed(pkg) == old and state(pkg, "ActiveState") == "inactive"
+        assert installed(pkg, old) and state(pkg, "ActiveState") == "inactive"
         assert state(pkg, "UnitFileState") == "disabled"
         assert os.path.realpath(BIN) == (AGENT_BIN if pkg == AGENT else SERVER_BIN)
     service("enable", SERVER)
@@ -169,7 +169,7 @@ def install(old, current):
     for pkg in (SERVER, AGENT):
         pid = state(pkg, "MainPID")
         rejected(install_cmd(pkg, current, old == current), "systemctl stop " + pkg)
-        assert pid != "0" and state(pkg, "MainPID") == pid and installed(pkg) == old
+        assert pid != "0" and state(pkg, "MainPID") == pid and installed(pkg, old)
 
 
 def snapshot():
@@ -234,7 +234,7 @@ def lifecycle(action, current):
         assert not os.path.lexists(BIN) and SPOOL.exists() and snapshot() == before
     for pkg in (SERVER, AGENT):
         run(*install_cmd(pkg, current, action == "same-version"))
-        assert installed(pkg) == current and state(pkg, "ActiveState") == "inactive"
+        assert installed(pkg, current) and state(pkg, "ActiveState") == "inactive"
         enabled = pkg == SERVER and action != "reinstall"
         assert state(pkg, "UnitFileState") == ("enabled" if enabled else "disabled")
         if pkg == SERVER:
@@ -592,18 +592,21 @@ def purge():
 def installer(current):
     stage("install-server")
     # Keep the script on stdin and give /dev/tty a separate controlling terminal.
-    command = ["script", "-qe", "-E", "never", "-c", "bash -s -- server <install.sh", "/dev/null"]
+    options = f" --version {current}" if "-rc." in current else ""
+    command = ["script", "-qe", "-E", "never", "-c", f"bash -s -- server{options} <install.sh", "/dev/null"]
     password = Path("password").read_text()
     failed = sp.run(command, input=password + "wrong\n", capture_output=True, text=True, timeout=180)
     assert failed.returncode != 0 and "两次密码不一致" in failed.stdout
     assert password.strip() not in failed.stdout and not sql("server", "SELECT id FROM admins")
-    assert installed(SERVER) == current and state(SERVER, "ActiveState") == "inactive"
+    assert installed(SERVER, current) and state(SERVER, "ActiveState") == "inactive"
     output = run(*command, data=password * 2, timeout=180)
     assert "管理员新密码" in output and "再次输入" in output and password.strip() not in output
     pid = state(SERVER, "MainPID")
     run("bash", "-s", "--", "server", "--version", current, data=Path("install.sh").read_text())
     assert state(SERVER, "MainPID") == pid
     token = node_token({"csrf": login(), "action": "create", "name": "pilot"})
+
+    assert f'data-version="{current}"' in request("/nodes")
 
     def agent(flag, secret):
         args = f"set -- agent --version {current} --server {BASE} --node-id 1 {flag} {secret}\n"
@@ -616,7 +619,7 @@ def installer(current):
     agent("--token", token)
     assert CONF.read_text() == original + "\ndisconnect-script = /etc/ocservpilot/disconnect-hook\n"
     for pkg in (SERVER, AGENT):
-        assert installed(pkg) == current and state(pkg, "UnitFileState") == "enabled"
+        assert installed(pkg, current) and state(pkg, "UnitFileState") == "enabled"
         assert state(pkg, "ActiveState") == "active"
     heartbeat = "SELECT last_heartbeat FROM nodes WHERE id=1 AND last_heartbeat IS NOT NULL"
     wait(lambda: sql("server", heartbeat))

@@ -3,9 +3,8 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 候选版本 X.Y.Z（须高于上一正式版）
+        description: 验收版本 X.Y.Z 或 X.Y.Z-rc.N（须高于上一正式版）
         required: true
-        default: '0.1.1'
         type: string
   push:
     tags: ['v*']
@@ -32,14 +31,15 @@ jobs:
         run: |
           version=$INPUT_VERSION
           if [[ $GITHUB_EVENT_NAME == push ]]; then version=${GITHUB_REF_NAME#v}; fi
-          pattern='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
-          [[ $version =~ $pattern ]] || { echo '版本必须为 X.Y.Z，正式标签须为 vX.Y.Z'; exit 1; }
+          stable='(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)'
+          [[ $version =~ ^$stable(-rc\.[1-9][0-9]*)?$ ]] ||
+            { echo '版本必须为 X.Y.Z 或 X.Y.Z-rc.N，推送标签须带 v 前缀'; exit 1; }
           previous=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | select(.draft or .prerelease | not) | .tag_name' | sed -n '1p')
           baseline=${previous#v}
           if [[ -z $previous && $version == 0.1.0 ]]; then
             baseline=$version
           else
-            [[ $previous == v* && $baseline =~ $pattern ]] && dpkg --compare-versions "$baseline" lt "$version" ||
+            [[ $previous =~ ^v$stable$ ]] && dpkg --compare-versions "$baseline" lt "${version/-rc./~rc.}" ||
               { echo '缺少上一正式版或版本未递增'; exit 1; }
           fi
           ocserv=$(gh api repos/GentleKingson/ocserv-pkg/releases/latest --jq .tag_name)
@@ -110,6 +110,23 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           [[ $(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF" --jq .sha) == "$GITHUB_SHA" ]]
-          packages=(ocservpilot-{agent,server}_"${GITHUB_REF_NAME#v}"_{amd64,arm64}.deb)
+          version=${GITHUB_REF_NAME#v}
+          packages=(ocservpilot-{agent,server}_"$version"_{amd64,arm64}.deb)
           sha256sum "${packages[@]}" | diff - SHA256SUMS
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes "${packages[@]}" SHA256SUMS
+          if [[ $version == *-rc.* ]]; then
+            flags=(--prerelease --latest=false)
+          else
+            # 维护者真机验收后，在已发布 RC 的原提交上打正式标签。
+            candidates=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+              --jq '.[] | select(.prerelease and (.draft | not)) | .tag_name')
+            sha=''
+            while read -r tag; do
+              [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+-rc\.[1-9][0-9]*$ && ${tag%-rc.*} == "$GITHUB_REF_NAME" ]] || continue
+              sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$tag" --jq .sha)
+              if [[ $sha == "$GITHUB_SHA" ]]; then break; fi
+            done <<< "$candidates"
+            [[ $sha == "$GITHUB_SHA" ]] || { echo '正式标签须与同版本已发布 RC 指向同一提交'; exit 1; }
+            flags=(--latest)
+          fi
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --generate-notes --notes-start-tag "v${{ needs.build.outputs.baseline }}" "${flags[@]}" "${packages[@]}" SHA256SUMS

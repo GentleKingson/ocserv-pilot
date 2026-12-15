@@ -2,9 +2,11 @@
 set -eu
 umask 022
 cd "$(dirname "$0")/.."
-version=${1:?用法: sh deploy/package.sh X.Y.Z [amd64 arm64]}
+version=${1:?用法: sh deploy/package.sh X.Y.Z[-rc.N] [amd64 arm64]}
 shift
-printf '%s\n' "$version" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' || exit 1
+case $version in *[!0-9.rc-]*) exit 1 ;; esac
+printf '%s\n' "$version" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?$' || exit 1
+deb_version=$(printf '%s' "$version" | sed 's/-rc\./~rc./')
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 mkdir -p dist
@@ -18,7 +20,7 @@ for arch do
         install -d "$root/DEBIAN" "$root/usr/share/doc/$pkg"
         cat >"$root/DEBIAN/control" <<CONTROL
 Package: $pkg
-Version: $version
+Version: $deb_version
 Architecture: $arch
 Maintainer: OcservPilot <GentleKingson@users.noreply.github.com>
 Description: OcservPilot $role for monitoring ocserv nodes
