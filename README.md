@@ -45,13 +45,15 @@ v0.1.0 已通过 [ocserv-pkg](https://github.com/GentleKingson/ocserv-pkg) 构�
 
 ## 快速开始
 
-在中心主机运行以下命令，选择 Server 并按提示设置管理员密码。脚本从最新稳定 Release 下载并校验 DEB，启动服务并设置开机自启。
+将域名解析到中心主机，开放 TCP 80、443。运行以下命令，选择 Server，按提示输入域名并设置管理员密码。默认安装或复用 Caddy 提供 HTTPS，Server 仍只监听回环地址。脚本从最新稳定 Release 下载并校验 DEB，启动服务并设置开机自启。
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/GentleKingson/ocserv-pilot/main/install.sh | sudo bash
 ```
 
-按[部署手册](docs/deploy.md#配置-https-反向代理)配置 HTTPS。登录后在「节点」添加节点，复制 Agent 命令到运行 ocserv 的主机执行。轮换 Token 后复制新的更新命令。命令含明文凭据，请保护剪贴板和终端历史。服务启动后在「节点」确认心跳。
+可在命令末尾追加 `-s -- server --domain pilot.example.com` 指定域名。自管代理时在菜单选否，或追加 `-s -- server --skip-caddy`，再按[部署手册](docs/deploy.md#配置-https-反向代理)配置 HTTPS。
+
+证书签发后访问中心 HTTPS 地址。登录后在「节点」添加节点，复制 Agent 命令到运行 ocserv 的主机执行。轮换 Token 后复制新的更新命令。命令含明文凭据，请保护剪贴板和终端历史。服务启动后在「节点」确认心跳。
 
 默认安装最新正式版，真机验收可[指定 RC](docs/deploy.md#安装候选版)。从 v0.1.1 起，Server 发布包支持生成 Agent 安装和 Token 更新命令。已有 v0.1.0 实例请按[升级步骤](docs/deploy.md#先升级-server再升级-agent)先升级 Server，再升级 Agent。[一键安装说明](docs/deploy.md#一键安装)包含 CLI、指定版本、Hook 备份和重复执行规则。
 

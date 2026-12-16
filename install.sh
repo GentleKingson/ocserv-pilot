@@ -158,7 +158,112 @@ start_service() {
         die "$unit 启动失败，请运行 systemctl status $unit --no-pager 和 journalctl -u $unit -b --no-pager"
 }
 
+configure_caddy() (
+    local pkg=caddy install_log unit start reload binary file dir backup='' candidate site target
+    target=$(python3 -I - "$config" <<'PY'
+import ipaddress, json, sys
+with open(sys.argv[1]) as f:
+    listen = json.load(f).get("listen") or "127.0.0.1:8080"
+host, port = listen.rsplit(":", 1)
+ip = ipaddress.ip_address(host.strip("[]"))
+if not ip.is_loopback or not port.isdecimal() or not 0 < int(port) <= 65535:
+    sys.exit("Server 需要回环监听地址和有效端口")
+print(f"[{ip}]:{int(port)}" if ip.version == 6 else f"{ip}:{int(port)}")
+PY
+    ) || die '无法读取 Server 监听地址'
+    if systemctl is-active --quiet caddy-api; then
+        die '检测到运行中的 caddy-api，请使用 --skip-caddy 并手动配置'
+    fi
+    unit=$(systemctl show caddy -p LoadState --value) || [[ $unit == not-found ]] || die '无法检查 caddy.service'
+    if [[ $unit == not-found ]]; then
+        if command -v caddy >/dev/null || [[ -e /usr/local/bin/caddy || -e /etc/caddy || -e /var/lib/caddy ]] ||
+           dpkg-query -W caddy &>/dev/null || pgrep -x caddy >/dev/null; then
+            die '发现已有 Caddy，但缺少 caddy.service，请手动配置或使用 --skip-caddy'
+        fi
+        install_log=$(mktemp /var/log/caddy-install.XXXXXX)
+        status 安装 "正在安装 Caddy，日志：$install_log" >&2
+        LC_ALL=C DEBIAN_FRONTEND=noninteractive apt-get install -y --no-remove --no-upgrade caddy </dev/null >>"$install_log" 2>&1 ||
+            apt_failure "$?"
+    else
+        [[ $unit == loaded ]] || die '无法复用 caddy.service，请检查服务状态'
+        status 配置 '复用已有 Caddy' >&2
+    fi
+
+    start=$(systemctl show caddy -p ExecStart --value)
+    reload=$(systemctl show caddy -p ExecReload --value)
+    local path_re='path=([^ ;]+)' config_re='--config[= ](/[^ ;]+)'
+    [[ $start =~ $path_re ]] || die '无法识别 Caddy 可执行文件'
+    binary=${BASH_REMATCH[1]}
+    [[ $start =~ $config_re ]] || die '无法识别 Caddyfile，请手动配置'
+    file=${BASH_REMATCH[1]}
+    [[ $reload =~ $config_re && ${BASH_REMATCH[1]} == "$file" && $start != *--resume* &&
+       ( $file == */Caddyfile* || $file == *.caddyfile || $start == *'--adapter caddyfile'* ) &&
+       -f $file && ! -L $file && -x $binary ]] ||
+        die '需要使用同一普通 Caddyfile 启动和重载的服务，请手动配置或使用 --skip-caddy'
+
+    site="# OcservPilot
+$domain {
+    request_body {
+        max_size 4194304
+    }
+    reverse_proxy $target
+}"
+    if ! grep -Fxq '# OcservPilot' "$file"; then
+        # 通过 Caddy 展开 import，避免接管已有站点。
+        "$binary" adapt --adapter caddyfile --config "$file" | python3 -I -c '
+import json, sys
+def check(obj):
+    if isinstance(obj, dict):
+        hosts = obj.get("host")
+        if isinstance(hosts, list) and any(isinstance(h, str) and h.lower() in names for h in hosts):
+            sys.exit("域名已由其他站点使用")
+        for value in obj.values():
+            check(value)
+    elif isinstance(obj, list):
+        for value in obj:
+            check(value)
+names = {sys.argv[1], "*." + sys.argv[1].split(".", 1)[1]}
+check(json.load(sys.stdin))
+' "$domain" || die '无法安全添加站点，请检查现有 Caddy 配置'
+        dir=${file%/*}
+        backup=$(mktemp "$dir/.ocservpilot-backup.XXXXXX") || die '无法创建备份'
+        cp -a -- "$file" "$backup" || die '备份 Caddyfile 失败'
+        status 备份 "$backup" >&2
+        candidate=$(mktemp "$dir/.ocservpilot-new.XXXXXX") || die '无法创建配置副本'
+        trap 'rm -f -- "$candidate"' EXIT
+        cp -a -- "$backup" "$candidate" || die '无法创建配置副本'
+        printf '\n%s\n' "$site" >>"$candidate" || die '无法写入配置副本'
+        "$binary" validate --adapter caddyfile --config "$candidate" >&2 || die 'Caddy 校验失败，原配置未修改'
+        cmp -s "$file" "$backup" || die 'Caddyfile 已变化，请重试'
+        mv -f -- "$candidate" "$file" || die '无法替换 Caddyfile'
+    else
+        [[ $(grep -Fx -A6 '# OcservPilot' "$file") == "$site" ]] || die '已有 OcservPilot 站点与目标不一致，请手动检查'
+        "$binary" validate --adapter caddyfile --config "$file" >&2 || die '已有 Caddy 配置校验失败'
+    fi
+    if systemctl is-active --quiet caddy; then
+        systemctl reload caddy && return 0
+    else
+        systemctl enable --now caddy && return 0
+    fi
+    if [[ -n $backup ]]; then
+        cp -a -- "$backup" "$candidate" && mv -f -- "$candidate" "$file" ||
+            die "恢复失败，请从 $backup 手动恢复"
+        status 恢复 '已还原 Caddyfile' >&2
+    fi
+    die 'Caddy 启动或重载失败，请检查 journalctl -u caddy，修复后重跑'
+)
+
+server_access() {
+    if [[ -n $skip_caddy ]]; then
+        status 提示 '已跳过 Caddy，请按 docs/deploy.md 配置 HTTPS 反向代理到 Server 回环地址'
+    else
+        configure_caddy
+        status 成功 "Caddy 已配置，请等待证书签发后访问 https://$domain"
+    fi
+}
+
 main() {
+    local domain='' skip_caddy='' answer
     local role deb_version version='' server='' node='' mode='' secret='' pkg config state installed='' occtl
     local template pending initialize='' terminal_ready=''
     local arch PRETTY_NAME
@@ -176,10 +281,19 @@ main() {
     fi
     role=$1
     shift
-    [[ $role == server || $role == agent ]] || die '用法：install.sh server|agent [--version X.Y.Z[-rc.N]]'
+    [[ $role == server || $role == agent ]] || die '用法：install.sh server [--domain 域名 | --skip-caddy] 或 agent [参数]，可指定 --version X.Y.Z[-rc.N]'
     while (( $# )); do
+        if [[ $1 == --skip-caddy ]]; then
+            [[ $role == server && -z $skip_caddy ]] || die '--skip-caddy 仅限 Server 且只能指定一次'
+            skip_caddy=yes
+            shift
+            continue
+        fi
         (( $# >= 2 )) && [[ -n $2 ]] || die '缺少参数值'
         case $1 in
+            --domain)
+                [[ $role == server && -z $domain ]] || die '--domain 仅限 Server 且只能指定一次'
+                domain=$2 ;;
             --version) version=${2#v}; [[ -n $version ]] || die '版本不能为空' ;;
             --server) server=${2%/} ;;
             --node-id) node=$2 ;;
@@ -198,18 +312,31 @@ main() {
         [[ $secret =~ ^[a-zA-Z0-9_-]{42}[AEIMQUYcgkosw048]$ ]] || die '需要有效的 --token 或 --update-token'
         command -v python3 >/dev/null || die '请先安装 python3'
     else
-        [[ -z $server$node$mode ]] || die 'Server 仅支持 --version'
+        [[ -z $server$node$mode ]] || die 'Server 支持 --version、--domain 或 --skip-caddy'
+        [[ -z $domain || -z $skip_caddy ]] || die '--domain 与 --skip-caddy 互斥'
+        if [[ -n $terminal_ready ]]; then
+            read -rp '[选择] 启用 Caddy 自动 HTTPS？[Y/n] ' answer </dev/tty || die '需要交互终端'
+            case ${answer,,} in
+                y|yes|'') ;;
+                n|no) skip_caddy=yes ;;
+                *) die '无效选项' ;;
+            esac
+        fi
+        if [[ -z $skip_caddy ]]; then
+            if [[ -z $domain ]]; then
+                read -rp '[配置] 中心域名（如 pilot.example.com）：' domain </dev/tty || die '请指定 --domain 或 --skip-caddy'
+                terminal_ready=yes
+            fi
+            local label='[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?'
+            [[ ${#domain} -le 253 && $domain =~ ^($label[.])+[a-zA-Z]{2,63}$ ]] || die '请输入有效域名，不含协议、端口或路径'
+            domain=${domain,,}
+            command -v python3 >/dev/null || die '自动配置 Caddy 需要 python3'
+        fi
     fi
     (( EUID == 0 )) || die '请使用 sudo 或 root 运行'
     [[ -d /run/systemd/system ]] || die '需要 systemd'
     printf 'OcservPilot  |  %s\n' "${role^}" >&2
     status 检查 '正在确认版本和运行环境' >&2
-    resolve_version
-    arch=$(dpkg --print-architecture)
-    if [[ -r /etc/os-release ]]; then
-        . /etc/os-release
-    fi
-    printf '  v%s  ·  %s  ·  %s  ·  systemd\n' "$version" "${PRETTY_NAME:-Linux}" "$arch" >&2
     pkg=ocservpilot-$role
     config=/etc/ocservpilot/$role.json
     template=/usr/share/$pkg/$role.json
@@ -218,6 +345,16 @@ main() {
         [[ $? == 1 ]] || die '读取 DEB 状态失败'
         state=''
     }
+    if [[ $role == server && -z $version && $state == installed\ * ]]; then
+        version=${state#installed }
+        version=${version/\~rc./-rc.}
+    fi
+    resolve_version
+    arch=$(dpkg --print-architecture)
+    if [[ -r /etc/os-release ]]; then
+        . /etc/os-release
+    fi
+    printf '  v%s  ·  %s  ·  %s  ·  systemd\n' "$version" "${PRETTY_NAME:-Linux}" "$arch" >&2
     if [[ -n $state ]]; then
         [[ $state == "installed $deb_version" ]] || die "已有 $pkg ($state)，请按部署手册手动升级或修复"
         installed=yes
@@ -241,7 +378,11 @@ main() {
         [[ -x $occtl ]] || occtl=/usr/sbin/occtl
         "$occtl" --json show users >/dev/null || die '请检查 ocserv 和 use-occtl'
     elif [[ -n $installed ]] && server_initialized; then
-        if [[ ! -d $pending ]]; then status 完成 'Server 已安装，保留现状'; return; fi
+        if [[ ! -d $pending ]]; then
+            status 完成 'Server 已安装，保留现状'
+            server_access
+            return
+        fi
     else
         command -v runuser >/dev/null || die '初始化管理员需要 runuser'
         # 管道下 sudo 可能让 Bash 在 PTY 后台启动。先读终端，让 sudo 处理
@@ -279,7 +420,7 @@ main() {
     rmdir "$pending"
     if [[ $role == server ]]; then
         status 成功 "Server 已启动（$pkg · v$version）"
-        printf '%s\n' '请按 docs/deploy.md 配置 HTTPS 反向代理到 127.0.0.1:8080'
+        server_access
     else
         status 成功 "Agent 已启动（$pkg · v$version · 节点 $node）"
         printf '%s\n' '请在控制台「节点」查看首次心跳确认上线'

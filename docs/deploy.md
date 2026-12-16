@@ -4,14 +4,22 @@
 
 ## 一键安装
 
-先核对[平台和主机条件](#准备发布包)。两端需要 curl，Agent 安装脚本使用 Python 3 标准库读写 JSON。下列命令任选一条，在带终端的中心主机执行。直接指定 Server 可跳过菜单，首次初始化时按提示回车，再等密码提示出现后输入两次管理员密码。脚本从 `/dev/tty` 读取输入。
+先核对[平台和主机条件](#准备发布包)。两端需要 curl，自动配置 Caddy 和接入 Agent 时使用 Python 3 标准库读写 JSON。下列命令任选一条，在带终端的中心主机执行。直接指定 Server 可跳过菜单，首次初始化时按提示回车，再等密码提示出现后输入两次管理员密码。脚本从 `/dev/tty` 读取输入。
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/GentleKingson/ocserv-pilot/main/install.sh | sudo bash
-curl -fsSL https://raw.githubusercontent.com/GentleKingson/ocserv-pilot/main/install.sh | sudo bash -s -- server
+curl -fsSL https://raw.githubusercontent.com/GentleKingson/ocserv-pilot/main/install.sh | sudo bash -s -- server --domain pilot.example.com
+curl -fsSL https://raw.githubusercontent.com/GentleKingson/ocserv-pilot/main/install.sh | sudo bash -s -- server --skip-caddy
 ```
 
-默认取最新稳定 Release，在 `server` 后追加 `--version X.Y.Z` 可指定已发布版本。脚本按 dpkg 架构下载 DEB，核对该版本的 SHA256SUMS、角色、版本和架构，再交给 apt 安装。Server 首装以服务账户初始化管理员，启用并启动服务。随后[配置 HTTPS 反向代理](#配置-https-反向代理)，指向默认的 `127.0.0.1:8080`。若密码输入失败或安装在 DEB 配置完成后中断，用相同版本重跑原命令。脚本通过 `runuser` 让服务账户直接读写终端。已有数据库时用 `doctor server` 检查管理员，已设置的密码会保留。
+默认取最新稳定 Release，在 `server` 后追加 `--version X.Y.Z` 可指定已发布版本。脚本按 dpkg 架构下载 DEB，核对该版本的 SHA256SUMS、角色、版本和架构，再交给 apt 安装。Server 首装以服务账户初始化管理员，启用并启动服务。默认由 Caddy 转发到 Server 的实际回环地址（默认 `127.0.0.1:8080`）。若密码输入失败或安装在 DEB 配置完成后中断，用相同版本重跑原命令。脚本通过 `runuser` 让服务账户直接读写终端。已有数据库时用 `doctor server` 检查管理员，已设置的密码会保留。
+
+交互菜单默认启用 Caddy。将 `pilot.example.com` 换成解析到本机的域名，确保 TCP 80、443 可用。仅指定 `server` 时会提示输入域名。`--domain` 只接受域名，与 `--skip-caddy` 互斥。选择否或跳过时，脚本不检查、安装或修改任何代理，请自行[配置 HTTPS](#配置-https-反向代理)。独立安装 Server DEB 也需自行配置代理。
+
+- 未检测到 Caddy 时用系统 APT 源安装，日志在 `/var/log/caddy-install.*`。源中没有该包时，先按 Caddy 官方说明安装，再重跑。已有 Caddy 不重装、不升级，保留证书和已有站点。
+- 自动配置要求 `caddy.service` 的启动与重载命令通过 `--config` 指向同一普通 Caddyfile。脚本检查包含 import 的站点，遇到同域名冲突时停止。使用 API、JSON、符号链接或其他无法识别的服务布局时，请跳过并手动配置。
+- 首次添加站点前，在配置同目录备份为 `.ocservpilot-backup.*`。脚本在副本末尾追加站点，校验通过才替换并重载，未运行的服务会启用并启动。启动或重载失败会还原文件。备份可能含凭据，请妥善保管。
+- 已有 Server 可直接运行上面的 `--domain` 命令补配，未指定版本时沿用已安装版本。失败后修复原因再重跑，相同站点不会重复追加。更换域名或监听地址请手动修改已有站点。配置成功后用 `journalctl -u caddy -b` 检查证书签发，再访问输出的 HTTPS 地址。
 
 安装进度写入标准错误，结果写入标准输出。重定向的输出使用纯文本，终端下可设置 `NO_COLOR=1` 关闭颜色。Agent 可无终端执行，Server 首次设置密码仍需交互终端。
 
@@ -22,7 +30,7 @@ curl -fsSL https://raw.githubusercontent.com/GentleKingson/ocserv-pilot/main/ins
 默认安装只跟随 GitHub 的最新正式版。真机验收时显式指定已发布的 RC，脚本和安装包使用同一个标签。例如：
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/GentleKingson/ocserv-pilot/v0.1.2-rc.1/install.sh | sudo bash -s -- server --version 0.1.2-rc.1
+curl -fsSL https://raw.githubusercontent.com/GentleKingson/ocserv-pilot/v0.1.2-rc.1/install.sh | sudo bash -s -- server --version 0.1.2-rc.1 --domain pilot.example.com
 ```
 
 `--version` 接受可选的 `v` 前缀。RC 编号从 1 开始，不带前导零。RC 中心生成的 Agent 安装和 Token 更新命令会固定同一个 RC。中断后重跑时保留版本参数。维护者按[候选版发布与真机验收](../tests/acceptance/README.md#候选版发布与真机验收)确认正式发布。
@@ -38,7 +46,7 @@ curl -fsSL https://raw.githubusercontent.com/GentleKingson/ocserv-pilot/v0.1.2-r
 | 执行情形 | 处理方式 |
 | --- | --- |
 | 首装中断后同版本重跑 | 继续初始化缺失的管理员或填写仍为原始模板的 Agent 配置。脚本在服务启动成功后清除 `/etc/ocservpilot/.<角色>-installing` 目录 |
-| 已完成安装的同版本 Server 或同中心、同节点的 Agent 普通重跑 | 保留配置、密码、Token、Hook 和服务状态 |
+| 已完成安装的同版本 Server 或同中心、同节点的 Agent 普通重跑 | 保留双端配置、密码、Token、Hook 和双端服务状态，Server 按本次选项处理 Caddy |
 | 控制台轮换 Token | 旧值立即失效。复制新命令执行，`--update-token 新值` 单独使用，校验中心和节点后只更新 Token 并重启 Agent，保留数据库和世代。未安装时按首装流程执行 |
 | 中心地址或节点 ID 不符 | 拒绝覆盖 |
 | 已装其他版本或残留数据 | 停止，按[升级与卸载](#升级与卸载)手动处理 |
@@ -99,7 +107,7 @@ sudo -u ocservpilot-server ocpilot admin reset-password
 
 ### 配置 HTTPS 反向代理
 
-在中心主机任选一套配置，将 `pilot.example.com` 换成实际域名。浏览器和 Agent 共用该域名，所有路径原样转发。两套配置均放行最大 4 MiB 的请求体。若前面还有网关，也要放行至少 4 MiB，关闭缓存，并从日志中排除 Authorization、Cookie 和 Set-Cookie。
+一键安装已配置 Caddy 时跳过本节。手动部署时在中心主机任选一套配置，将 `pilot.example.com` 换成实际域名。浏览器和 Agent 共用该域名，所有路径原样转发。两套配置均放行最大 4 MiB 的请求体。若前面还有网关，也要放行至少 4 MiB，关闭缓存，并从日志中排除 Authorization、Cookie 和 Set-Cookie。
 
 #### Caddy
 

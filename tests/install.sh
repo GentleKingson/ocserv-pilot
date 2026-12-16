@@ -104,3 +104,66 @@ echo 'disconnect-script = /opt/local/hook' >>"$conf"
 cp "$conf" "$work/original"
 configure_hook "$conf"
 cmp "$conf" "$work/original"
+
+# 复用自定义路径的服务，保留原站点，校验或重载失败后可重跑。
+(
+    config=deploy/config/server.json
+    domain=pilot.example.org
+    skip_caddy=''
+    conf=$work/Caddyfile
+    echo 'import sites/*' >"$conf"
+    cp "$conf" "$work/before"
+    cat >"$work/caddy" <<'EOF'
+#!/bin/bash
+case $1 in
+    adapt) echo '{"match":[{"host":["other.example.org"]}]}' ;;
+    validate)
+        grep -Fxq '    reverse_proxy 127.0.0.1:8080' "$5" &&
+        [[ ${fail:-} != validate ]] ;;
+    *) exit 1 ;;
+esac
+EOF
+    chmod +x "$work/caddy"
+    systemctl() {
+        case "$1 ${4:-${3:-}}" in
+            'show LoadState') echo loaded ;;
+            'show ExecStart'|'show ExecReload') echo "{ path=$work/caddy ; argv[]=$work/caddy run --config $conf ; }" ;;
+            'is-active caddy') return 0 ;;
+            'reload ')
+                echo reload >>"$work/actions"
+                grep -Fxq "$domain {" "$conf" && [[ $fail != reload ]] ;;
+            *) return 1 ;;
+        esac
+    }
+    domain=other.example.org
+    if configure_caddy 2>"$work/error"; then exit 1; fi
+    grep -q '域名已由其他站点使用' "$work/error"
+    cmp "$conf" "$work/before"
+    domain=pilot.example.org
+    for fail in validate reload; do
+        export fail
+        if configure_caddy 2>"$work/error"; then exit 1; fi
+        cmp "$conf" "$work/before"
+    done
+    [[ $(<"$work/actions") == reload ]]
+    for backup in "$work"/.ocservpilot-backup.*; do cmp "$backup" "$work/before"; done
+    fail=''
+    server_access
+    cp "$conf" "$work/after"
+    server_access
+    cmp "$conf" "$work/after"
+    grep -Fxq 'import sites/*' "$conf"
+    [[ $(grep -Fxc "$domain {" "$conf") == 1 ]]
+    config=$work/server.json
+    echo '{"listen":"[::1]:9090"}' >"$config"
+    if configure_caddy 2>"$work/error"; then exit 1; fi
+    grep -q '与目标不一致' "$work/error"
+    cmp "$conf" "$work/after"
+    skip_caddy=yes
+    configure_caddy() { exit 1; }
+    server_access
+)
+for args in 'server --domain https://bad.org' 'server --domain x.org --skip-caddy' 'agent --skip-caddy'; do
+    if (main $args) 2>"$work/error"; then exit 1; fi
+    grep -Eq '有效域名|互斥|仅限 Server' "$work/error"
+done
