@@ -628,7 +628,7 @@ def installer(current):
     stage("install-server")
     # Exercise sudo with piped stdin and a controlling PTY, as in an SSH session.
     options = f" --version {current}" if "-rc." in current else ""
-    command = f"curl -fsSL https://github.com/install.sh | sudo -n bash -s -- server{options}"
+    command = f"curl -fsSL https://github.com/install.sh | sudo -n bash -s -- server --skip-caddy{options}"
     pending = Path("/etc/ocservpilot/.server-installing")
     failed = password_session(command, installer=True, mismatch=True)
     assert failed.index("APT 已完成") < failed.index("正在打开中心数据库")
@@ -636,13 +636,13 @@ def installer(current):
     assert "管理员初始化失败" in failed and not sql("server", "SELECT id FROM admins")
     assert installed(SERVER, current) and state(SERVER, "ActiveState") == "inactive"
     assert pending.is_dir()
-    rejected(["setsid", "bash", "install.sh", "server", "--version", current], "初始化管理员需要交互终端")
+    rejected(["setsid", "bash", "install.sh", "server", "--skip-caddy", "--version", current], "初始化管理员需要交互终端")
     assert pending.is_dir()
     output = password_session(command, installer=True)
     assert not pending.exists()
     assert output.index("再次输入：") < output.index("管理员密码已保存") < output.index("正在启动 ocservpilot-server")
     pid = state(SERVER, "MainPID")
-    run("bash", "-s", "--", "server", "--version", current, data=Path("install.sh").read_text())
+    run("bash", "-s", "--", "server", "--skip-caddy", "--version", current, data=Path("install.sh").read_text())
     assert state(SERVER, "MainPID") == pid
     token = node_token({"csrf": login(), "action": "create", "name": "pilot"})
 
