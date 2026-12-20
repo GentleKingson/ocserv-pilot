@@ -20,7 +20,10 @@ func (c *reporter) recoverCommands() error {
 }
 
 func (c *reporter) results(h *protocol.Heartbeat) error {
-	rows, err := c.db.Query(`SELECT id,result FROM commands WHERE node_id=? AND epoch_id=? AND confirmed=0 AND result IS NOT NULL ORDER BY rowid DESC LIMIT ?`, c.id.NodeID, c.id.EpochID, protocol.BatchSize)
+	// 执行批次结束后仍为空的结果表示落盘失败，按未知回报，禁止重执行。
+	rows, err := c.db.Query(`SELECT id,coalesce(result,'unknown') FROM commands
+        WHERE node_id=? AND epoch_id=? AND confirmed=0 AND (result IS NOT NULL OR ?)
+        ORDER BY rowid DESC LIMIT ?`, c.id.NodeID, c.id.EpochID, h.Ready, protocol.BatchSize)
 	if err != nil {
 		return err
 	}
@@ -46,7 +49,7 @@ func (c *reporter) confirmResults(sent []protocol.Result, ids []string) error {
 			return errors.New("命令确认身份不符")
 		}
 		delete(pending, id)
-		if _, err := c.db.Exec(`UPDATE commands SET confirmed=1 WHERE id=? AND result=?`, id, code); err != nil {
+		if _, err := c.db.Exec(`UPDATE commands SET confirmed=1,result=? WHERE id=? AND coalesce(result,'unknown')=?`, code, id, code); err != nil {
 			return err
 		}
 	}

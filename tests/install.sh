@@ -105,6 +105,24 @@ cp "$conf" "$work/original"
 configure_hook "$conf"
 cmp "$conf" "$work/original"
 
+# 校验副本期间管理员保存了新配置，安装器不得覆盖或重载。
+(
+    echo 'use-occtl = true' >"$conf"
+    ocserv() { echo 'max-clients = 42' >>"$conf"; }
+    occtl=unexpected_reload
+    unexpected_reload() { touch "$work/unexpected"; }
+    if configure_hook "$conf" >"$work/log" 2>&1; then exit 1; fi
+    grep -Fxq 'max-clients = 42' "$conf"
+    [[ ! -e $work/unexpected ]]
+)
+(
+    echo 'use-occtl = true' >"$conf"
+    occtl=edit_and_fail
+    edit_and_fail() { echo 'max-clients = 43' >>"$conf"; return 1; }
+    if configure_hook "$conf" >"$work/log" 2>&1; then exit 1; fi
+    grep -Fxq 'max-clients = 43' "$conf"
+)
+
 # 复用自定义路径的服务，保留原站点，校验或重载失败后可重跑。
 (
     config=deploy/config/server.json
@@ -131,6 +149,7 @@ EOF
             'is-active caddy') return 0 ;;
             'reload ')
                 echo reload >>"$work/actions"
+                if [[ $fail == edit ]]; then echo 'import extra/*' >>"$conf"; return 1; fi
                 grep -Fxq "$domain {" "$conf" && [[ $fail != reload ]] ;;
             *) return 1 ;;
         esac
@@ -147,6 +166,10 @@ EOF
     done
     [[ $(<"$work/actions") == reload ]]
     for backup in "$work"/.ocservpilot-backup.*; do cmp "$backup" "$work/before"; done
+    fail=edit
+    if configure_caddy 2>"$work/error"; then exit 1; fi
+    grep -Fxq 'import extra/*' "$conf"
+    cp "$work/before" "$conf"
     fail=''
     server_access
     cp "$conf" "$work/after"

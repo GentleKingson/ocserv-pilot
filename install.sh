@@ -130,8 +130,11 @@ configure_hook() (
     cp -p -- "$backup" "$tmp"
     printf '\n%s\n' "$hook" >>"$tmp"
     ocserv --test-config --config "$tmp" >&2 || die 'ocserv 配置检查失败，原配置未变'
+    cmp -s "$conf" "$backup" || die 'ocserv 配置已变化，请重试'
     mv -fT "$tmp" "$conf"
     if ! "$occtl" reload >&2; then
+        { cat "$backup" && printf '\n%s\n' "$hook"; } | cmp -s - "$conf" ||
+            die "occtl reload 失败，配置已变化，请手动核对备份 $backup"
         cp -p -- "$backup" "$tmp" && mv -fT "$tmp" "$conf" || die "恢复失败，请从 $backup 手动恢复"
         die 'occtl reload 失败，已恢复原配置，请检查 ocserv'
     fi
@@ -246,6 +249,8 @@ check(json.load(sys.stdin))
         systemctl enable --now caddy && return 0
     fi
     if [[ -n $backup ]]; then
+        { cat "$backup" && printf '\n%s\n' "$site"; } | cmp -s - "$file" ||
+            die "Caddy 启动或重载失败，配置已变化，请手动核对备份 $backup"
         cp -a -- "$backup" "$candidate" && mv -f -- "$candidate" "$file" ||
             die "恢复失败，请从 $backup 手动恢复"
         status 恢复 '已还原 Caddyfile' >&2

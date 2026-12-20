@@ -133,13 +133,7 @@ func (n *Nodes) enqueue(f url.Values) error {
 }
 
 func exchange(tx *sql.Tx, h protocol.Heartbeat, ack *protocol.Receipt) error {
-	if len(h.Results) > protocol.BatchSize {
-		return invalid
-	}
 	for _, r := range h.Results {
-		if !validID(r.ID) || !r.Valid() {
-			return invalid
-		}
 		var id string
 		err := tx.QueryRow(`UPDATE commands SET result=? WHERE id=? AND node_id=? AND epoch_id=? AND sent=1 AND (result IS NULL OR result=?) RETURNING id`, r.Code, r.ID, h.NodeID, h.EpochID, r.Code).Scan(&id)
 		if err == sql.ErrNoRows {

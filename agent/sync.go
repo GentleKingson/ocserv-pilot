@@ -38,8 +38,13 @@ func newReporter(db *sql.DB, cfg *Config) (*reporter, error) {
 		return nil, errors.New("缺少节点配置")
 	}
 	u, err := url.Parse(cfg.Server)
-	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RequestURI() != "/" || u.Fragment != "" {
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RequestURI() != "/" || u.Fragment != "" || strings.HasSuffix(u.Host, ":") {
 		return nil, errors.New("中心地址必须为 HTTPS 源地址")
+	}
+	if port := u.Port(); port != "" {
+		if _, err := strconv.ParseUint(port, 10, 16); err != nil || port[0] == '0' {
+			return nil, errors.New("中心端口必须为 1 至 65535 且不含前导零")
+		}
 	}
 	raw, err := base64.RawURLEncoding.Strict().DecodeString(cfg.Token)
 	if cfg.NodeID <= 0 || err != nil || len(raw) != 32 || strings.ContainsAny(cfg.Token, "\r\n") {
@@ -178,11 +183,11 @@ func (c *reporter) heartbeats(ctx context.Context, beats, extra <-chan protocol.
 				h.Status, h.Bans = e.Status, e.Bans
 			default:
 			}
+			h.Ready = done == nil
 			if err := c.results(&h); err != nil {
 				log.report("读取命令结果失败", err)
 				continue
 			}
-			h.Ready = done == nil
 			start := time.Now()
 			h.Identity, h.Version, h.NodeTime, h.Clock = c.id, version, start.Unix(), clock
 			ack, err := c.post(ctx, "/agent/heartbeat", h)
@@ -269,6 +274,9 @@ func (c *reporter) pending(ctx context.Context) (protocol.Batch, error) {
 			return b, err
 		}
 		b.Hours = append(b.Hours, h)
+	}
+	if err = rows.Close(); err != nil {
+		return b, err
 	}
 	if err = rows.Err(); err != nil {
 		return b, err

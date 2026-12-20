@@ -43,6 +43,11 @@ func (n *Nodes) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	auth := r.Header.Get("Authorization")
+	if !validBearer(auth) {
+		http.Error(w, unauthorized.Error(), http.StatusUnauthorized)
+		return
+	}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<20))
 	if body == &b {
 		dec.DisallowUnknownFields()
@@ -51,7 +56,6 @@ func (n *Nodes) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, invalid.Error(), 400)
 		return
 	}
-	auth := r.Header.Get("Authorization")
 	var ack protocol.Receipt
 	var err error
 	if body == &h {
@@ -83,11 +87,19 @@ func (n *Nodes) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (n *Nodes) heartbeat(ctx context.Context, auth string, h protocol.Heartbeat, ack *protocol.Receipt) error {
-	if !validID(h.EpochID) || h.NodeTime <= 0 || h.Version == "" || h.Clock != nil && h.Clock.RTT < 0 {
+	if h.NodeID <= 0 || !validID(h.EpochID) || h.NodeTime <= 0 || h.Version == "" || h.Clock != nil && h.Clock.RTT < 0 {
 		return invalid
 	}
-	if len(h.Status) > 0 && h.Status[0] != '{' {
+	if h.Status != nil && (!json.Valid(h.Status) || h.Status[0] != '{') {
 		return invalid
+	}
+	if len(h.Results) > protocol.BatchSize {
+		return invalid
+	}
+	for _, r := range h.Results {
+		if !validID(r.ID) || !r.Valid() {
+			return invalid
+		}
 	}
 	bans, skipped, err := parseBans(h.Bans)
 	if err != nil {
@@ -152,10 +164,9 @@ func (n *Nodes) heartbeat(ctx context.Context, auth string, h protocol.Heartbeat
 	} else {
 		s.OnlineAt = now
 	}
-	if h.Status == nil {
-		h.Status = s.Status
-	} else {
+	if h.Status != nil {
 		s.StatusAt = now
+		h.Status = nil
 	}
 	if h.Bans == nil {
 		h.Bans = s.Bans
@@ -170,8 +181,18 @@ func (n *Nodes) heartbeat(ctx context.Context, auth string, h protocol.Heartbeat
 const retention = 30 * 24 * 60 * 60
 
 func (n *Nodes) history(ctx context.Context, auth string, b protocol.Batch, ack *protocol.Receipt) error {
-	if !validID(b.EpochID) || len(b.Hours) > protocol.BatchSize || len(b.Audits) > protocol.BatchSize {
+	if b.NodeID <= 0 || !validID(b.EpochID) || len(b.Hours) > protocol.BatchSize || len(b.Audits) > protocol.BatchSize {
 		return invalid
+	}
+	for _, h := range b.Hours {
+		if h.Username == "" || h.HourStart < 0 || h.HourStart%3600 != 0 || h.Revision <= 0 || h.Upload < 0 || h.Download < 0 {
+			return invalid
+		}
+	}
+	for _, a := range b.Audits {
+		if !validID(a.SessionID) || a.Revision <= 0 || a.EndedAt <= 0 || a.Username == "" || a.PID <= 0 || a.Reason == "" {
+			return invalid
+		}
 	}
 	tx, err := n.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -182,9 +203,6 @@ func (n *Nodes) history(ctx context.Context, auth string, b protocol.Batch, ack 
 		return err
 	}
 	for _, h := range b.Hours {
-		if h.Username == "" || h.HourStart < 0 || h.HourStart%3600 != 0 || h.Revision <= 0 || h.Upload < 0 || h.Download < 0 {
-			return invalid
-		}
 		result, err := tx.Exec(`INSERT INTO traffic_hourly(node_id,epoch_id,username,hour_start,upload_bytes,download_bytes,revision)
             VALUES(?,?,?,?,?,?,?) ON CONFLICT(node_id,epoch_id,username,hour_start) DO UPDATE SET
             upload_bytes=excluded.upload_bytes,download_bytes=excluded.download_bytes,revision=excluded.revision
@@ -207,9 +225,6 @@ func (n *Nodes) history(ctx context.Context, auth string, b protocol.Batch, ack 
 	}
 	cutoff := time.Now().Unix() - retention
 	for _, a := range b.Audits {
-		if !validID(a.SessionID) || a.Revision <= 0 || a.EndedAt <= 0 || a.Username == "" || a.PID <= 0 || a.Reason == "" {
-			return invalid
-		}
 		if a.EndedAt < cutoff {
 			// 迟到断线可能把原先的异常结算时间校正到保留期外。
 			if _, err = tx.Exec(`DELETE FROM session_audits WHERE node_id=? AND epoch_id=? AND session_id=? AND revision<?`,
@@ -271,11 +286,12 @@ func Run(ctx context.Context, db *sql.DB, path, addr string) error {
 	defer read.Close()
 	n.read = read
 	srv := &http.Server{
-		Addr:         addr,
-		Handler:      n,
-		ReadTimeout:  10 * time.Second,
-		WriteTimeout: 15 * time.Second,
-		IdleTimeout:  90 * time.Second,
+		Addr:              addr,
+		Handler:           n,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      15 * time.Second,
+		IdleTimeout:       90 * time.Second,
 	}
 	done := make(chan error, 1)
 	go func() { done <- srv.ListenAndServe() }()

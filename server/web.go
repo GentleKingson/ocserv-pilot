@@ -46,8 +46,8 @@ var pages = template.Must(template.New("").Funcs(template.FuncMap{
 		}
 		return code
 	},
-	"elapsed":  func(now, start int64) int64 { return now - start },
-	"duration": func(now, start int64) string { return (time.Duration(now-start) * time.Second).String() },
+	"elapsed":  func(now, start int64) int64 { return max(0, now-start) },
+	"duration": func(now, start int64) string { return (time.Duration(max(0, now-start)) * time.Second).String() },
 }).ParseFS(assets, "templates/*"))
 
 func relative(now time.Time, stamp int64) string {

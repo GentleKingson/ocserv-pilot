@@ -325,7 +325,7 @@ async function refresh(auto = false) {
     for (const [current, next] of blocks) {
       if (!current.isEqualNode(next)) current.replaceWith(next);
     }
-    if (!focused.isConnected && focused.id) {
+    if (focused && !focused.isConnected && focused.id) {
       document.getElementById(focused.id)?.focus({ preventScroll: true });
     }
     const hour = el => Math.floor(Number(el.dataset.now) / 3600);

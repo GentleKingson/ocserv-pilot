@@ -72,3 +72,29 @@ func TestCommandRecovery(t *testing.T) {
 	checkRows(t, center, "commands WHERE sent=0 AND result IS NULL", 2)
 	checkRows(t, &ledger{db: c.db}, "commands WHERE confirmed=1", 2)
 }
+
+func TestCommandResultWriteFailure(t *testing.T) {
+	_, c, _ := setupSync(t)
+	cmd := protocol.Command{Identity: c.id, ID: uuid.NewString(), TTL: 1, Action: ocserv.Action{Kind: "reload"}}
+	if _, err := c.db.Exec(`CREATE TRIGGER fail BEFORE UPDATE OF result ON commands BEGIN SELECT RAISE(ABORT,'fail'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.execute(t.Context(), time.Now().Add(-time.Minute), cmd); err == nil {
+		t.Fatal("expected result write failure")
+	}
+	if _, err := c.db.Exec(`DROP TRIGGER fail`); err != nil {
+		t.Fatal(err)
+	}
+	var h protocol.Heartbeat
+	if err := c.results(&h); err != nil || len(h.Results) != 0 {
+		t.Fatal("reported an unfinished command", h.Results, err)
+	}
+	h.Ready = true
+	if err := c.results(&h); err != nil || len(h.Results) != 1 || h.Results[0] != (protocol.Result{ID: cmd.ID, Code: "unknown"}) {
+		t.Fatal("missing unknown result", h.Results, err)
+	}
+	if err := c.confirmResults(h.Results, []string{cmd.ID}); err != nil {
+		t.Fatal(err)
+	}
+	checkRows(t, &ledger{db: c.db}, "commands WHERE confirmed=1 AND result='unknown'", 1)
+}

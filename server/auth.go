@@ -116,16 +116,22 @@ func (n *Nodes) login(w http.ResponseWriter, r *http.Request) error {
 	if err != nil || nonce.Value == "" || nonce.Value != r.PostForm.Get("csrf") {
 		return forbidden
 	}
-	password := []byte(r.PostForm.Get("password"))
-	if len(password) > 72 || bcrypt.CompareHashAndPassword(hash, password) != nil {
+	denied := func() error {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.WriteHeader(401)
 		return pages.ExecuteTemplate(w, "login", page{CSRF: nonce.Value, Error: "密码不正确，请重试。"})
+	}
+	password := []byte(r.PostForm.Get("password"))
+	if len(password) > 72 || bcrypt.CompareHashAndPassword(hash, password) != nil {
+		return denied()
 	}
 	token, digest := issue()
 	// 校验期间可能已重置密码。
 	var expires int64
 	err = n.db.QueryRow(`INSERT INTO web_sessions SELECT ?,unixepoch()+43200 FROM admins WHERE password_hash=? RETURNING expires_at`, digest, hash).Scan(&expires)
+	if err == sql.ErrNoRows {
+		return denied()
+	}
 	if err != nil {
 		return err
 	}

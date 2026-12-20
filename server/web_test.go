@@ -19,6 +19,103 @@ import (
 	"github.com/google/uuid"
 )
 
+func TestAgentPreflight(t *testing.T) {
+	// 不提供数据库，确保拒绝请求时还没有借用写连接。
+	n := NewNodes(nil)
+	token, _ := issue()
+	for _, path := range []string{"/agent/heartbeat", "/agent/history"} {
+		for _, auth := range []string{"", "Basic " + token, "Bearer " + token[:42], "Bearer " + token[:42] + "B", "Bearer " + token + "="} {
+			body := strings.NewReader("not JSON")
+			r := httptest.NewRequest("POST", path, body)
+			r.Header.Set("Authorization", auth)
+			w := httptest.NewRecorder()
+			n.ServeHTTP(w, r)
+			if w.Code != 401 || body.Len() != int(body.Size()) {
+				t.Fatalf("%s: status %d, unread %d", path, w.Code, body.Len())
+			}
+		}
+	}
+	id := protocol.Identity{EpochID: uuid.NewString()}
+	h := protocol.Heartbeat{Identity: id, Version: "test", NodeTime: 1}
+	b := protocol.Batch{Identity: id}
+	check := func(path string, value any) {
+		t.Helper()
+		data, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := httptest.NewRequest("POST", path, bytes.NewReader(data))
+		r.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		n.ServeHTTP(w, r)
+		if w.Code != 400 {
+			t.Fatalf("%s: status %d", path, w.Code)
+		}
+	}
+	check("/agent/heartbeat", h)
+	b.NodeID = -1
+	check("/agent/history", b)
+	h.NodeID, b.NodeID = 1, 1
+	h.Status = json.RawMessage(`[]`)
+	check("/agent/heartbeat", h)
+	h.Status, h.Results = nil, []protocol.Result{{ID: uuid.NewString(), Code: "invalid"}}
+	check("/agent/heartbeat", h)
+	b.Hours = []protocol.Hour{{HourKey: protocol.HourKey{Username: "A", Revision: 1, HourStart: 1}}}
+	check("/agent/history", b)
+	b.Hours, b.Audits = nil, []protocol.Audit{{}}
+	check("/agent/history", b)
+}
+
+func TestLoginDuringPasswordReset(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "server.db")
+	db, err := OpenDB(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	n := NewNodes(db)
+	n.read, err = storage.OpenReader(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer n.read.Close()
+	if err = setPassword(db, []byte("old")); err != nil {
+		t.Fatal(err)
+	}
+	// 模拟 CLI 在独立连接改密：先让登录通过旧密码验证，阻塞在会话写入前。
+	conn, err := db.Conn(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	r := httptest.NewRequest("POST", "/login", strings.NewReader("csrf=test&password=old"))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	r.AddCookie(&http.Cookie{Name: "__Host-login", Value: "test"})
+	w := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() { defer close(done); n.ServeHTTP(w, r) }()
+	deadline := time.Now().Add(5 * time.Second)
+	for db.Stats().WaitCount == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("login did not reach session insert")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	reset, err := OpenDB(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reset.Close()
+	if err = setPassword(reset, []byte("new")); err != nil {
+		t.Fatal(err)
+	}
+	conn.Close()
+	<-done
+	if w.Code != 401 || !strings.Contains(w.Body.String(), "密码不正确，请重试。") || len(w.Result().Cookies()) != 0 {
+		t.Fatalf("unexpected login response: %d", w.Code)
+	}
+}
+
 func TestAdmin(t *testing.T) {
 	previous := releaseVersion
 	releaseVersion = "1.2.3"
@@ -130,7 +227,16 @@ func TestAdmin(t *testing.T) {
 	if !strings.Contains(request("/online", nil, 200).Body.String(), "当前无活跃连接") {
 		t.Fatal("missing empty state before first heartbeat")
 	}
+	h.Status = json.RawMessage(`{"status":"ok"}`)
 	beat()
+	statusAt := n.Latest(1).StatusAt
+	if statusAt.IsZero() || n.Latest(1).Status != nil {
+		t.Fatal("expected only status timestamp")
+	}
+	h.Status = nil
+	if body := request("/online", nil, 200).Body.String(); strings.Count(body, `data-value="0">0s</td>`) != 3 {
+		t.Fatal("negative connection duration or sort key")
+	}
 	if body := request("/", nil, 200).Body.String(); strings.Contains(body, "部分节点离线") || !strings.Contains(body, "0 / 3 条连接") {
 		t.Fatal("first rate sample reported as a node issue")
 	}
@@ -142,6 +248,9 @@ func TestAdmin(t *testing.T) {
 	}
 	h.Bans = json.RawMessage(`[{"IP":"203.0.113.9","Score":"50"}]`)
 	beat()
+	if !n.Latest(1).StatusAt.Equal(statusAt) {
+		t.Fatal("missing status changed timestamp")
+	}
 	h.Bans = nil
 	beat()
 	if body := request("/operations", nil, 200).Body.String(); !strings.Contains(body, "无可用封禁记录") || strings.Contains(body, "暂无封禁 IP") || strings.Contains(body, `value="unban"`) {

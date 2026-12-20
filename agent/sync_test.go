@@ -44,6 +44,20 @@ func setupSync(t *testing.T) (*ledger, *reporter, *server.Nodes) {
 	return &ledger{db: db}, c, nodes
 }
 
+func TestReporterPort(t *testing.T) {
+	_, c, _ := setupSync(t)
+	for host, valid := range map[string]bool{
+		"host": true, "host:1": true, "[::1]": true, "[::1]:65535": true,
+		"host:": false, "[::1]:": false, "host:0": false, "host:0443": false, "host:65536": false,
+	} {
+		cfg := Config{Server: "https://" + host, NodeID: c.id.NodeID, Token: c.token}
+		_, err := newReporter(c.db, &cfg)
+		if (err == nil) != valid {
+			t.Errorf("%s: valid=%v, err=%v", host, valid, err)
+		}
+	}
+}
+
 func TestSyncHistoryOnStart(t *testing.T) {
 	center, c, _ := setupSync(t)
 	now := time.Now().Unix()
@@ -161,6 +175,9 @@ func TestSyncHistory(t *testing.T) {
 	old, err := c.pending(ctx)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if len(old.Hours) != 1 || len(old.Audits) != 1 || c.db.Stats().InUse != 0 {
+		t.Fatal("pending must read both batches and release the single connection")
 	}
 	// 丢弃第一次回执，再次投递。回执落库前收到迟到断线。
 	if _, err = c.post(ctx, "/agent/history", old); err != nil {

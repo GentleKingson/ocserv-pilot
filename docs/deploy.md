@@ -18,7 +18,7 @@ curl -fsSL https://raw.githubusercontent.com/GentleKingson/ocserv-pilot/main/ins
 
 - 未检测到 Caddy 时用系统 APT 源安装，日志在 `/var/log/caddy-install.*`。源中没有该包时，先按 Caddy 官方说明安装，再重跑。已有 Caddy 不重装、不升级，保留证书和已有站点。
 - 自动配置要求 `caddy.service` 的启动与重载命令通过 `--config` 指向同一普通 Caddyfile。脚本检查包含 import 的站点，遇到同域名冲突时停止。使用 API、JSON、符号链接或其他无法识别的服务布局时，请跳过并手动配置。
-- 首次添加站点前，在配置同目录备份为 `.ocservpilot-backup.*`。脚本在副本末尾追加站点，校验通过才替换并重载，未运行的服务会启用并启动。启动或重载失败会还原文件。备份可能含凭据，请妥善保管。
+- 首次添加站点前，在配置同目录备份为 `.ocservpilot-backup.*`。脚本在副本末尾追加站点，校验通过才替换并重载，未运行的服务会启用并启动。启动或重载失败时，脚本会还原文件；若检测到期间有人修改了配置，则保留现场并提示核对备份。备份可能含凭据，请妥善保管。
 - 已有 Server 可直接运行上面的 `--domain` 命令补配，未指定版本时沿用已安装版本。失败后修复原因再重跑，相同站点不会重复追加。更换域名或监听地址请手动修改已有站点。配置成功后用 `journalctl -u caddy -b` 检查证书签发，再访问输出的 HTTPS 地址。
 
 安装进度写入标准错误，结果写入标准输出。重定向的输出使用纯文本，终端下可设置 `NO_COLOR=1` 关闭颜色。Agent 可无终端执行，Server 首次设置密码仍需交互终端。
@@ -55,7 +55,7 @@ curl -fsSL https://raw.githubusercontent.com/GentleKingson/ocserv-pilot/v0.1.2-r
 
 首装默认使用 `/etc/ocserv/ocserv.conf`，不探测运行中的 ocserv 启动参数。若 ocserv 使用其他主配置，安装前请将复制命令中的 `sudo bash` 改为 `sudo OCSERV_CONF=/实际路径/ocserv.conf bash`，以免改动未使用的默认配置。请确认该文件和父目录由 root 控制。
 
-- 无 Hook 时在同目录创建 `.bak.随机后缀` 备份，在临时副本追加项目 Hook。通过 `ocserv --test-config` 后替换原文件并执行 `occtl reload`。检查失败保留原文件，重载失败恢复备份并报错。修复后按[手动步骤](#配置断线-hook)完成接入及启动，脚本不会重启 VPN。
+- 无 Hook 时在同目录创建 `.bak.随机后缀` 备份，在临时副本追加项目 Hook。通过 `ocserv --test-config` 后替换原文件并执行 `occtl reload`。检查失败保留原文件，重载失败恢复备份并报错。替换或恢复前若检测到配置内容变化，脚本会停止并保留现场。修复后按[手动步骤](#配置断线-hook)完成接入及启动，脚本不会重启 VPN。
 - 已有项目 Hook 时跳过。发现第三方 Hook、附加配置或配置路径或权限无效时，保留现场并继续启动 Agent，请[人工核对或串联](#配置断线-hook)。心跳上线后仍需验证断线事件。
 
 ## 准备发布包

@@ -122,6 +122,15 @@ func (n *Nodes) Confirm(id int64, epoch string) error {
 var unauthorized = errors.New("节点认证失败")
 var wrongEpoch = errors.New("世代待确认或已退休")
 
+func validBearer(auth string) bool {
+	token, ok := strings.CutPrefix(auth, "Bearer ")
+	if !ok || len(token) != base64.RawURLEncoding.EncodedLen(32) {
+		return false
+	}
+	raw, err := base64.RawURLEncoding.Strict().DecodeString(token)
+	return err == nil && len(raw) == 32
+}
+
 func authorize(tx *sql.Tx, id protocol.Identity, auth string, register bool) error {
 	token, ok := strings.CutPrefix(auth, "Bearer ")
 	hash := sha256.Sum256([]byte(token))
