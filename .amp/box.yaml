@@ -1,0 +1,12 @@
+build: CGO_ENABLED=0 go build -o dist/ocpilot-server .
+source: false
+artifacts: [dist/ocpilot-server]
+services:
+  web:
+    command: |
+      set -eu
+      umask 077
+      config="$AMP_DEPLOYMENT_DATA_DIRECTORY/server.json"
+      printf '{"listen":"127.0.0.1:%s","database":"%s/server.db"}\n' "$PORT" "$AMP_DEPLOYMENT_DATA_DIRECTORY" > "$config.tmp"
+      mv "$config.tmp" "$config"
+      exec ./dist/ocpilot-server server -config "$config"
