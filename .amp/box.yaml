@@ -7,6 +7,8 @@ services:
       set -eu
       umask 077
       config="$AMP_DEPLOYMENT_DATA_DIRECTORY/server.json"
-      printf '{"listen":"127.0.0.1:%s","database":"%s/server.db"}\n' "$PORT" "$AMP_DEPLOYMENT_DATA_DIRECTORY" > "$config.tmp"
+      cat > "$config.tmp" <<EOF
+      {"listen":"127.0.0.1:$PORT","database":"$AMP_DEPLOYMENT_DATA_DIRECTORY/server.db"}
+      EOF
       mv "$config.tmp" "$config"
       exec ./dist/ocpilot-server server -config "$config"
