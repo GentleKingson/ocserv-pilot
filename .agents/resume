@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# 唤醒时只检查快照里的工具，不触发 Go 自动下载。
+for tool in go gofmt python3 dpkg-deb; do
+    command -v "$tool" >/dev/null || { echo "Orb 缺少 $tool" >&2; exit 1; }
+done
+GOTOOLCHAIN=local go version
