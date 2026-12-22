@@ -1,0 +1,9 @@
+{
+  "targets": {
+    "default": {
+      "on": "Kingson/card-games",
+      "name": "ocserv-pilot",
+      "branch": "deploy/box"
+    }
+  }
+}
