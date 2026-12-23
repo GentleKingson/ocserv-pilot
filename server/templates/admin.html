@@ -97,7 +97,7 @@
 <div class="scroll"><table><thead><tr>
 <th>节点</th><th>状态</th>{{if eq .Path "/"}}<th class="num">连接数</th>{{end}}
 <th>Agent 版本</th><th>最后心跳</th><th class="num">时钟偏差</th>
-{{if eq .Path "/nodes"}}<th>数据世代</th><th>操作</th>{{end}}
+{{if eq .Path "/nodes"}}<th>数据世代</th><th class="node-actions">操作</th>{{end}}
 </tr></thead><tbody data-refresh="nodes">
 {{range .Nodes}}
 <tr {{if .Stale}}class="stale"{{end}}>
@@ -109,7 +109,7 @@
 <td class="num">{{with .Clock}}{{if .Warning}}<span class="warn" title="节点与服务端时钟偏差过大，可能影响流量统计的时间归属">偏差过高</span> {{end}}{{printf "%+.2f s" .Offset}}{{else}}—{{end}}</td>
 {{if eq $.Path "/nodes"}}
 <td><button class="plain expand" id="toggle-{{.ID}}" aria-controls="epoch-{{.ID}}" aria-expanded="false">查看{{if .Pending}} <span class="tag partial">待确认 {{len .Pending}}</span>{{end}}</button></td>
-<td><button class="plain menu" id="trigger-{{.ID}}" popovertarget="actions-{{.ID}}" aria-label="节点操作">•••</button>
+<td class="node-actions"><button class="plain menu" id="trigger-{{.ID}}" popovertarget="actions-{{.ID}}" aria-label="节点操作">•••</button>
 <form popover id="actions-{{.ID}}" class="action" method="post" data-node-name="{{nodeLabel .Name .ID}}">{{template "csrf" $.CSRF}}<input type="hidden" name="id" value="{{.ID}}">
 <button class="plain" name="action" value="rotate" data-title="轮换节点 Token？">轮换 Token</button>
 {{if .Authorized}}<button class="plain warn" name="action" value="revoke" data-title="吊销节点 Token？">吊销 Token</button>{{end}}</form></td></tr>

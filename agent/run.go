@@ -52,10 +52,11 @@ func Run(ctx context.Context, db *sql.DB, cfg *Config) error {
 	defer samples.Stop()
 	beats := make(chan protocol.Heartbeat, 1)
 	extra := make(chan protocol.Heartbeat, 1)
+	refreshBans := make(chan struct{}, 1)
 	var wg sync.WaitGroup
 	defer wg.Wait()
-	wg.Go(func() { client.heartbeats(ctx, beats, extra) })
-	wg.Go(func() { collectService(ctx, extra) })
+	wg.Go(func() { client.heartbeats(ctx, beats, extra, refreshBans) })
+	wg.Go(func() { collectService(ctx, extra, refreshBans) })
 	cleanupDue := false
 	sample := func() {
 		var h protocol.Heartbeat

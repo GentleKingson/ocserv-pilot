@@ -58,7 +58,8 @@ func (l *ledger) settle(e ocserv.Disconnect) error {
 		reason, start, unknownBase = "ambiguous", nil, true
 	case matches == 0:
 		reason = "short"
-		unknownBase = *start <= l.since
+		// 同秒断开或首个完整快照前已结束的连接，无法确定启用前的流量。
+		unknownBase = *start < l.since || *start == l.since && (l.firstSnapshot == nil || e.OccurredAt <= *l.firstSnapshot)
 	case late:
 		// 即使旧审计已确认清理，迟到校正仍使用原 session_id 的下一版本。
 		reason, revision = "late", 2

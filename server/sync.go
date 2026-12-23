@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -145,7 +146,8 @@ func (n *Nodes) heartbeat(ctx context.Context, auth string, h protocol.Heartbeat
 	if err != nil {
 		return err
 	}
-	if err = exchange(tx, h, ack); err != nil {
+	unbanned := make(map[string]bool)
+	if err = exchange(tx, h, ack, unbanned); err != nil {
 		return err
 	}
 	if err = tx.Commit(); err != nil {
@@ -168,10 +170,13 @@ func (n *Nodes) heartbeat(ctx context.Context, auth string, h protocol.Heartbeat
 		s.StatusAt = now
 		h.Status = nil
 	}
-	if h.Bans == nil {
-		h.Bans = s.Bans
-	} else {
+	if h.Bans != nil {
 		s.BanList, s.InvalidBans, s.BansAt = bans, skipped, now
+		h.Bans = nil
+	}
+	if len(unbanned) > 0 {
+		// 页面可能仍在读取上一份快照；同一心跳携带的列表也可能采于解封之前。
+		s.BanList = slices.DeleteFunc(slices.Clone(s.BanList), func(b ban) bool { return unbanned[b.IP] })
 	}
 	s.Heartbeat, s.Received = h, now
 	n.latest[h.NodeID] = s

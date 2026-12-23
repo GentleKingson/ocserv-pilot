@@ -287,6 +287,39 @@ func TestAdmin(t *testing.T) {
 	if strings.Count(request("/operations", nil, 200).Body.String(), "已跳过</span><br><small>目标连接已变化</small>") != 2 {
 		t.Fatal("missing per-target results")
 	}
+	h.Results = nil
+	h.Bans = json.RawMessage(`[{"IP":"192.0.2.2"},{"IP":"192.0.2.3"}]`)
+	beat()
+	unban := url.Values{"id": {"1"}, "epoch": {h.EpochID}, "action": {"unban"}, "csrf": {csrf[1]}, "ip": {"192.0.2.2"}}
+	snapshot := func() string {
+		body := request("/operations", nil, 200).Body.String()
+		match := regexp.MustCompile(`name="snapshot" value="(\d+)"`).FindStringSubmatch(body)
+		if match == nil {
+			t.Fatal("missing ban snapshot")
+		}
+		return match[1]
+	}
+	unban.Set("snapshot", snapshot())
+	request("/operations", unban, 303)
+	request("/operations", unban, 400)
+	h.Bans = nil
+	ack = beat()
+	if len(ack.Commands) != 1 || ack.Commands[0].Action.IP != "192.0.2.2" {
+		t.Fatal(ack.Commands)
+	}
+	h.Results = []protocol.Result{{ID: ack.Commands[0].ID, Code: "success"}}
+	beat()
+	request("/operations", unban, 400)
+	if body := request("/operations", nil, 200).Body.String(); strings.Contains(body, `id="unban-1-192.0.2.2"`) || !strings.Contains(body, `id="unban-1-192.0.2.3"`) {
+		t.Fatal("wrong unban controls after success")
+	}
+	h.Bans = json.RawMessage(`[{"IP":"192.0.2.2"}]`)
+	if len(beat().Confirmed) != 1 {
+		t.Fatal("replayed unban not confirmed")
+	}
+	request("/operations", unban, 400)
+	unban.Set("snapshot", snapshot())
+	request("/operations", unban, 303)
 	for _, path := range []string{"/traffic", "/audits"} {
 		body := request(path+"?node=999&user=Alice", nil, 400).Body.String()
 		if !strings.Contains(body, "无效节点 #999") || !strings.Contains(body, `value="Alice"`) || !strings.Contains(body, "节点不存在") {

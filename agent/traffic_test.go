@@ -34,6 +34,41 @@ func checkRows(t *testing.T, l *ledger, query string, want int) {
 	}
 }
 
+func TestTrafficFirstSnapshot(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "agent.db")
+	l := openLedger(t, path, 100)
+	old := Sample{User: ocserv.User{PID: 1, Username: "old", Device: "tun0", ConnectedAt: 100}, IfIndex: 3, Upload: 91, Download: 32}
+	if err := l.recordSample(time.Unix(100, 0), nil, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.sample(time.Unix(100, 0), []Sample{old}); err != nil {
+		t.Fatal(err)
+	}
+	checkRows(t, l, "traffic_hourly", 0)
+	if err := l.db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	l = openLedger(t, path, 105)
+	old.Upload += 7
+	fresh := Sample{User: ocserv.User{PID: 2, Username: "new", Device: "tun1", ConnectedAt: 100}, IfIndex: 4, Upload: 560124, Download: 567500}
+	if err := l.sample(time.Unix(110, 0), []Sample{old, fresh}); err != nil {
+		t.Fatal(err)
+	}
+	checkRows(t, l, `traffic_hourly WHERE username='old' AND upload_bytes=7 AND download_bytes=0`, 1)
+	checkRows(t, l, `traffic_hourly WHERE username='new' AND upload_bytes=560124 AND download_bytes=567500`, 1)
+	e := ocserv.Disconnect{EventID: uuid.NewString(), PID: 3, Username: "short", Device: "tun2", OccurredAt: 103, Duration: new(int64(3)), Upload: 11, Download: 29}
+	if err := l.settle(e); err != nil {
+		t.Fatal(err)
+	}
+	checkRows(t, l, `traffic_hourly WHERE username='short' AND upload_bytes=11 AND download_bytes=29`, 1)
+	e.EventID, e.PID, e.OccurredAt, e.Duration = uuid.NewString(), 4, 100, new(int64(0))
+	if err := l.settle(e); err != nil {
+		t.Fatal(err)
+	}
+	checkRows(t, l, `sessions WHERE pid=4 AND incomplete=1`, 1)
+	checkRows(t, l, `traffic_hourly WHERE username='short' AND revision=1`, 1)
+}
+
 func TestTrafficSettlement(t *testing.T) {
 	l := openLedger(t, filepath.Join(t.TempDir(), "agent.db"), 3500)
 	s := Sample{User: ocserv.User{PID: 1, Username: "a", Device: "tun0", ConnectedAt: 3550}, IfIndex: 3, Upload: 100_000_000, Download: 9}

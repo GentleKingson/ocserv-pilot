@@ -11,15 +11,17 @@ import (
 
 // 一个 Agent 库只属于一个世代。起点在首次消费积压文件前固定。
 type ledger struct {
-	db     *sql.DB
-	since  int64
-	last   map[string]time.Time
-	online []protocol.OnlineUser
+	db            *sql.DB
+	since         int64
+	firstSnapshot *int64
+	last          map[string]time.Time
+	online        []protocol.OnlineUser
 }
 
 func startLedger(db *sql.DB, now int64) (*ledger, error) {
 	l := &ledger{db: db}
-	err := db.QueryRow(`UPDATE meta SET accounting_since=coalesce(accounting_since,?) RETURNING accounting_since`, now).Scan(&l.since)
+	err := db.QueryRow(`UPDATE meta SET accounting_since=coalesce(accounting_since,?)
+        RETURNING accounting_since,first_snapshot_at`, now).Scan(&l.since, &l.firstSnapshot)
 	return l, err
 }
 
@@ -73,7 +75,8 @@ func (l *ledger) recordSample(now time.Time, users []Sample, complete bool) erro
 				continue
 			}
 			id = uuid.NewString()
-			incomplete = s.ConnectedAt <= l.since
+			// 起点只有秒精度。完整快照已登记当时的旧连接，之后才出现的同秒连接从零计。
+			incomplete = s.ConnectedAt < l.since || s.ConnectedAt == l.since && l.firstSnapshot == nil
 			_, err = tx.Exec(`INSERT INTO sessions(session_id,pid,username,started_at,device,remote_ip,ipv4,ipv6,incomplete)
                 VALUES(?,?,?,?,?,?,?,?,?)`, id, s.PID, s.Username, s.ConnectedAt, s.Device, s.RemoteIP, s.IPv4, s.IPv6, incomplete)
 		}
@@ -126,9 +129,17 @@ func (l *ledger) recordSample(now time.Time, users []Sample, complete bool) erro
 		if _, err = tx.Exec(`UPDATE sessions SET ended_at=missing_since WHERE ended_at IS NULL AND missing>=3 AND missing_since<=?`, at-60); err != nil {
 			return err
 		}
+		if l.firstSnapshot == nil {
+			if _, err = tx.Exec(`UPDATE meta SET first_snapshot_at=?`, at); err != nil {
+				return err
+			}
+		}
 	}
 	if err = tx.Commit(); err != nil {
 		return err
+	}
+	if complete && l.firstSnapshot == nil {
+		l.firstSnapshot = &at
 	}
 	l.last, l.online = last, online
 	return nil

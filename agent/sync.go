@@ -130,18 +130,22 @@ func (c *reporter) post(ctx context.Context, path string, body any) (protocol.Re
 	return ack, nil
 }
 
-func collectService(ctx context.Context, extra chan protocol.Heartbeat) {
+func collectService(ctx context.Context, extra chan protocol.Heartbeat, refreshBans <-chan struct{}) {
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
 	var log errorWindow
+	bansOnly := false
 	for {
-		status, e1 := collect(ctx, "status")
+		var h protocol.Heartbeat
+		var e1 error
+		if !bansOnly {
+			h.Status, e1 = collect(ctx, "status")
+			if e1 != nil {
+				h.Status = nil
+			}
+		}
 		bans, e2 := collect(ctx, "bans")
 		log.report("服务或封禁采集异常", errors.Join(e1, e2))
-		var h protocol.Heartbeat
-		if e1 == nil {
-			h.Status = status
-		}
 		if e2 == nil {
 			h.Bans = bans
 		}
@@ -152,13 +156,16 @@ func collectService(ctx context.Context, extra chan protocol.Heartbeat) {
 		}
 		select {
 		case <-ticker.C:
+			bansOnly = false
+		case <-refreshBans:
+			bansOnly = true
 		case <-ctx.Done():
 			return
 		}
 	}
 }
 
-func (c *reporter) heartbeats(ctx context.Context, beats, extra <-chan protocol.Heartbeat) {
+func (c *reporter) heartbeats(ctx context.Context, beats, extra <-chan protocol.Heartbeat, refreshBans chan<- struct{}) {
 	version := "(devel)"
 	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" {
 		version = info.Main.Version
@@ -204,9 +211,17 @@ func (c *reporter) heartbeats(ctx context.Context, beats, extra <-chan protocol.
 					done = make(chan struct{})
 					go func(finished chan struct{}) {
 						defer close(finished)
+						refresh := false
 						for _, cmd := range ack.Commands {
+							refresh = refresh || cmd.Action.Kind == "unban"
 							if err := c.execute(ctx, start, cmd); err != nil {
 								slog.Error("处理命令失败", "error", err)
+							}
+						}
+						if refresh {
+							select {
+							case refreshBans <- struct{}{}:
+							default: // 已有待处理的重采请求。
 							}
 						}
 					}(done)
