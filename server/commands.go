@@ -69,7 +69,7 @@ func (s Snapshot) targets(f url.Values, now time.Time) ([]ocserv.Action, error) 
 	case "reload":
 		return []ocserv.Action{{Kind: "reload"}}, nil
 	case "unban":
-		if now.Sub(s.BansAt) >= 90*time.Second {
+		if now.Sub(s.BansAt) >= 90*time.Second || f.Get("snapshot") != strconv.FormatInt(s.BansAt.UnixNano(), 10) {
 			return nil, badInput
 		}
 		for _, b := range s.BanList {
@@ -125,6 +125,16 @@ func (n *Nodes) enqueue(f url.Values) error {
 		if err != nil {
 			return err
 		}
+		if a.Kind == "unban" {
+			var pending bool
+			if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM commands WHERE node_id=? AND epoch_id=?
+                AND result IS NULL AND expires_at>? AND action=?)`, id, s.EpochID, now.Unix(), string(data)).Scan(&pending); err != nil {
+				return err
+			}
+			if pending {
+				return badInput
+			}
+		}
 		if _, err = tx.Exec(`INSERT INTO commands(id,node_id,epoch_id,action,created_at,expires_at) VALUES(?,?,?,?,?,?)`, uuid.NewString(), id, s.EpochID, string(data), now.Unix(), now.Unix()+60); err != nil {
 			return err
 		}
@@ -132,10 +142,15 @@ func (n *Nodes) enqueue(f url.Values) error {
 	return tx.Commit()
 }
 
-func exchange(tx *sql.Tx, h protocol.Heartbeat, ack *protocol.Receipt) error {
+func exchange(tx *sql.Tx, h protocol.Heartbeat, ack *protocol.Receipt, unbanned map[string]bool) error {
 	for _, r := range h.Results {
-		var id string
-		err := tx.QueryRow(`UPDATE commands SET result=? WHERE id=? AND node_id=? AND epoch_id=? AND sent=1 AND (result IS NULL OR result=?) RETURNING id`, r.Code, r.ID, h.NodeID, h.EpochID, r.Code).Scan(&id)
+		var ip string
+		err := tx.QueryRow(`UPDATE commands SET result=? WHERE id=? AND node_id=? AND epoch_id=? AND sent=1 AND result IS NULL
+            RETURNING coalesce(json_extract(action,'$.IP'),'')`, r.Code, r.ID, h.NodeID, h.EpochID).Scan(&ip)
+		if err == sql.ErrNoRows {
+			// 重传只确认，不能用上一次解封的结果清掉同 IP 的新封禁。
+			err = tx.QueryRow(`SELECT 1 FROM commands WHERE id=? AND node_id=? AND epoch_id=? AND sent=1 AND result=?`, r.ID, h.NodeID, h.EpochID, r.Code).Scan(new(int))
+		}
 		if err == sql.ErrNoRows {
 			// 中心可能已清理 90 天前的命令。只确认匹配的结果，不阻断心跳。
 			continue
@@ -143,7 +158,10 @@ func exchange(tx *sql.Tx, h protocol.Heartbeat, ack *protocol.Receipt) error {
 		if err != nil {
 			return err
 		}
-		ack.Confirmed = append(ack.Confirmed, id)
+		if r.Code == "success" && ip != "" {
+			unbanned[ip] = true
+		}
+		ack.Confirmed = append(ack.Confirmed, r.ID)
 	}
 	if !h.Ready {
 		return nil

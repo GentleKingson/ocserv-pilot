@@ -180,6 +180,11 @@ code,pre,.address,#connections td:nth-child(2),#connections td:nth-child(3),.aud
 #connections td:last-child:not(.empty) { position: sticky; right: 0; background: white }
 #connections th:last-child { right: 0 }
 #connections :is(th,td):last-child:not(.empty) { border-left: var(--line) }
+@container (max-width: 760px) {
+  .node-actions { position: sticky; right: 0; border-left: var(--line); text-align: center }
+  td.node-actions { background: var(--paper); padding: 4px 8px }
+  .node-actions .menu { width: 44px; height: 44px }
+}
 .plain { font-weight: 400 }
 .empty { text-align: center; padding: 28px; color: var(--muted) }
 .tag {

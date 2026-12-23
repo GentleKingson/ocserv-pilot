@@ -19,6 +19,7 @@
 <td class="address {{if not $node.BansFresh}}stale{{end}}">{{.IP}}</td><td class="num">{{.Score}}</td>
 <td>{{if $node.BansFresh}}
 <form action="/operations" method="post" data-node-name="{{nodeLabel $node.Name $node.ID}}">{{template "csrf" $.CSRF}}{{template "target" $node}}
+<input type="hidden" name="snapshot" value="{{$node.BansAt.UnixNano}}">
 <input type="hidden" name="ip" value="{{.IP}}">
 <button id="unban-{{$node.ID}}-{{.IP}}" class="plain" name="action" value="unban" data-title="解除 IP 封禁？" data-confirm="解除对 {{.IP}} 的封禁">解除封禁</button></form>
 {{else}}—{{end}}</td>

@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+if ! command -v python3 >/dev/null; then
+    echo '安装一键安装脚本回归所需的 Python 3'
+    time sudo -n apt-get update
+    time sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3
+fi
+
 minimum=$(awk '$1 == "go" {print $2}' go.mod)
 current=$(GOTOOLCHAIN=local go env GOVERSION 2>/dev/null || true)
 if [[ ! $current =~ ^go[0-9] ]] || ! printf '%s\n' "$minimum" "${current#go}" | sort -V -C; then
@@ -33,5 +39,8 @@ echo "工具链就绪 (${SECONDS}s)"
 
 echo '下载 go.mod 和 go.sum 锁定的依赖'
 time go mod download
-echo '预热纯 Go 构建缓存（含 SQLite）'
-time CGO_ENABLED=0 go build -mod=readonly -o /dev/null .
+echo '预热纯 Go 构建和测试缓存（含 SQLite）'
+# 多包构建只编译，不重复链接无法复用的主程序。
+export CGO_ENABLED=0
+time go build -mod=readonly ./...
+time go test -mod=readonly -c -o /dev/null ./...
