@@ -109,12 +109,27 @@ func (n *Nodes) login(w http.ResponseWriter, r *http.Request) error {
 	}
 	nonce, err := r.Cookie("__Host-login")
 	if r.Method == "GET" {
-		token, _ := issue()
-		cookie(w, "__Host-login", token, 600)
-		return pages.ExecuteTemplate(w, "login", page{CSRF: token})
+		// 同一浏览器的标签页共享 Cookie，避免新页面使已打开的表单失效。
+		var form page
+		if err == nil && nonce.Value != "" {
+			form.CSRF = nonce.Value
+		} else {
+			form.CSRF, _ = issue()
+		}
+		cookie(w, "__Host-login", form.CSRF, 600)
+		if r.URL.Query().Get("expired") == "1" {
+			form.Error = "登录表单已失效，请重新输入密码。若反复出现，请检查 HTTPS 和 Cookie 设置。"
+		}
+		return pages.ExecuteTemplate(w, "login", form)
 	}
 	if err != nil || nonce.Value == "" || nonce.Value != r.PostForm.Get("csrf") {
-		return forbidden
+		// 刷新时只重放 GET。已有会话交给首页校验，避免重复登录。
+		target := "/login?expired=1"
+		if _, err := r.Cookie("__Host-session"); err == nil {
+			target = "/"
+		}
+		http.Redirect(w, r, target, http.StatusSeeOther)
+		return nil
 	}
 	denied := func() error {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
