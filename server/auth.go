@@ -76,6 +76,10 @@ func readPassword() ([]byte, error) {
 }
 
 func setPassword(db *sql.DB, password []byte) error {
+	return replacePassword(db, password, nil, nil)
+}
+
+func replacePassword(db *sql.DB, password, previousHash, sessionHash []byte) error {
 	hash, err := bcrypt.GenerateFromPassword(password, bcrypt.DefaultCost)
 	if err != nil {
 		return err
@@ -85,13 +89,67 @@ func setPassword(db *sql.DB, password []byte) error {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err = tx.Exec(`INSERT OR REPLACE INTO admins VALUES(1,?)`, hash); err != nil {
+	if previousHash == nil {
+		_, err = tx.Exec(`INSERT OR REPLACE INTO admins VALUES(1,?)`, hash)
+	} else {
+		// bcrypt 运算期间可能已退出、重置密码或在另一标签页完成改密。
+		var id int
+		err = tx.QueryRow(`UPDATE admins SET password_hash=? WHERE id=1 AND password_hash=?
+			AND EXISTS (SELECT 1 FROM web_sessions WHERE hash=? AND expires_at>unixepoch())
+			RETURNING id`, hash, previousHash, sessionHash).Scan(&id)
+		if err == sql.ErrNoRows {
+			return http.ErrNoCookie
+		}
+	}
+	if err != nil {
 		return err
 	}
 	if _, err = tx.Exec(`DELETE FROM web_sessions`); err != nil {
 		return err
 	}
 	return tx.Commit()
+}
+
+func (n *Nodes) passwordPage(w http.ResponseWriter, r *http.Request, csrf string) error {
+	p := page{Path: "/password", Title: titles["/password"], CSRF: csrf}
+	if r.Method == "GET" {
+		return pages.ExecuteTemplate(w, "layout", &p)
+	}
+	invalid := func(message string) error {
+		p.Error = message
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(http.StatusBadRequest)
+		return pages.ExecuteTemplate(w, "layout", &p)
+	}
+	current := r.PostForm.Get("current")
+	next := r.PostForm.Get("password")
+	switch {
+	case len(next) == 0 || len(next) > 72:
+		return invalid("新密码不能为空，且不能超过 72 字节。")
+	case next != r.PostForm.Get("confirm"):
+		return invalid("两次输入的新密码不一致。")
+	}
+	var hash []byte
+	if err := n.read.QueryRow(`SELECT password_hash FROM admins WHERE id=1`).Scan(&hash); err != nil {
+		return err
+	}
+	if len(current) == 0 || len(current) > 72 || bcrypt.CompareHashAndPassword(hash, []byte(current)) != nil {
+		return invalid("当前密码不正确。")
+	}
+	if current == next {
+		return invalid("新密码不能与当前密码相同。")
+	}
+	session, err := r.Cookie("__Host-session")
+	if err != nil {
+		return err
+	}
+	digest := sha256.Sum256([]byte(session.Value))
+	if err := replacePassword(n.db, []byte(next), hash, digest[:]); err != nil {
+		return err
+	}
+	cookie(w, "__Host-session", "", -1)
+	http.Redirect(w, r, "/login", http.StatusSeeOther)
+	return nil
 }
 
 func cookie(w http.ResponseWriter, name, value string, age int) {

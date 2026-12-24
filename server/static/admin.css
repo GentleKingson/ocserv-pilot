@@ -46,6 +46,7 @@ a:hover,.plain:hover { text-decoration: underline }
 .brand img { max-width: 100%; height: auto }
 @media (prefers-color-scheme: dark) {
   .brand { background: #24292f }
+  aside .brand { background: #394553 }
   .login .brand { padding: 4px 10px; border-radius: var(--radius) }
 }
 aside {
@@ -93,6 +94,17 @@ header {
   font-size: 14px;
 }
 header i { font-style: normal; color: #aaa; margin: 0 5px }
+.account-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--control);
+  border-radius: var(--radius);
+  color: var(--ink);
+}
+.account-link:hover { background: var(--selected); text-decoration: none }
 header form .plain { border-left: var(--line); padding-left: 18px; margin-left: 9px; border-radius: 0 }
 main { padding: 24px var(--gutter) 24px }
 main,#live { display: grid; grid-template-columns: minmax(0,1fr); gap: var(--gap) }
@@ -150,13 +162,13 @@ input,select { font-size: 14px; font-weight: 400; width: 100% }
 .metrics a:hover { color: var(--ink); text-decoration: none; background: var(--rail) }
 .metrics b,.totals b { display: block; font-size: 24px; line-height: 32px; color: var(--ink); font-weight: 600; letter-spacing: -.025em; margin-top: 6px }
 .metrics b small,.totals b small { font-size: 14px; letter-spacing: normal }
-.summary,.columns { display: grid; grid-template-columns: minmax(0,1fr) minmax(285px,26%); gap: var(--gap); align-items: stretch }
-.columns { grid-template-columns: minmax(0, 46fr) minmax(0, 54fr); align-items: start }
-.totals { display: grid }
-.totals div { padding: 14px 18px; font-size: 14px; align-content: center }
+.columns { display: grid; gap: var(--gap); grid-template-columns: minmax(0, 46fr) minmax(0, 54fr); align-items: start }
+.totals { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)) }
+.totals div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; padding: 10px 18px }
 .totals h2 { color: var(--muted); font-size: 14px; font-weight: 500 }
-.totals div + div { border-top: var(--line) }
-.totals b { margin: 3px 0 6px }
+.totals div + div { border-left: var(--line) }
+.totals b { font-size: 20px; margin: 0 }
+.no-total { color: var(--muted); line-height: 32px }
 .plot:has(.empty) { display: grid; place-items: center }
 .plot { min-width: 0; overflow: hidden; height: 226px; padding: 0 18px 12px; position: relative }
 .trend .metrics { border-top: var(--line); padding: 12px 0 }
@@ -192,8 +204,14 @@ code,pre,.address,#connections td:nth-child(2),#connections td:nth-child(3),.aud
 #connections td:last-child:not(.empty) { position: sticky; right: 0; background: white }
 #connections th:last-child { right: 0 }
 #connections :is(th,td):last-child:not(.empty) { border-left: var(--line) }
+.node-value { white-space: nowrap }
+.node-actions { width: 68px; text-align: center }
+.node-actions .menu { margin-inline: auto }
+.epoch-toggle { min-height: 30px; gap: 10px }
+.epoch-toggle::before { order: 1 }
 @container (max-width: 760px) {
-  .node-actions { position: sticky; right: 0; border-left: var(--line); text-align: center }
+  .epoch-toggle { scroll-margin-right: 76px; min-height: 44px }
+  .node-actions { position: sticky; right: 0; border-left: var(--line) }
   td.node-actions { background: var(--paper); padding: 4px 8px }
   .node-actions .menu { width: 44px; height: 44px }
 }
@@ -247,6 +265,11 @@ code,pre,.address,#connections td:nth-child(2),#connections td:nth-child(3),.aud
 .bans .secondary { height: 28px }
 .bans .node { font-weight: 500 }
 dialog { width: min(460px,94%); padding: 24px; color: inherit; border: none; box-shadow: 0 12px 40px #0002 }
+.password-page { max-width: calc(420px + 2 * var(--gutter)) }
+.password-page form { display: grid; gap: 18px }
+.password-page input { width: 100%; height: 40px }
+.password-page button { justify-self: start; height: 36px }
+#password-note { color: var(--muted) }
 #token footer { flex-wrap: wrap }
 #copy-command[hidden] { display: none }
 dialog::backdrop { background: #0006 }
@@ -306,7 +329,7 @@ progress::-moz-progress-bar { background: var(--link) }
 .columns td,.columns th { padding: 9px 12px }
 .ranking td:not(.empty),.ranking th { padding-inline: 10px }
 .columns td:first-child:not(.empty) { min-width: 100px }
-.summary .plot { height: 212px }
+.summary .plot { height: 260px }
 .overview ~ section td { padding-block: 8px }
 .overview ~ section th { padding-block: 8px }
 
@@ -340,9 +363,6 @@ progress::-moz-progress-bar { background: var(--link) }
 @media (max-width: 1050px) {
   .audit-detail { grid-template-columns: 1fr }
   .audit-detail > div + div { border: none; padding: 0 }
-  .summary { grid-template-columns: minmax(0,1fr) }
-  .totals { grid-template-columns: 1fr 1fr }
-  .totals div + div { border-top: 0; border-left: var(--line) }
   .metrics { flex-wrap: wrap; row-gap: 14px }
   .metrics > * { min-width: 125px }
   .row,.sync,.notice { flex-wrap: wrap }

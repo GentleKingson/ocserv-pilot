@@ -86,7 +86,7 @@ func units(v float64) string {
 
 var forbidden = errors.New("页面已过期，请刷新后重试")
 var badInput = errors.New("请求参数无效，请检查后重试")
-var titles = map[string]string{"/": "总览", "/nodes": "节点", "/online": "活跃连接", "/traffic": "流量分析", "/audits": "连接日志", "/operations": "运维"}
+var titles = map[string]string{"/": "总览", "/nodes": "节点", "/online": "活跃连接", "/traffic": "流量分析", "/audits": "连接日志", "/operations": "运维", "/password": "修改密码"}
 
 func (n *Nodes) web(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'")
@@ -124,13 +124,16 @@ func (n *Nodes) admin(w http.ResponseWriter, r *http.Request) error {
 	if path == "/login" {
 		return n.login(w, r)
 	}
-	if r.Method == "GET" && titles[path] == "" || r.Method == "POST" && path != "/nodes" && path != "/logout" && path != "/operations" {
+	if r.Method == "GET" && titles[path] == "" || r.Method == "POST" && path != "/nodes" && path != "/logout" && path != "/operations" && path != "/password" {
 		http.NotFound(w, r)
 		return nil
 	}
 	csrf, err := n.session(w, r)
 	if err != nil {
 		return err
+	}
+	if path == "/password" {
+		return n.passwordPage(w, r, csrf)
 	}
 	if r.Method == "POST" && path == "/operations" {
 		if err = n.enqueue(r.PostForm); err == badInput {
