@@ -1,10 +1,12 @@
 {{define "nodeFilter"}}<label>节点<select name="node"><option value="">全部节点</option>{{if .InvalidNode}}<option selected value="{{.InvalidNode}}">无效节点 #{{.InvalidNode}}</option>{{end}}{{range .Nodes}}<option value="{{.ID}}" {{if eq $.Node .ID}}selected{{end}}>{{nodeLabel .Name .ID}}</option>{{end}}</select></label>{{end}}
 {{define "history"}}
-<form class="filters" autocomplete="off">
+{{$audits := eq .Path "/audits"}}
+<form class="filters{{if $audits}} audit-filters{{end}}" autocomplete="off">
+{{if $audits}}<small class="audit-note">仅保留最近 30 天的连接日志</small>{{end}}
 {{template "nodeFilter" .}}
 <label>用户名<input name="user" value="{{.User}}" placeholder="完整用户名"></label>
-<label>起始时间（UTC）<input type="datetime-local" step="60" required name="from" value="{{.From}}"></label>
-<label>结束时间（UTC）<input type="datetime-local" step="60" required name="to" value="{{.To}}"></label>
+<label>{{if $audits}}断开时间从{{else}}起始时间{{end}}（UTC）<input type="datetime-local" step="60" required name="from" value="{{.From}}"></label>
+<label>{{if $audits}}到{{else}}结束时间{{end}}（UTC）<input type="datetime-local" step="60" required name="to" value="{{.To}}"></label>
 {{if .Group}}<label>粒度<select name="group"><option value="hour">小时</option><option value="day" {{if eq .Group "day"}}selected{{end}}>日</option><option value="month" {{if eq .Group "month"}}selected{{end}}>月</option></select></label>{{end}}
 <button>查询</button><a href="{{.Path}}">重置</a></form>
 {{if not .Error}}
@@ -20,7 +22,7 @@
 <tbody>{{range .Ranking}}<tr><td><a href="/traffic?user={{.Label}}&from={{$.From}}&to={{$.To}}&group={{$.Group}}{{if $.Node}}&node={{$.Node}}{{end}}">{{.Label}}</a></td>{{template "bytes" .}}
 <td>{{if $total.Total}}<span class="share"><progress aria-label="占总流量" value="{{.Total}}" max="{{$total.Total}}"></progress>{{percent .Total $total.Total}}</span>{{else}}—{{end}}</td>
 </tr>{{else}}<tr><td colspan="5" class="empty">所选时段暂无流量数据</td></tr>{{end}}</tbody></table></div></section></div>
-{{else}}<section><div class="row"><h2>历史连接 <small>按断开时间筛选 · 保留 30 天</small></h2>{{template "legend"}}</div>
+{{else}}<section><div class="row"><h2>历史连接 <small>差值 = 断开上报 − 基线 − 采样累计</small></h2>{{template "legend"}}</div>
 <div class="scroll"><table class="audits"><thead><tr><th>节点 / 用户</th><th>开始 / 结束</th><th>客户端 IP / VPN IP</th><th>采样累计</th><th>断开上报</th><th>差值</th><th>结束方式</th></tr></thead><tbody>
 {{range $i, $audit := .Audits}}<tr><td>{{nodeLabel .Name .NodeID}}<br><small>{{.Username}}</small></td><td>{{with .StartedAt}}{{stamp .}}{{else}}—{{end}}<br>{{stamp .EndedAt}}</td><td>{{or .RemoteIP "—"}}<br>{{if or .IPv4 .IPv6}}{{.IPv4}} {{.IPv6}}{{else}}—{{end}}</td>
 <td><span class="up" title="{{.CountedUp}} B">{{size .CountedUp}}</span><br><span class="down" title="{{.CountedDown}} B">{{size .CountedDown}}</span></td>
@@ -30,7 +32,7 @@
 <tr class="audit" id="audit-{{$i}}" hidden><td colspan="7"><div class="audit-detail">
 <div><span>连接信息</span>PID {{.PID}} · {{.Device}}<br>数据世代 <code>{{.Epoch}}</code><br>会话 <code>{{.SessionID}}</code></div>
 <div><span>字节数（上传 / 下载）</span>采样累计 {{.CountedUp}} / {{.CountedDown}}<br>断开上报 {{or .FinalUp "—"}} / {{or .FinalDown "—"}}<br>差值 {{or .DiffUp "—"}} / {{or .DiffDown "—"}}<br>基线 {{.BaseUp}} / {{.BaseDown}}</div></div></td></tr>
-{{else}}<tr><td colspan="7" class="empty">所选时段暂无历史连接</td></tr>{{end}}</tbody></table></div>
+{{else}}<tr><td colspan="7" class="empty"><div class="audit-empty">未找到符合条件的连接<small>试试扩大时间范围或重置筛选条件</small></div></td></tr>{{end}}</tbody></table></div>
 {{if .Prev}}<a href="{{.Prev}}">上一页</a>{{end}} {{if .Next}}<a href="{{.Next}}">下一页</a>{{end}}</section>{{end}}{{end}}{{end}}
 {{define "bytes"}}<td class="up" title="{{.Up}} B">{{size .Up}}</td><td class="down" title="{{.Down}} B">{{size .Down}}</td><td title="{{.Total}} B">{{size .Total}}</td>{{end}}
 {{define "empty"}}<tr><td colspan="4" class="empty">所选时段暂无流量数据</td></tr>{{end}}

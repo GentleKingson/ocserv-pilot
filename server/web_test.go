@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -255,9 +256,18 @@ func TestAdmin(t *testing.T) {
 	}
 	h.Status = json.RawMessage(`{"status":"ok"}`)
 	beat()
+	if body := request("/", nil, 200).Body.String(); strings.Contains(body, `data-refresh="nodes"`) || !strings.Contains(body, "在线节点") {
+		t.Fatal("overview should show only the node summary")
+	}
+	if body := request("/nodes", nil, 200).Body.String(); !strings.Contains(body, `<th class="node-value">连接数</th>`) || !strings.Contains(body, `<td class="node-value">3</td>`) {
+		t.Fatal("missing per-node connection count")
+	}
 	statusAt := n.Latest(1).StatusAt
 	if statusAt.IsZero() || n.Latest(1).Status != nil {
 		t.Fatal("expected only status timestamp")
+	}
+	if body := request("/nodes", nil, 200).Body.String(); !strings.Contains(body, `<code title="`+h.EpochID+`">`+h.EpochID[:8]+`</code>`) || !strings.Contains(body, `当前数据库 ID <code>`+h.EpochID+`</code>`) {
+		t.Fatal("missing epoch prefix or full ID")
 	}
 	h.Status = nil
 	if body := request("/online", nil, 200).Body.String(); strings.Count(body, `data-value="0">0s</td>`) != 3 {
@@ -417,4 +427,117 @@ func TestNodeStateAfterRestart(t *testing.T) {
 			t.Fatalf("%s: state %s, fresh %t", v.Name, v.State, v.Fresh)
 		}
 	}
+}
+
+func TestChangePassword(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "server.db")
+	db, err := OpenDB(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	n := NewNodes(db)
+	n.read, err = storage.OpenReader(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer n.read.Close()
+	if err := setPassword(db, []byte("old")); err != nil {
+		t.Fatal(err)
+	}
+	request := func(path string, session *http.Cookie, form url.Values, want int) *httptest.ResponseRecorder {
+		t.Helper()
+		method := "GET"
+		if form != nil {
+			method = "POST"
+		}
+		r := httptest.NewRequest(method, path, strings.NewReader(form.Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		if session != nil {
+			r.AddCookie(session)
+		}
+		w := httptest.NewRecorder()
+		n.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("%s: got %d, want %d", path, w.Code, want)
+		}
+		return w
+	}
+	login := func(password string, want int) *httptest.ResponseRecorder {
+		nonce := request("/login", nil, nil, 200).Result().Cookies()[0]
+		return request("/login", nonce, url.Values{"csrf": {nonce.Value}, "password": {password}}, want)
+	}
+	request("/password", nil, nil, 303)
+	first := login("old", 303).Result().Cookies()[1]
+	if !strings.Contains(request("/", first, nil, 200).Body.String(), `href="/password"`) {
+		t.Fatal("missing administrator link")
+	}
+	source := "/audits?user=Alice%26Bob&page=2"
+	body := request(source, first, nil, 200).Body.String()
+	link := regexp.MustCompile(`href="(/password[?][^"]+)"`).FindStringSubmatch(body)
+	if len(link) != 2 {
+		t.Fatal("missing password link with return target")
+	}
+	back := `href="/audits?user=Alice%26Bob&amp;page=2" class="password-back"`
+	if !strings.Contains(request(link[1], first, nil, 200).Body.String(), back) {
+		t.Fatal("password link lost audit filters")
+	}
+	for _, target := range []string{"", "//example.org", "https://example.org/nodes", "/password"} {
+		body := request("/password?returnTo="+url.QueryEscape(target), first, nil, 200).Body.String()
+		if !strings.Contains(body, `href="/" class="password-back"`) {
+			t.Fatal("invalid return target did not fall back to overview")
+		}
+	}
+	second := login("old", 303).Result().Cookies()[1]
+	csrfFor := func(session *http.Cookie) string {
+		t.Helper()
+		body := request("/password", session, nil, 200).Body.String()
+		match := regexp.MustCompile(`action="/password"[^>]*><input type="hidden" name="csrf" value="([a-f0-9]+)"`).FindStringSubmatch(body)
+		if len(match) != 2 {
+			t.Fatal("missing password form or CSRF")
+		}
+		return match[1]
+	}
+	form := url.Values{"current": {"old"}, "password": {"new"}, "confirm": {"new"}}
+	request("/password", nil, form, 303)
+	request("/password", first, form, 403)
+	form.Set("csrf", csrfFor(first))
+	form.Set("returnTo", source)
+	for _, test := range []struct{ current, next, confirm string }{
+		{"wrong", "new", "new"}, {"old", "new", "other"}, {"old", "", ""}, {"old", "old", "old"},
+		{"old", strings.Repeat("字", 25), strings.Repeat("字", 25)},
+	} {
+		form.Set("current", test.current)
+		form.Set("password", test.next)
+		form.Set("confirm", test.confirm)
+		if !strings.Contains(request("/password", first, form, 400).Body.String(), back) {
+			t.Fatal("validation error lost return target")
+		}
+	}
+	request("/", second, nil, 200)
+	next := strings.Repeat("字", 24)
+	form.Set("password", next)
+	form.Set("confirm", next)
+	res := request("/password", first, form, 303)
+	if res.Header().Get("Location") != "/login" {
+		t.Fatal("missing login redirect")
+	}
+	if cookies := res.Result().Cookies(); len(cookies) != 1 || cookies[0].Name != "__Host-session" || cookies[0].MaxAge >= 0 {
+		t.Fatal("session cookie not cleared")
+	}
+	request("/", first, nil, 303)
+	request("/", second, nil, 303)
+	login("old", 401)
+	active := login(next, 303).Result().Cookies()[1]
+	// 模拟已验证当前密码，但提交写事务之前用户退出登录。
+	var hash []byte
+	if err := db.QueryRow(`SELECT password_hash FROM admins WHERE id=1`).Scan(&hash); err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256([]byte(active.Value))
+	request("/logout", active, url.Values{"csrf": {csrfFor(active)}}, 303)
+	if err := replacePassword(db, []byte("stale"), hash, digest[:]); err != http.ErrNoCookie {
+		t.Fatalf("logged-out password change: %v", err)
+	}
+	login(next, 303)
 }

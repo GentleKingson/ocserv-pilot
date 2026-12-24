@@ -427,7 +427,7 @@ document.addEventListener("submit", async event => {
       : {
         rotate: `将为节点 ${node} 生成新 Token，旧 Token 会立即失效。`,
         revoke: `节点 ${node} 将立即失去上报权限，需轮换 Token 才能恢复。`,
-        confirm: `将节点 ${node} 切换至新世代 ${data.get("epoch")}。旧世代的历史数据将保留，之后不再接收新数据。`,
+        confirm: `将节点 ${node} 绑定到新数据库 ID ${data.get("epoch")}。中心保留历史数据，停止接收旧数据库的上报。`,
       }[button.value];
     if (warning && !await confirmAction(button, warning)) return;
     if (register?.open) register.querySelector(".secondary").disabled = true;
@@ -451,7 +451,7 @@ document.addEventListener("submit", async event => {
     if (text) {
       showToken(text, button.value);
     } else {
-      feedback(button.value === "revoke" ? `已吊销 ${node} 的 Token` : `已为 ${node} 启用新世代`);
+      feedback(button.value === "revoke" ? `已吊销 ${node} 的 Token` : `已为 ${node} 确认新数据库 ID`);
     }
   } catch {
     if (register?.open) register.close();

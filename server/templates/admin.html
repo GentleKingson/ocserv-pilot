@@ -17,7 +17,7 @@
 
 {{define "layout"}}{{template "head" .}}
 {{if or (eq .Path "/") .Group}}<script defer src="/static/chart.umd.min.js"></script>{{end}}
-<script defer src="/static/admin.js"></script>
+{{if ne .Path "/password"}}<script defer src="/static/admin.js"></script>{{end}}
 <body>
 <aside>{{template "brand"}}
 <nav aria-label="主导航">
@@ -31,7 +31,22 @@
 <a href="/operations"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 6a6 6 0 0 0-1 6l-10 7 3 3 8-9a6 6 0 0 0 8-7l-4 4-4-4 4-4a6 6 0 0 0-4 4Z"/></svg> 运维</a>
 </nav></aside>
 <header><span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M2 12h20 M12 2q-9 10 0 20 9-10 0-20"/></svg> 控制台 <i>/</i> {{.Title}}</span>
-<form method="post" action="/logout">{{template "csrf" .CSRF}}<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21q0-7 8-7t8 7"/></svg> 管理员 <button class="plain"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3H3v18h7m-1-9h13l-5-5m5 5-5 5"/></svg> 退出</button></form></header>
+<form method="post" action="/logout">{{template "csrf" .CSRF}}<a class="account-link" href="/password{{if and .ReturnTo (ne .ReturnTo "/")}}?returnTo={{.ReturnTo}}{{end}}" title="修改密码"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21q0-7 8-7t8 7"/></svg> 管理员</a><button class="plain"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3H3v18h7m-1-9h13l-5-5m5 5-5 5"/></svg> 退出</button></form>
+</header>
+{{if eq .Path "/password"}}
+<main class="password-page">
+<div class="password-title"><a href="{{.ReturnTo}}" class="password-back">← 返回</a><h1>修改密码</h1></div>
+<form method="post" action="/password" aria-describedby="password-note">{{template "csrf" .CSRF}}
+<input type="hidden" name="returnTo" value="{{.ReturnTo}}">
+<p id="password-note">修改后，所有设备都需要重新登录。</p>
+{{if .Error}}<p role="alert">{{.Error}}</p>{{end}}
+<label>当前密码<input type="password" name="current" autocomplete="current-password" required autofocus></label>
+<label>新密码<input type="password" name="password" autocomplete="new-password" required></label>
+<label>确认新密码<input type="password" name="confirm" autocomplete="new-password" required></label>
+<button>修改并重新登录</button>
+</form>
+</main>
+{{else}}
 <main><div class="row title"><h1>{{.Title}}</h1>
 <div class="sync"><small id="time" data-now="{{.Now.Unix}}">{{if not .History}}自动刷新（10s）· {{end}}更新于 {{.Now.Format "15:04:05"}} UTC</small>
 {{if not .History}}<button class="secondary" id="refresh"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 10a9 9 0 1 0-1 7 M21 4v6h-6"/></svg> 刷新</button>{{end}}
@@ -68,10 +83,11 @@
 </form>{{end}}
 {{if .History}}{{template "history" .}}{{else}}
 <div id="live">
-{{if eq .Path "/"}}{{template "overview" .}}{{end}}
-{{if eq .Path "/online"}}{{template "online" .}}{{else if eq .Path "/operations"}}{{template "operations" .}}{{else}}{{template "nodes" .}}{{end}}
+{{if eq .Path "/"}}{{template "overview" .}}
+{{else if eq .Path "/online"}}{{template "online" .}}{{else if eq .Path "/operations"}}{{template "operations" .}}{{else}}{{template "nodes" .}}{{end}}
 </div>{{end}}</main>
 <p role="status" id="feedback"></p><dialog id="confirm" aria-labelledby="confirm-title" aria-describedby="impact"><form method="dialog"><h2 id="confirm-title">确认操作</h2><p id="impact"></p><footer><button class="secondary" value="cancel" autofocus>取消</button><button value="ok">确认</button></footer></form></dialog>
+{{end}}
 </body></html>{{end}}
 
 {{define "overview"}}
@@ -84,42 +100,42 @@
 </section>
 {{$nodeIssue := or .Incomplete (ne .Online (len .Nodes))}}
 <div class="notice" data-refresh="notice">{{if or $nodeIssue (ne .ValidRates .Connections)}}<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 1 21h22ZM12 10v4m0 3v.5"/></svg> {{if $nodeIssue}}部分节点离线或数据不完整。{{end}}{{if .Connections}}已获取 {{.ValidRates}} / {{.Connections}} 条连接的实时速率。{{end}}<a href="/nodes">查看节点</a>{{end}}</div>
-<div class="summary"><section><div class="row"><h2>流量趋势 <small>过去 24 小时（UTC）· 空白处无数据</small></h2>{{template "legend"}}</div>
+<section class="totals" data-refresh="totals"><div><h2>今日流量</h2>{{template "total" .Today}}</div><div><h2>本月流量</h2>{{template "total" .Month}}</div></section>
+<section class="summary"><div class="row"><h2>流量趋势 <small>过去 24 小时（UTC）· 空白处无数据</small></h2>{{template "legend"}}</div>
 <div class="plot"><canvas data-values="{{.TrendJSON}}" aria-label="逐小时上传与下载"></canvas></div>
 </section>
-<section class="totals" data-refresh="totals"><div><h2>今日流量</h2>{{template "total" .Today}}</div><div><h2>本月流量</h2>{{template "total" .Month}}</div></section></div>
 {{end}}
 {{define "legend"}}<span class="legend"><span class="up">上传</span><span class="down">下载</span></span>{{end}}
 {{define "value"}}{{with parts .}}{{index . 0}} <small>{{index . 1}}</small>{{end}}{{end}}
-{{define "total"}}{{with .}}<b>{{template "value" (size .Total)}}</b><span class="up">↑ {{size .Up}}</span> <span class="down">↓ {{size .Down}}</span>{{else}}<b>暂无数据</b>{{end}}{{end}}
+{{define "total"}}{{with .}}<b>{{template "value" (size .Total)}}</b><span class="up">↑ {{size .Up}}</span> <span class="down">↓ {{size .Down}}</span>{{else}}<span class="no-total">暂无数据</span>{{end}}{{end}}
 
-{{define "nodes"}}<section><div class="row"><h2>{{if eq .Path "/"}}节点状态{{else}}已添加节点{{end}} <small data-refresh="node-count">共 {{len .Nodes}} 个</small></h2>{{if eq .Path "/"}}<a href="/nodes">查看全部 →</a>{{end}}</div>
+{{define "nodes"}}<section><div class="row"><h2>已添加节点 <small data-refresh="node-count">共 {{len .Nodes}} 个</small></h2></div>
 <div class="scroll"><table><thead><tr>
-<th>节点</th><th>状态</th>{{if eq .Path "/"}}<th class="num">连接数</th>{{end}}
-<th>Agent 版本</th><th>最后心跳</th><th class="num">时钟偏差</th>
-{{if eq .Path "/nodes"}}<th>数据世代</th><th class="node-actions">操作</th>{{end}}
+<th>节点</th><th>状态</th><th class="node-value">连接数</th>
+<th>Agent 版本</th><th>最后心跳</th><th class="node-value">时钟偏差</th>
+<th title="节点本地数据库的标识，换用新库时会变化">节点数据库 ID</th><th class="node-actions">操作</th>
 </tr></thead><tbody data-refresh="nodes">
 {{range .Nodes}}
 <tr {{if .Stale}}class="stale"{{end}}>
 <td><a id="node-{{.ID}}" href="/traffic?node={{.ID}}">{{nodeLabel .Name .ID}}</a></td>
 <td>{{template "state" .}}</td>
-{{if eq $.Path "/"}}<td class="num">{{if .Fresh}}{{len .Online}}{{else}}—{{end}}</td>{{end}}
+<td class="node-value">{{if .Fresh}}{{len .Online}}{{else}}—{{end}}</td>
 <td><code>{{or .Version "—"}}</code></td>
 <td>{{with .Last}}<time title="{{stamp .}} UTC">{{relative $.Now .}}</time>{{else}}—{{end}}</td>
-<td class="num">{{with .Clock}}{{if .Warning}}<span class="warn" title="节点与服务端时钟偏差过大，可能影响流量统计的时间归属">偏差过高</span> {{end}}{{printf "%+.2f s" .Offset}}{{else}}—{{end}}</td>
-{{if eq $.Path "/nodes"}}
-<td><button class="plain expand" id="toggle-{{.ID}}" aria-controls="epoch-{{.ID}}" aria-expanded="false">查看{{if .Pending}} <span class="tag partial">待确认 {{len .Pending}}</span>{{end}}</button></td>
+<td class="node-value">{{with .Clock}}{{if .Warning}}<span class="warn" title="节点与服务端时钟偏差过大，可能影响流量统计的时间归属">偏差过高</span> {{end}}{{printf "%+.2f s" .Offset}}{{else}}—{{end}}</td>
+<td><button class="plain expand epoch-toggle" id="toggle-{{.ID}}" aria-controls="epoch-{{.ID}}" aria-expanded="false">
+{{if .Epoch}}<code title="{{.Epoch}}">{{printf "%.8s" .Epoch}}</code>{{else}}等待首次连接{{end}}{{if .Pending}} <span class="tag partial">待确认 {{len .Pending}}</span>{{end}}</button></td>
 <td class="node-actions"><button class="plain menu" id="trigger-{{.ID}}" popovertarget="actions-{{.ID}}" aria-label="节点操作">•••</button>
 <form popover id="actions-{{.ID}}" class="action" method="post" data-node-name="{{nodeLabel .Name .ID}}">{{template "csrf" $.CSRF}}<input type="hidden" name="id" value="{{.ID}}">
 <button class="plain" name="action" value="rotate" data-title="轮换节点 Token？">轮换 Token</button>
 {{if .Authorized}}<button class="plain warn" name="action" value="revoke" data-title="吊销节点 Token？">吊销 Token</button>{{end}}</form></td></tr>
-<tr class="epoch" id="epoch-{{.ID}}" hidden><td colspan="7"><div class="epoch-detail">当前世代 <code>{{or .Epoch "等待首次连接"}}</code>
+<tr class="epoch" id="epoch-{{.ID}}" hidden><td colspan="8"><div class="epoch-detail">当前数据库 ID <code>{{or .Epoch "等待首次连接"}}</code>
 {{$node:=.}}{{range .Pending}}
 <form class="action" method="post" data-node-name="{{nodeLabel $node.Name $node.ID}}">{{template "csrf" $.CSRF}}
 <input type="hidden" name="id" value="{{$node.ID}}"><input type="hidden" name="epoch" value="{{.}}">
-待确认 <code>{{.}}</code><button id="confirm-{{$node.ID}}-{{.}}" name="action" value="confirm" data-title="启用新世代？">启用新世代</button></form>
-{{end}}</div></td>{{end}}</tr>
-{{else}}<tr><td colspan="{{if eq .Path "/"}}6{{else}}7{{end}}" class="empty">尚未添加任何节点</td></tr>{{end}}
+待确认 <code>{{.}}</code><button id="confirm-{{$node.ID}}-{{.}}" name="action" value="confirm" data-title="确认新数据库 ID？">确认新数据库 ID</button></form>
+{{end}}</div></td></tr>
+{{else}}<tr><td colspan="8" class="empty">尚未添加任何节点</td></tr>{{end}}
 </tbody></table></div></section>{{end}}
 {{define "state"}}<span class="tag {{if .Fresh}}{{if .Partial}}partial{{else}}fresh{{end}}{{else if .Stale}}danger{{else if .Authorized}}waiting{{end}}">{{.State}}</span>{{end}}
 
