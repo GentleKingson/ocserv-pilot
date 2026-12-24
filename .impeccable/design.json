@@ -1,0 +1,493 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-23T17:19:43.089271+00:00",
+  "title": "Design System: OcservPilot",
+  "extensions": {
+    "colorMeta": {
+      "ink": {
+        "displayName": "石墨黑",
+        "role": "primary",
+        "canonical": "#1d1d1d",
+        "tonalRamp": [
+          "oklch(15% 0.0000 180.0)",
+          "oklch(26% 0.0000 180.0)",
+          "oklch(38% 0.0000 180.0)",
+          "oklch(49% 0.0000 180.0)",
+          "oklch(61% 0.0000 180.0)",
+          "oklch(72% 0.0000 180.0)",
+          "oklch(84% 0.0000 180.0)",
+          "oklch(95% 0.0000 180.0)"
+        ]
+      },
+      "paper": {
+        "displayName": "纸白",
+        "role": "neutral",
+        "canonical": "#fff",
+        "tonalRamp": [
+          "oklch(15% 0.0000 153.4)",
+          "oklch(26% 0.0000 153.4)",
+          "oklch(38% 0.0000 153.4)",
+          "oklch(49% 0.0000 153.4)",
+          "oklch(61% 0.0000 153.4)",
+          "oklch(72% 0.0000 153.4)",
+          "oklch(84% 0.0000 153.4)",
+          "oklch(95% 0.0000 153.4)"
+        ]
+      },
+      "rail": {
+        "displayName": "侧栏灰",
+        "role": "neutral",
+        "canonical": "#fafafa",
+        "tonalRamp": [
+          "oklch(15% 0.0000 116.6)",
+          "oklch(26% 0.0000 116.6)",
+          "oklch(38% 0.0000 116.6)",
+          "oklch(49% 0.0000 116.6)",
+          "oklch(61% 0.0000 116.6)",
+          "oklch(72% 0.0000 116.6)",
+          "oklch(84% 0.0000 116.6)",
+          "oklch(95% 0.0000 116.6)"
+        ]
+      },
+      "border": {
+        "displayName": "分隔灰",
+        "role": "neutral",
+        "canonical": "#e6e6e6",
+        "tonalRamp": [
+          "oklch(15% 0.0000 45.0)",
+          "oklch(26% 0.0000 45.0)",
+          "oklch(38% 0.0000 45.0)",
+          "oklch(49% 0.0000 45.0)",
+          "oklch(61% 0.0000 45.0)",
+          "oklch(72% 0.0000 45.0)",
+          "oklch(84% 0.0000 45.0)",
+          "oklch(95% 0.0000 45.0)"
+        ]
+      },
+      "control": {
+        "displayName": "控件灰",
+        "role": "neutral",
+        "canonical": "#d4d4d4",
+        "tonalRamp": [
+          "oklch(15% 0.0000 180.0)",
+          "oklch(26% 0.0000 180.0)",
+          "oklch(38% 0.0000 180.0)",
+          "oklch(49% 0.0000 180.0)",
+          "oklch(61% 0.0000 180.0)",
+          "oklch(72% 0.0000 180.0)",
+          "oklch(84% 0.0000 180.0)",
+          "oklch(95% 0.0000 180.0)"
+        ]
+      },
+      "selected": {
+        "displayName": "选中灰",
+        "role": "neutral",
+        "canonical": "#ededed",
+        "tonalRamp": [
+          "oklch(15% 0.0000 116.6)",
+          "oklch(26% 0.0000 116.6)",
+          "oklch(38% 0.0000 116.6)",
+          "oklch(49% 0.0000 116.6)",
+          "oklch(61% 0.0000 116.6)",
+          "oklch(72% 0.0000 116.6)",
+          "oklch(84% 0.0000 116.6)",
+          "oklch(95% 0.0000 116.6)"
+        ]
+      },
+      "muted": {
+        "displayName": "辅助灰",
+        "role": "neutral",
+        "canonical": "#646464",
+        "tonalRamp": [
+          "oklch(15% 0.0000 164.1)",
+          "oklch(26% 0.0000 164.1)",
+          "oklch(38% 0.0000 164.1)",
+          "oklch(49% 0.0000 164.1)",
+          "oklch(61% 0.0000 164.1)",
+          "oklch(72% 0.0000 164.1)",
+          "oklch(84% 0.0000 164.1)",
+          "oklch(95% 0.0000 164.1)"
+        ]
+      },
+      "link": {
+        "displayName": "链接灰蓝",
+        "role": "neutral",
+        "canonical": "#374859",
+        "tonalRamp": [
+          "oklch(15% 0.0080 248.8)",
+          "oklch(26% 0.0174 248.8)",
+          "oklch(38% 0.0271 248.8)",
+          "oklch(49% 0.0343 248.8)",
+          "oklch(61% 0.0362 248.8)",
+          "oklch(72% 0.0289 248.8)",
+          "oklch(84% 0.0174 248.8)",
+          "oklch(95% 0.0051 248.8)"
+        ]
+      },
+      "focus": {
+        "displayName": "焦点蓝",
+        "role": "semantic",
+        "canonical": "#2367bd",
+        "tonalRamp": [
+          "oklch(15% 0.0332 256.4)",
+          "oklch(26% 0.0725 256.4)",
+          "oklch(38% 0.1133 256.4)",
+          "oklch(49% 0.1435 256.4)",
+          "oklch(61% 0.1510 256.4)",
+          "oklch(72% 0.1208 256.4)",
+          "oklch(84% 0.0725 256.4)",
+          "oklch(95% 0.0211 256.4)"
+        ]
+      },
+      "chart-up": {
+        "displayName": "堇紫",
+        "role": "secondary",
+        "canonical": "#8D58EE",
+        "tonalRamp": [
+          "oklch(15% 0.0473 295.4)",
+          "oklch(26% 0.1031 295.4)",
+          "oklch(38% 0.1611 295.4)",
+          "oklch(49% 0.2041 295.4)",
+          "oklch(61% 0.2148 295.4)",
+          "oklch(72% 0.1719 295.4)",
+          "oklch(84% 0.1031 295.4)",
+          "oklch(95% 0.0301 295.4)"
+        ]
+      },
+      "chart-down": {
+        "displayName": "天蓝",
+        "role": "secondary",
+        "canonical": "#4290F0",
+        "tonalRamp": [
+          "oklch(15% 0.0358 255.2)",
+          "oklch(26% 0.0782 255.2)",
+          "oklch(38% 0.1221 255.2)",
+          "oklch(49% 0.1547 255.2)",
+          "oklch(61% 0.1628 255.2)",
+          "oklch(72% 0.1303 255.2)",
+          "oklch(84% 0.0782 255.2)",
+          "oklch(95% 0.0228 255.2)"
+        ]
+      },
+      "confirm": {
+        "displayName": "确认红",
+        "role": "semantic",
+        "canonical": "#b32424",
+        "tonalRamp": [
+          "oklch(15% 0.0394 26.6)",
+          "oklch(26% 0.0859 26.6)",
+          "oklch(38% 0.1343 26.6)",
+          "oklch(49% 0.1701 26.6)",
+          "oklch(61% 0.1790 26.6)",
+          "oklch(72% 0.1432 26.6)",
+          "oklch(84% 0.0859 26.6)",
+          "oklch(95% 0.0251 26.6)"
+        ]
+      },
+      "fresh": {
+        "displayName": "在线绿",
+        "role": "semantic",
+        "canonical": "#086b42",
+        "tonalRamp": [
+          "oklch(15% 0.0234 158.0)",
+          "oklch(26% 0.0510 158.0)",
+          "oklch(38% 0.0797 158.0)",
+          "oklch(49% 0.1009 158.0)",
+          "oklch(61% 0.1062 158.0)",
+          "oklch(72% 0.0850 158.0)",
+          "oklch(84% 0.0510 158.0)",
+          "oklch(95% 0.0149 158.0)"
+        ]
+      },
+      "fresh-bg": {
+        "displayName": "在线底色",
+        "role": "semantic",
+        "canonical": "#e4f6ed",
+        "tonalRamp": [
+          "oklch(15% 0.0049 164.5)",
+          "oklch(26% 0.0107 164.5)",
+          "oklch(38% 0.0168 164.5)",
+          "oklch(49% 0.0213 164.5)",
+          "oklch(61% 0.0224 164.5)",
+          "oklch(72% 0.0179 164.5)",
+          "oklch(84% 0.0107 164.5)",
+          "oklch(95% 0.0031 164.5)"
+        ]
+      },
+      "partial": {
+        "displayName": "部分数据黄",
+        "role": "semantic",
+        "canonical": "#715500",
+        "tonalRamp": [
+          "oklch(15% 0.0210 86.4)",
+          "oklch(26% 0.0458 86.4)",
+          "oklch(38% 0.0715 86.4)",
+          "oklch(49% 0.0906 86.4)",
+          "oklch(61% 0.0953 86.4)",
+          "oklch(72% 0.0763 86.4)",
+          "oklch(84% 0.0458 86.4)",
+          "oklch(95% 0.0133 86.4)"
+        ]
+      },
+      "partial-bg": {
+        "displayName": "部分数据底色",
+        "role": "semantic",
+        "canonical": "#fff6c7",
+        "tonalRamp": [
+          "oklch(15% 0.0135 98.4)",
+          "oklch(26% 0.0294 98.4)",
+          "oklch(38% 0.0459 98.4)",
+          "oklch(49% 0.0582 98.4)",
+          "oklch(61% 0.0612 98.4)",
+          "oklch(72% 0.0490 98.4)",
+          "oklch(84% 0.0294 98.4)",
+          "oklch(95% 0.0086 98.4)"
+        ]
+      },
+      "waiting": {
+        "displayName": "等待蓝",
+        "role": "semantic",
+        "canonical": "#37527a",
+        "tonalRamp": [
+          "oklch(15% 0.0163 258.0)",
+          "oklch(26% 0.0356 258.0)",
+          "oklch(38% 0.0557 258.0)",
+          "oklch(49% 0.0705 258.0)",
+          "oklch(61% 0.0742 258.0)",
+          "oklch(72% 0.0594 258.0)",
+          "oklch(84% 0.0356 258.0)",
+          "oklch(95% 0.0104 258.0)"
+        ]
+      },
+      "waiting-bg": {
+        "displayName": "等待底色",
+        "role": "semantic",
+        "canonical": "#edf3fc",
+        "tonalRamp": [
+          "oklch(15% 0.0030 258.3)",
+          "oklch(26% 0.0066 258.3)",
+          "oklch(38% 0.0103 258.3)",
+          "oklch(49% 0.0130 258.3)",
+          "oklch(61% 0.0137 258.3)",
+          "oklch(72% 0.0109 258.3)",
+          "oklch(84% 0.0066 258.3)",
+          "oklch(95% 0.0019 258.3)"
+        ]
+      },
+      "danger": {
+        "displayName": "异常红",
+        "role": "semantic",
+        "canonical": "#a61c12",
+        "tonalRamp": [
+          "oklch(15% 0.0383 29.5)",
+          "oklch(26% 0.0835 29.5)",
+          "oklch(38% 0.1305 29.5)",
+          "oklch(49% 0.1653 29.5)",
+          "oklch(61% 0.1740 29.5)",
+          "oklch(72% 0.1392 29.5)",
+          "oklch(84% 0.0835 29.5)",
+          "oklch(95% 0.0244 29.5)"
+        ]
+      },
+      "danger-bg": {
+        "displayName": "异常底色",
+        "role": "semantic",
+        "canonical": "#ffeceb",
+        "tonalRamp": [
+          "oklch(15% 0.0046 21.2)",
+          "oklch(26% 0.0100 21.2)",
+          "oklch(38% 0.0156 21.2)",
+          "oklch(49% 0.0197 21.2)",
+          "oklch(61% 0.0208 21.2)",
+          "oklch(72% 0.0166 21.2)",
+          "oklch(84% 0.0100 21.2)",
+          "oklch(95% 0.0029 21.2)"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "body": {
+        "displayName": "正文",
+        "purpose": "表格和控件"
+      },
+      "headline": {
+        "displayName": "页标题",
+        "purpose": "当前页面"
+      },
+      "title": {
+        "displayName": "区块标题",
+        "purpose": "表格和图表标题"
+      },
+      "metric": {
+        "displayName": "指标",
+        "purpose": "总览数值"
+      },
+      "label": {
+        "displayName": "标签",
+        "purpose": "表头和表单标签"
+      },
+      "mono": {
+        "displayName": "等宽",
+        "purpose": "地址和命令"
+      }
+    },
+    "shadows": [
+      {
+        "name": "panel",
+        "value": "0 1px 2px #00000008",
+        "purpose": "内容区"
+      },
+      {
+        "name": "login",
+        "value": "0 4px 20px #00000008",
+        "purpose": "登录面板"
+      },
+      {
+        "name": "menu",
+        "value": "0 4px 16px #0002",
+        "purpose": "操作菜单"
+      },
+      {
+        "name": "dialog",
+        "value": "0 12px 40px #0002",
+        "purpose": "对话框"
+      },
+      {
+        "name": "header",
+        "value": "inset 0 1px #e6e6e6, inset 0 -1px #e6e6e6",
+        "purpose": "固定表头"
+      }
+    ],
+    "motion": [
+      {
+        "name": "chart",
+        "value": "none",
+        "purpose": "图表更新关闭动画"
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "compact-max",
+        "value": "1340px"
+      },
+      {
+        "name": "columns-max",
+        "value": "1230px"
+      },
+      {
+        "name": "summary-max",
+        "value": "1050px"
+      },
+      {
+        "name": "mobile-max",
+        "value": "760px"
+      },
+      {
+        "name": "node-container-max",
+        "value": "760px"
+      },
+      {
+        "name": "table-min-width",
+        "value": "1051px"
+      },
+      {
+        "name": "table-min-height",
+        "value": "680px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "主按钮",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "提交表单",
+      "html": "<button type=\"button\" class=\"ds-button-primary\">添加节点</button>",
+      "css": ".ds-button-primary{box-sizing:border-box;font:14px/20px system-ui,\"Noto Sans CJK SC\",sans-serif;font-variant-numeric:tabular-nums;color:var(--ink,#1d1d1d);display:inline-flex;align-items:center;justify-content:center;height:32px;padding:0 16px;font-weight:500;background:var(--ink,#1d1d1d);color:var(--paper,#fff);border:1px solid transparent;border-radius:6px;cursor:pointer;}.ds-button-primary:hover,.ds-button-primary:active{background:#383838;}.ds-button-primary:disabled{opacity:.6;cursor:progress}.ds-button-primary:focus-visible{outline:2px solid var(--focus,#2367bd);outline-offset:2px}"
+    },
+    {
+      "name": "次按钮",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "保留退出路径",
+      "html": "<button type=\"button\" class=\"ds-button-secondary\">取消</button>",
+      "css": ".ds-button-secondary{box-sizing:border-box;font:14px/20px system-ui,\"Noto Sans CJK SC\",sans-serif;font-variant-numeric:tabular-nums;color:var(--ink,#1d1d1d);display:inline-flex;align-items:center;justify-content:center;height:32px;padding:0 12px;font-weight:500;background:var(--paper,#fff);color:var(--ink,#1d1d1d);border:1px solid var(--control,#d4d4d4);border-radius:6px;cursor:pointer;}.ds-button-secondary:hover,.ds-button-secondary:active{background:var(--selected,#ededed);border-color:#aaa;}.ds-button-secondary:disabled{opacity:.6;cursor:progress}.ds-button-secondary:focus-visible{outline:2px solid var(--focus,#2367bd);outline-offset:2px}"
+    },
+    {
+      "name": "确认按钮",
+      "kind": "button",
+      "refersTo": "button-confirm",
+      "description": "确认影响范围后执行",
+      "html": "<button type=\"button\" class=\"ds-button-confirm\">确认</button>",
+      "css": ".ds-button-confirm{box-sizing:border-box;font:14px/20px system-ui,\"Noto Sans CJK SC\",sans-serif;font-variant-numeric:tabular-nums;color:var(--ink,#1d1d1d);display:inline-flex;align-items:center;justify-content:center;height:32px;padding:0 16px;font-weight:500;background:var(--confirm,#b32424);color:var(--paper,#fff);border:1px solid transparent;border-radius:6px;cursor:pointer;}.ds-button-confirm:hover,.ds-button-confirm:active{background:#931919;}.ds-button-confirm:disabled{opacity:.6;cursor:progress}.ds-button-confirm:focus-visible{outline:2px solid var(--focus,#2367bd);outline-offset:2px}"
+    },
+    {
+      "name": "文字按钮",
+      "kind": "button",
+      "refersTo": "button-plain",
+      "description": "行内操作",
+      "html": "<button type=\"button\" class=\"ds-button-plain\">解除封禁</button>",
+      "css": ".ds-button-plain{box-sizing:border-box;font:14px/20px system-ui,\"Noto Sans CJK SC\",sans-serif;font-variant-numeric:tabular-nums;color:var(--ink,#1d1d1d);background:none;border:none;padding:0;color:var(--link,#374859);cursor:pointer;text-underline-offset:3px;}.ds-button-plain:hover,.ds-button-plain:active{text-decoration:underline}.ds-button-plain:disabled{opacity:.6;cursor:progress}.ds-button-plain:focus-visible{outline:2px solid var(--focus,#2367bd);outline-offset:2px}"
+    },
+    {
+      "name": "筛选输入框",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "按用户名查找",
+      "html": "<input class=\"ds-input\" aria-label=\"用户名\" value=\"alice\">",
+      "css": ".ds-input{box-sizing:border-box;font:14px/20px system-ui,\"Noto Sans CJK SC\",sans-serif;font-variant-numeric:tabular-nums;color:var(--ink,#1d1d1d);background:var(--paper,#fff);width:100%;height:32px;border:1px solid var(--control,#d4d4d4);border-radius:6px;padding:0 10px;}.ds-input:hover,.ds-input:active{border-color:#a3a3a3}.ds-input:focus-visible{outline:2px solid var(--focus,#2367bd);outline-offset:2px}"
+    },
+    {
+      "name": "当前页面",
+      "kind": "nav",
+      "refersTo": "nav-current",
+      "description": "标记所在栏目",
+      "html": "<a class=\"ds-nav-current\" role=\"link\" tabindex=\"0\" aria-current=\"page\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M3 10 12 3l9 7v11h-6v-7H9v7H3Z\"/></svg>总览</a>",
+      "css": ".ds-nav-current{box-sizing:border-box;font:14px/20px system-ui,\"Noto Sans CJK SC\",sans-serif;font-variant-numeric:tabular-nums;color:var(--ink,#1d1d1d);display:flex;align-items:center;gap:10px;font-size:15px;background:var(--selected,#ededed);font-weight:600;border-radius:6px;padding:10px 12px 10px 20px;cursor:pointer;}.ds-nav-current:hover,.ds-nav-current:active{background:var(--selected,#ededed);text-decoration:none}.ds-nav-current:focus-visible{outline:2px solid var(--focus,#2367bd);outline-offset:-2px}"
+    },
+    {
+      "name": "在线标签",
+      "kind": "chip",
+      "refersTo": "tag-fresh",
+      "description": "节点已上报完整数据",
+      "html": "<span class=\"ds-tag-fresh\">在线</span>",
+      "css": ".ds-tag-fresh{box-sizing:border-box;font:14px/20px system-ui,\"Noto Sans CJK SC\",sans-serif;font-variant-numeric:tabular-nums;color:var(--ink,#1d1d1d);display:inline-flex;align-items:center;gap:6px;padding:1px 8px;font-size:12px;background:var(--fresh-bg,#e4f6ed);color:var(--fresh,#086b42);border-radius:6px;}.ds-tag-fresh::before{content:\"\";width:6px;height:6px;background:currentColor;border-radius:50%}"
+    },
+    {
+      "name": "流量指标",
+      "kind": "card",
+      "refersTo": "metrics",
+      "description": "同一时段的累计值",
+      "html": "<section class=\"ds-metrics\"><div class=\"ds-value\">总流量<b class=\"ds-number\">24 <small class=\"ds-unit\">GiB</small></b></div></section>",
+      "css": ".ds-metrics{box-sizing:border-box;font:14px/20px system-ui,\"Noto Sans CJK SC\",sans-serif;font-variant-numeric:tabular-nums;color:var(--ink,#1d1d1d);padding:18px 0;background:var(--paper,#fff);border:1px solid var(--border,#e6e6e6);border-radius:10px;box-shadow:0 1px 2px #00000008;}.ds-value{padding:0 20px;color:var(--muted,#646464);font-size:13px;}.ds-number{display:block;font-size:24px;line-height:32px;font-weight:600;letter-spacing:-.025em;margin-top:6px;color:var(--ink,#1d1d1d);}.ds-unit{font-size:14px;font-weight:400;letter-spacing:normal;color:var(--muted,#646464);}"
+    },
+    {
+      "name": "流量图例",
+      "kind": "custom",
+      "refersTo": "legend",
+      "description": "用线型和文字区分方向",
+      "html": "<div class=\"ds-legend\"><span class=\"ds-up\">上传</span><span class=\"ds-down\">下载</span></div>",
+      "css": ".ds-legend{box-sizing:border-box;font:14px/20px system-ui,\"Noto Sans CJK SC\",sans-serif;font-variant-numeric:tabular-nums;color:var(--ink,#1d1d1d);display:flex;align-items:center;gap:18px;color:var(--muted,#646464);}.ds-up::before,.ds-down::before{content:\"\";display:inline-block;width:18px;vertical-align:4px;margin-right:6px;border-top:2px dashed var(--chart-up,#8D58EE);}.ds-down::before{border-top:2px solid var(--chart-down,#4290F0);}"
+    }
+  ],
+  "narrative": {
+    "northStar": "运维工作台",
+    "overview": "管理员先扫一眼在线节点和活跃连接，再沿着异常状态找到具体记录。白底上用浅灰表头和细线固定阅读顺序，留出足够空间让数字按列对齐。\n\n浅灰分区、细边框和轻阴影让面板层次清楚，控件保持紧凑。主操作用石墨黑，上传用堇紫，下载用天蓝。管理员准备断开连接时，确认框把节点、目标和影响范围放在按钮之前。",
+    "keyCharacteristics": [
+      "指标并排共享一个面板，单位紧跟数值。",
+      "状态点配中文标签，流量线配线型和方向文字。",
+      "长表保留表头，窄屏保留操作入口。"
+    ],
+    "rules": [],
+    "dos": [
+      "Do 让数值列右对齐，单位与数值同列，保留等宽数字。",
+      "Do 同时标出上传虚线和下载实线，让灰度下也能识别方向。",
+      "Do 让过期记录保留原值和状态说明，缺少有效速率时显示「—」。"
+    ],
+    "donts": [
+      "Don't 把缺失样本画成零值，或跨过缺失时段连线。",
+      "Don't 只用颜色表示在线、等待或异常。",
+      "Don't 把确认框的默认焦点放到执行按钮上。"
+    ]
+  }
+}

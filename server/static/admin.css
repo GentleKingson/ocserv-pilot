@@ -64,14 +64,25 @@ strong,nav a,header,header span,header form,.row,.sync,button,.notice,.metrics s
 strong { font-size: 18px; font-weight: 600 }
 aside .brand { width: 100%; height: 60px; padding: 0 20px; border-bottom: var(--line) }
 nav { padding: 0 12px }
-nav small { display: block; margin: 26px 12px 8px; font-size: 12px }
-nav a {
-  padding: 8px 12px;
+nav small {
+  display: flex;
+  align-items: center;
   gap: 12px;
-  margin-bottom: 3px;
+  margin: 24px 10px 10px;
+  font-size: 13px;
+  font-weight: 600;
   color: var(--ink);
+}
+nav small::after { content: ""; height: 1px; background: var(--control); flex: 1 }
+nav a {
+  padding: 10px 12px 10px 20px;
+  gap: 10px;
+  font-size: 15px;
+  margin-bottom: 3px;
+  color: var(--link);
   border-radius: var(--radius);
 }
+nav a:focus-visible { outline-offset: -2px }
 nav a:hover { background: #ededee; text-decoration: none }
 nav [aria-current] { color: var(--ink); background: var(--selected); font-weight: 600 }
 header,.row { justify-content: space-between }
@@ -110,7 +121,8 @@ button:hover { background: #383838 }
 button:disabled { cursor: progress; opacity: .6 }
 .secondary,.ranges button { background: white; border-color: var(--control); color: var(--ink); padding: 0 12px }
 .secondary:hover,.ranges button:hover,.ranges .current { background: var(--selected); border-color: #aaa }
-.plain,.sort,.plain:hover,.sort:hover { background: none; border: none; height: auto; padding: 0 }
+.plain,.sort { border: none; height: auto; padding: 0 }
+.plain,.sort,.plain:hover,.sort:hover { background: none }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px }
 .filters { display: flex; align-items: end; flex-wrap: wrap; gap: 12px; padding: 0 0 6px }
 label { display: grid; gap: 6px; font-weight: 500; font-size: 13px; min-width: 0 }
@@ -342,6 +354,7 @@ progress::-moz-progress-bar { background: var(--link) }
   aside { position: static; width: 100%; border: 0 }
   aside .brand { height: 50px }
   nav { display: flex; overflow: auto; white-space: nowrap; padding: 4px }
+  nav a { min-height: 44px; margin-bottom: 0; padding: 8px 10px; font-size: 14px }
   nav small,nav svg,header span { display: none }
   header { height: 40px; justify-content: end }
   .totals { display: block }

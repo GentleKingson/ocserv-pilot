@@ -158,7 +158,29 @@ func TestAdmin(t *testing.T) {
 	if err = setPassword(db, []byte("test password")); err != nil {
 		t.Fatal(err)
 	}
-	c = request("/login", nil, 200).Result().Cookies()[0]
+	// 过期表单不能创建会话。刷新重定向后的 GET 应能直接取得可用的新表单。
+	stale := url.Values{"csrf": {"expired"}, "password": {"test password"}}
+	retry := request("/login", stale, 303).Header().Get("Location")
+	if retry != "/login?expired=1" {
+		t.Fatalf("unexpected login retry location %q", retry)
+	}
+	login := request(retry, nil, 200)
+	c = login.Result().Cookies()[0]
+	if c.Name != "__Host-login" || !strings.Contains(login.Body.String(), "Cookie") {
+		t.Fatal("missing login cookie or recovery instructions")
+	}
+	if got := request("/login", stale, 303).Header().Get("Location"); got != retry {
+		t.Fatalf("mismatched csrf redirected to %q", got)
+	}
+	// 另一个标签页打开登录页后，原表单仍能提交。
+	firstForm := regexp.MustCompile(`name="csrf" value="([^"]+)"`).FindStringSubmatch(login.Body.String())
+	if len(firstForm) != 2 || firstForm[1] != c.Value {
+		t.Fatal("login form does not match cookie")
+	}
+	other := request("/login", nil, 200)
+	if !strings.Contains(other.Body.String(), `name="csrf" value="`+c.Value+`"`) {
+		t.Fatal("second login page replaced the first form token")
+	}
 	request("/favicon.ico", nil, 404)
 	for _, name := range []string{"logo-light", "logo-dark", "wordmark-light", "wordmark-dark"} {
 		res := request("/static/brand/"+name+".svg", nil, 200)
@@ -166,11 +188,15 @@ func TestAdmin(t *testing.T) {
 			t.Fatalf("invalid brand asset %s", name)
 		}
 	}
-	w := request("/login", url.Values{"csrf": {c.Value}, "password": {"test password"}}, 303)
+	w := request("/login", url.Values{"csrf": {firstForm[1]}, "password": {"test password"}}, 303)
 	c = w.Result().Cookies()[1]
 	if !c.Secure || !c.HttpOnly || c.SameSite != http.SameSiteStrictMode {
 		t.Fatal("cookie flags")
 	}
+	if got := request("/login", stale, 303).Header().Get("Location"); got != "/" {
+		t.Fatalf("stale form with existing session redirected to %q", got)
+	}
+	request("/", nil, 200)
 	form := url.Values{"action": {"create"}, "name": {"test node"}}
 	request("/nodes", form, 403)
 	nodesPage := request("/nodes", nil, 200).Body.String()
