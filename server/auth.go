@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 
 	"golang.org/x/crypto/bcrypt"
@@ -111,7 +112,12 @@ func replacePassword(db *sql.DB, password, previousHash, sessionHash []byte) err
 }
 
 func (n *Nodes) passwordPage(w http.ResponseWriter, r *http.Request, csrf string) error {
-	p := page{Path: "/password", Title: titles["/password"], CSRF: csrf}
+	p := page{Path: "/password", Title: titles["/password"], CSRF: csrf, ReturnTo: "/"}
+	target := r.FormValue("returnTo")
+	if u, err := url.ParseRequestURI(target); err == nil && !u.IsAbs() && u.Path != "/password" && titles[u.Path] != "" {
+		// 只从已注册的控制台路径构造站内链接，不沿用外部地址或编码路径。
+		p.ReturnTo = (&url.URL{Path: u.Path, RawQuery: u.RawQuery}).RequestURI()
+	}
 	if r.Method == "GET" {
 		return pages.ExecuteTemplate(w, "layout", &p)
 	}

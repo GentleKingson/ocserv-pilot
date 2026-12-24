@@ -472,6 +472,22 @@ func TestChangePassword(t *testing.T) {
 	if !strings.Contains(request("/", first, nil, 200).Body.String(), `href="/password"`) {
 		t.Fatal("missing administrator link")
 	}
+	source := "/audits?user=Alice%26Bob&page=2"
+	body := request(source, first, nil, 200).Body.String()
+	link := regexp.MustCompile(`href="(/password[?][^"]+)"`).FindStringSubmatch(body)
+	if len(link) != 2 {
+		t.Fatal("missing password link with return target")
+	}
+	back := `href="/audits?user=Alice%26Bob&amp;page=2" class="password-back"`
+	if !strings.Contains(request(link[1], first, nil, 200).Body.String(), back) {
+		t.Fatal("password link lost audit filters")
+	}
+	for _, target := range []string{"", "//example.org", "https://example.org/nodes", "/password"} {
+		body := request("/password?returnTo="+url.QueryEscape(target), first, nil, 200).Body.String()
+		if !strings.Contains(body, `href="/" class="password-back"`) {
+			t.Fatal("invalid return target did not fall back to overview")
+		}
+	}
 	second := login("old", 303).Result().Cookies()[1]
 	csrfFor := func(session *http.Cookie) string {
 		t.Helper()
@@ -486,6 +502,7 @@ func TestChangePassword(t *testing.T) {
 	request("/password", nil, form, 303)
 	request("/password", first, form, 403)
 	form.Set("csrf", csrfFor(first))
+	form.Set("returnTo", source)
 	for _, test := range []struct{ current, next, confirm string }{
 		{"wrong", "new", "new"}, {"old", "new", "other"}, {"old", "", ""}, {"old", "old", "old"},
 		{"old", strings.Repeat("字", 25), strings.Repeat("字", 25)},
@@ -493,7 +510,9 @@ func TestChangePassword(t *testing.T) {
 		form.Set("current", test.current)
 		form.Set("password", test.next)
 		form.Set("confirm", test.confirm)
-		request("/password", first, form, 400)
+		if !strings.Contains(request("/password", first, form, 400).Body.String(), back) {
+			t.Fatal("validation error lost return target")
+		}
 	}
 	request("/", second, nil, 200)
 	next := strings.Repeat("字", 24)

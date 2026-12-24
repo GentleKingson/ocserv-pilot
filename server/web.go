@@ -175,7 +175,7 @@ func (n *Nodes) admin(w http.ResponseWriter, r *http.Request) error {
 		_, err = fmt.Fprintf(w, "node_id: %d\ntoken: %s", id, token)
 		return err
 	}
-	p := page{Path: path, Title: titles[path], CSRF: csrf, Now: time.Now().UTC()}
+	p := page{Path: path, Title: titles[path], CSRF: csrf, ReturnTo: r.URL.RequestURI(), Now: time.Now().UTC()}
 	if err = p.loadNodes(n); err != nil {
 		return err
 	}
@@ -211,7 +211,7 @@ type nodeView struct {
 }
 
 type page struct {
-	Path, Title, CSRF, Error               string
+	Path, Title, CSRF, Error, ReturnTo     string
 	Now                                    time.Time
 	Nodes                                  []nodeView
 	Online, Users, Connections, ValidRates int
