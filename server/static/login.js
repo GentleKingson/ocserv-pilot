@@ -1,5 +1,5 @@
 const daylight = document.querySelector('link[href="/static/login-light.css"]');
-const systemLight = matchMedia("(prefers-color-scheme: light)");
+const systemDark = matchMedia("(prefers-color-scheme: dark)");
 const themeKey = "ocpilot.login.theme";
 
 let saved;
@@ -10,13 +10,34 @@ try {
 }
 // 在解析登录页内容前确定主题，避免刷新时从系统配色过渡到手动配色。
 let mode = saved === "light" || saved === "dark" ? saved : "auto";
+let themeTimer;
+
 function applyTheme() {
-  const light = mode === "light" || (mode === "auto" && systemLight.matches);
-  const media = light ? "all" : "not all";
+  clearTimeout(themeTimer);
+  let dark = mode === "dark";
+  if (mode === "auto") {
+    const now = new Date();
+    const hour = now.getHours();
+    const daytime = hour >= 6 && hour < 18;
+    dark = systemDark.matches || !daytime;
+
+    // 用本地日历确定下一次切换时间，跨夏令时也按当地钟点触发。
+    const next = new Date(now);
+    if (hour >= 18) next.setDate(next.getDate() + 1);
+    next.setHours(daytime ? 18 : 6, 0, 0, 0);
+    themeTimer = setTimeout(applyTheme, next - now);
+  }
+  const media = dark ? "not all" : "all";
   if (daylight.media !== media) daylight.media = media;
 }
 applyTheme();
-systemLight.addEventListener("change", applyTheme);
+systemDark.addEventListener("change", applyTheme);
+window.addEventListener("pageshow", applyTheme);
+window.addEventListener("focus", applyTheme);
+document.addEventListener("resume", applyTheme);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) applyTheme();
+});
 
 document.addEventListener("DOMContentLoaded", () => {
   const theme = document.querySelector('.login-theme');
