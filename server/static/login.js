@@ -1,5 +1,5 @@
 const daylight = document.querySelector('link[href="/static/login-light.css"]');
-const themeMedia = { light: "all", dark: "not all", auto: "(prefers-color-scheme: light)" };
+const systemLight = matchMedia("(prefers-color-scheme: light)");
 const themeKey = "ocpilot.login.theme";
 
 let saved;
@@ -9,16 +9,25 @@ try {
   console.warn("无法读取登录页主题", error);
 }
 // 在解析登录页内容前确定主题，避免刷新时从系统配色过渡到手动配色。
-const initialTheme = saved === "light" || saved === "dark" ? saved : "auto";
-daylight.media = themeMedia[initialTheme];
+let mode = saved === "light" || saved === "dark" ? saved : "auto";
+function applyTheme() {
+  const light = mode === "light" || (mode === "auto" && systemLight.matches);
+  const media = light ? "all" : "not all";
+  if (daylight.media !== media) daylight.media = media;
+}
+applyTheme();
+systemLight.addEventListener("change", applyTheme);
 
 document.addEventListener("DOMContentLoaded", () => {
   const theme = document.querySelector('.login-theme');
-  theme.querySelector(`[value="${initialTheme}"]`).checked = true;
+  theme.querySelector(`[value="${mode}"]`).checked = true;
   theme.hidden = false;
   theme.addEventListener("change", event => {
     const value = event.target.value;
-    daylight.media = themeMedia[value];
+    // 跨两格时直接切换选中标记，避免滑块短暂盖住中间的月亮。
+    theme.classList.toggle("skip-middle", mode !== "dark" && value !== "dark");
+    mode = value;
+    applyTheme();
     try {
       if (value === "auto") localStorage.removeItem(themeKey);
       else localStorage.setItem(themeKey, value);
