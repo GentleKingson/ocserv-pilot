@@ -2,26 +2,62 @@
 name: OcservPilot
 description: 自托管 ocserv 节点的中文运维控制台
 colors:
-  ink: "#1d1d1d"
+  base: "#f1f5fa"
   paper: "#fff"
-  rail: "#fafafa"
-  border: "#e6e6e6"
-  control: "#d4d4d4"
-  selected: "#ededed"
-  muted: "#646464"
-  link: "#374859"
+  rail: "#f8fafd"
+  surface: "#fff"
+  border: "#d6e0ec"
+  control: "#a4b5cb"
+  selected: "#e0edff"
+  hover: "#eef4fc"
+  ink: "#152a43"
+  muted: "#526780"
+  link: "#1b5db3"
+  primary-hover: "#134b95"
+  on-primary: "#fff"
   focus: "#2367bd"
-  chart-up: "#8D58EE"
-  chart-down: "#4290F0"
-  confirm: "#b32424"
+  chart-up: "#7049ce"
+  chart-down: "#2065be"
   fresh: "#086b42"
   fresh-bg: "#e4f6ed"
   partial: "#715500"
-  partial-bg: "#fff6c7"
+  partial-bg: "#fff7d8"
+  partial-line: "#e8d69b"
   waiting: "#37527a"
   waiting-bg: "#edf3fc"
   danger: "#a61c12"
   danger-bg: "#ffeceb"
+  danger-line: "#facac6"
+  on-confirm: "#fff"
+  confirm: "#b32424"
+  confirm-hover: "#931919"
+darkColors:
+  base: "#0b1422"
+  paper: "#121f31"
+  rail: "#0f1a2b"
+  surface: "#192a40"
+  border: "#293b51"
+  control: "#526984"
+  selected: "#1c385a"
+  hover: "#1b3049"
+  ink: "#e2ecfa"
+  muted: "#a1b4ce"
+  link: "#88bcff"
+  primary-hover: "#a8cfff"
+  on-primary: "#0b1422"
+  focus: "#88bcff"
+  chart-up: "#bd98ff"
+  chart-down: "#65b3ff"
+  fresh: "#80dbaf"
+  fresh-bg: "#17372e"
+  partial: "#ffda86"
+  partial-bg: "#392e19"
+  partial-line: "#695328"
+  waiting: "#a3caff"
+  waiting-bg: "#203958"
+  danger: "#ffa49d"
+  danger-bg: "#482629"
+  danger-line: "#803e44"
 typography:
   body:
     fontFamily: 'system-ui, "Noto Sans CJK SC", sans-serif'
@@ -59,8 +95,8 @@ spacing:
   mobile-gutter: "14px"
 components:
   button-primary:
-    backgroundColor: "{colors.ink}"
-    textColor: "{colors.paper}"
+    backgroundColor: "{colors.link}"
+    textColor: "{colors.on-primary}"
     rounded: "{rounded.radius}"
     height: "32px"
     padding: "0 16px"
@@ -75,7 +111,7 @@ components:
     padding: "0"
   button-confirm:
     backgroundColor: "{colors.confirm}"
-    textColor: "{colors.paper}"
+    textColor: "{colors.on-confirm}"
     rounded: "{rounded.radius}"
     height: "32px"
     padding: "0 16px"
@@ -87,7 +123,7 @@ components:
     padding: "0 10px"
   nav-current:
     backgroundColor: "{colors.selected}"
-    textColor: "{colors.ink}"
+    textColor: "{colors.link}"
     rounded: "{rounded.radius}"
     padding: "10px 12px 10px 20px"
   tag-fresh:
@@ -109,9 +145,9 @@ components:
 
 **Creative North Star: "运维工作台"**
 
-管理员先扫一眼在线节点和活跃连接，再沿着异常状态找到具体记录。白底上用浅灰表头和细线固定阅读顺序，留出足够空间让数字按列对齐。
+管理员先扫一眼在线节点和活跃连接，再沿着异常状态找到具体记录。用固定表头和细线区分行列，留出足够空间让数字按列对齐。
 
-浅灰分区、细边框和轻阴影让面板层次清楚，控件保持紧凑。主操作用石墨黑，上传用堇紫，下载用天蓝。管理员准备断开连接时，确认框把节点、目标和影响范围放在按钮之前。
+浅色用蓝灰背景和白色面板，深色用深海蓝背景和稍亮的面板。主操作用蓝色，上传用堇紫，下载用天蓝。管理员准备断开连接时，确认框把节点、目标和影响范围放在按钮之前。
 
 **Key Characteristics:**
 
@@ -121,11 +157,11 @@ components:
 
 ## Colors
 
-[控制台样式表](server/static/admin.css)中的 CSS 变量定义基础色。状态标签和确认按钮的颜色取自各自选择器。
+[控制台样式表](server/static/admin.css)中的 CSS 变量定义基础色。浅色使用 `colors`，深色通过 `:root[data-theme=dark]` 覆盖 `darkColors` 中列出的颜色。
 
 ### Primary
 
-**石墨黑**（`ink`）用于正文、关键数值和主按钮底色。主按钮反白，悬停时底色变为 `#383838`。链接用灰蓝（`link`），键盘焦点用独立的焦点蓝（`focus`）。
+正文、关键数值用 `ink`。主按钮用 `link` 和 `on-primary`，悬停底色用 `primary-hover`。键盘焦点用 `focus`。
 
 ### Secondary
 
@@ -133,7 +169,7 @@ components:
 
 ### Neutral
 
-纸白（`paper`）用于页面和面板。侧栏灰（`rail`）也用于表头、展开行和过期数据。分隔线用 `border`，可输入控件用较深的 `control`。当前导航和选中的时间范围用 `selected`，单位和补充说明用 `muted`。
+工作区使用 `base`，面板使用 `paper`，弹窗和悬浮菜单使用 `surface`。侧栏底色（`rail`）也用于表头、展开行和过期数据。分隔线用 `border`，可输入控件用较深的 `control`。当前导航和选中的时间范围用 `selected`，单位和补充说明用 `muted`。
 
 ### 状态色
 
@@ -143,7 +179,7 @@ components:
 | 部分可用 | `partial` / `partial-bg` | 部分数据、计数重置 |
 | 等待 | `waiting` / `waiting-bg` | 等待心跳 |
 | 异常 | `danger` / `danger-bg` | 离线、差值异常 |
-| 中性 | `#545454` / `#efefef` | 待接入、已吊销 |
+| 中性 | `muted` / `base` | 待接入、已吊销 |
 
 ## Typography
 
@@ -169,7 +205,7 @@ components:
 | 宽 ≤1340px | 左栏缩至 194px，页边距 24px，指标栏数值缩至 21px |
 | 宽 ≤1230px | 并列表格改为单列 |
 | 宽 ≤1050px | 摘要和审计详情改为单列，合计横排两列，指标可换行 |
-| 宽 ≤760px | 导航移到顶部横向滚动，隐藏分组名和导航图标。顶栏高 40px，页边距 14px，区块间距 12px，合计纵排 |
+| 宽 ≤760px | 导航移到顶部横向滚动，隐藏分组名和导航图标。顶栏最小高度 48px，页边距 14px，区块间距 12px，总览指标按 3+2 排列，合计纵排 |
 
 节点操作列另看表格滚动容器的宽度。容器宽度 ≤760px 时，操作列固定在右侧，菜单按钮扩大至 44×44px。桌面窄表同样适用。
 
@@ -189,11 +225,13 @@ components:
 
 ## Components
 
-**导航**　[页面模板](server/templates/admin.html)按「监控」「管理」分组。桌面分组标题后接 1px 横线，导航项字号 15px，内边距 10px 12px 10px 20px。手机端字号 14px，内边距 8px 10px，最小高度 44px，悬停底色为 `#ededee`。当前项用 `aria-current="page"` 和 600 字重。系统深色偏好只切换品牌资源和字标衬底，工作区保持浅色。
+**导航**　[页面模板](server/templates/admin.html)按「监控」「管理」分组。桌面分组标题后接 1px 横线，导航项字号 15px，内边距 10px 12px 10px 20px。手机端字号 14px，内边距 8px 10px，最小高度 44px，悬停底色用 `hover`。当前项用 `aria-current="page"` 和 600 字重。字标和工作区使用同一主题。
 
-**按钮与焦点**　主按钮和次按钮高 32px，左右各留 16px 和 12px。次按钮白底描边，悬停时用选中灰。行内文字按钮悬停显示下划线。禁用按钮透明度为 0.6，光标为 `progress`。键盘焦点环宽 2px，常规控件外移 2px，导航项内移 2px。
+**外观**　顶栏管理员入口左侧和登录页共用[主题脚本](server/static/theme.js)及同源浏览器偏好 `ocpilot.login.theme`。首屏绘制前确定主题，其他标签页通过 storage 事件同步。控制台背景过渡 280ms，图表换色时保留查询条件。减少动态效果时关闭过渡。
 
-**筛选**　筛选项底部对齐，间隔 12px，空间不足时换行。标签距输入框 6px。输入框和选择框高 32px，左右各留 10px，悬停边框为 `#a3a3a3`。
+**按钮与焦点**　主按钮和次按钮高 32px，左右各留 16px 和 12px。次按钮使用面板底色和描边，悬停时用选中底色。行内文字按钮悬停显示下划线。禁用按钮透明度为 0.6，光标为 `progress`。键盘焦点环宽 2px，常规控件外移 2px，导航项内移 2px。
+
+**筛选**　筛选项底部对齐，间隔 12px，空间不足时换行。标签距输入框 6px。筛选控件高 36px，手机端至少 44px，悬停边框用 `link`。手机端可展开时间范围和粒度，校验失败时自动展开。
 
 **登录**　登录按钮下方居中放置三段式外观选择器。太阳、月亮和半明半暗的圆分别表示浅色、深色和自动切换。每段点击区域为 46×44px，滑块标出当前选择。默认自动，系统为深色或访问设备的本地时间在 18:00 至次日 06:00 之间时使用深色，其余时间使用浅色。浏览器记住手动选择，切回自动时清除偏好。
 
@@ -201,13 +239,13 @@ components:
 
 日景图以 NASA Earth Observatory / Reto Stöckli 的 [Blue Marble 2004 年 7 月地形图](https://science.nasa.gov/earth/earth-observatory/blue-marble-next-generation/base-topography/) 为底图，叠加 [Blue Marble 云层纹理](https://visibleearth.nasa.gov/images/57747/blue-marble-clouds/77558l)（NASA GSFC / Reto Stöckli、Robert Simmon，[裁切来源](https://sgvr.space/assets/orbit/earth-sources.json)）。视角、云层位置、光照和线路经过调整。
 
-**指标与趋势**　指标栏上下各留 18px，列间用竖线。可点击的指标悬停时底色变为侧栏灰。常规图高 226px，摘要图高 212px。[图表脚本](server/static/admin.js)关闭动画，用 2px 直线连接相邻样本。上传虚线画 5px、空 3px。零值和孤立样本用半径 3px 的点，悬停半径为 4px。
+**指标与趋势**　指标栏上下各留 18px，列间用竖线。可点击的指标悬停时底色变为侧栏灰。常规图高 226px，摘要图高 260px，手机端 222px。[图表脚本](server/static/admin.js)关闭动画，用 2px 直线连接相邻样本。上传虚线画 5px、空 3px。零值和孤立样本用半径 3px 的点，悬停半径为 4px。定位线指向选中时段，提示中显示上传、下载与合计。
 
 **表格与详情**　普通单元格内边距 12px 16px，视口宽 ≤1340px 时改为 9px 12px。常规滚动容器最高 72vh，表头吸顶。活跃连接操作列始终靠右固定。排序表头用 `aria-sort` 切换箭头，[连接日志](server/templates/history.html)用 `aria-expanded` 同步详情箭头。空态文字居中，内边距 28px。
 
-**标签与反馈**　状态标签内边距 1px 8px，同色圆点直径 6px。采集不全时用浅黄提示条，错误用浅红 `role="alert"`。复制反馈出现在底部上方 24px，3 秒后清除。[运维记录](server/templates/operations.html)在状态下方显示命令详情。
+**标签与反馈**　状态标签内边距 1px 8px，同色圆点直径 6px。离线、采集异常或数据不完整时用琥珀色提示条，错误用红色 `role="alert"`。复制反馈出现在底部上方 24px，3 秒后清除。[运维记录](server/templates/operations.html)在状态下方显示命令详情。
 
-**确认对话框**　宽 `min(460px, 94%)`，内边距 24px。先写影响范围，再靠右排列「取消」和「确认」。取消默认获得焦点，确认用红底，悬停加深到 `#931919`。
+**确认对话框**　宽 `min(460px, 94%)`，内边距 24px。先写影响范围，再靠右排列「取消」和「确认」。取消默认获得焦点，重载配置和解封使用普通主按钮。断开连接、变更凭据和确认新数据库 ID 使用红色确认按钮。
 
 ## Do's and Don'ts
 

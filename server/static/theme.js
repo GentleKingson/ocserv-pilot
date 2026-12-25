@@ -1,0 +1,82 @@
+const daylight = document.querySelector('link[href="/static/login-light.css"]');
+const systemDark = matchMedia("(prefers-color-scheme: dark)");
+const themeKey = "ocpilot.login.theme";
+
+function readMode() {
+  try {
+    const saved = localStorage.getItem(themeKey);
+    return saved === "light" || saved === "dark" ? saved : "auto";
+  } catch (error) {
+    console.warn("无法读取外观偏好", error);
+    return "auto";
+  }
+}
+
+// 在首屏绘制前确定配色，登录页和控制台共用原有偏好。
+let mode = readMode();
+let themeTimer;
+
+function applyTheme() {
+  clearTimeout(themeTimer);
+  let dark = mode === "dark";
+  if (mode === "auto") {
+    const now = new Date();
+    const hour = now.getHours();
+    const daytime = hour >= 6 && hour < 18;
+    dark = systemDark.matches || !daytime;
+
+    // 用本地日历确定下一次切换时间，跨夏令时也按当地钟点触发。
+    const next = new Date(now);
+    if (hour >= 18) next.setDate(next.getDate() + 1);
+    next.setHours(daytime ? 18 : 6, 0, 0, 0);
+    themeTimer = setTimeout(applyTheme, next - now);
+  }
+  const media = dark ? "not all" : "all";
+  if (daylight && daylight.media !== media) daylight.media = media;
+  const root = document.documentElement;
+  const color = dark ? "dark" : "light";
+  if (root.dataset.theme === color) return;
+  root.dataset.theme = color;
+  document.dispatchEvent(new Event("themechange"));
+}
+applyTheme();
+systemDark.addEventListener("change", applyTheme);
+
+window.addEventListener("focus", applyTheme);
+document.addEventListener("resume", applyTheme);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) applyTheme();
+});
+
+document.addEventListener("DOMContentLoaded", () => {
+  const theme = document.querySelector('.theme-switch');
+  theme.querySelector(`[value="${mode}"]`).checked = true;
+  theme.hidden = false;
+  function selectMode(value) {
+    if (mode === value) return;
+    // 跨两格时直接切换选中标记，避免滑块短暂盖住中间的月亮。
+    theme.classList.toggle("skip-middle", mode !== "dark" && value !== "dark");
+    mode = value;
+    theme.querySelector(`[value="${mode}"]`).checked = true;
+    applyTheme();
+  }
+  window.addEventListener("storage", event => {
+    if (event.key === themeKey || event.key === null) selectMode(readMode());
+  });
+  window.addEventListener("pageshow", event => {
+    if (event.persisted) {
+      selectMode(readMode());
+      applyTheme();
+    }
+  });
+  theme.addEventListener("change", event => {
+    const value = event.target.value;
+    selectMode(value);
+    try {
+      if (value === "auto") localStorage.removeItem(themeKey);
+      else localStorage.setItem(themeKey, value);
+    } catch (error) {
+      console.warn("无法保存外观偏好", error);
+    }
+  });
+});
