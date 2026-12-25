@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-23T17:19:43.089271+00:00",
+  "generatedAt": "2026-12-25T04:07:30Z",
   "title": "Design System: OcservPilot",
   "extensions": {
     "colorMeta": {
@@ -312,7 +312,7 @@
       },
       "headline": {
         "displayName": "页标题",
-        "purpose": "当前页面"
+        "purpose": "当前页面，登录页品牌名 30px，管理员登录 16px"
       },
       "title": {
         "displayName": "区块标题",
@@ -338,11 +338,6 @@
         "purpose": "内容区"
       },
       {
-        "name": "login",
-        "value": "0 4px 20px #00000008",
-        "purpose": "登录面板"
-      },
-      {
         "name": "menu",
         "value": "0 4px 16px #0002",
         "purpose": "操作菜单"
@@ -359,6 +354,11 @@
       }
     ],
     "motion": [
+      {
+        "name": "login-earth",
+        "value": "earth-turn 11s ease-in-out -5.5s infinite alternate, breathe 4.8s ease-in-out, transit 9s linear",
+        "purpose": "登录页日景和夜景共用地球转动、节点明暗和线路流光动画。系统偏好减少动态效果时只显示对应的静态图。"
+      },
       {
         "name": "chart",
         "value": "none",
@@ -397,6 +397,13 @@
     ]
   },
   "components": [
+    {
+      "name": "登录页主题切换",
+      "kind": "custom",
+      "description": "登录按钮下方居中放置三段式外观选择器。太阳、月亮和半明半暗的圆分别表示浅色、深色和自动跟随系统。每段点击区域为 46×44px，滑块标出当前选择。默认自动，浏览器记住手动选择，切回自动时清除偏好。",
+      "html": "<div class=\"ds-login-theme\" role=\"radiogroup\" aria-label=\"登录页外观\"><label title=\"浅色模式\"><input type=\"radio\" name=\"theme\" value=\"light\" aria-label=\"浅色模式\" autocomplete=\"off\"><svg class=\"ds-icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"12\" r=\"4\"/><path d=\"M12 2v2M12 20v2m-7.07-17.07 1.41 1.41m11.32 11.32 1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41\"/></svg></label><label title=\"深色模式\"><input type=\"radio\" name=\"theme\" value=\"dark\" aria-label=\"深色模式\" autocomplete=\"off\"><svg class=\"ds-icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401\"/></svg></label><label title=\"自动跟随系统\"><input type=\"radio\" name=\"theme\" value=\"auto\" aria-label=\"自动跟随系统\" autocomplete=\"off\" checked><svg class=\"ds-icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"12\" r=\"10\"/><path fill=\"currentColor\" stroke=\"none\" d=\"M12 18a6 6 0 0 0 0-12z\"/></svg></label></div>",
+      "css": ".ds-login-theme{--ink:#132b45;--muted:#50647a;--focus:#2367bd}.ds-login-theme label{display:grid}.ds-login-theme input{box-sizing:border-box}.ds-icon{fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round}.ds-login-theme {--segment: 46px;--tray: #fff1;--face: #36465a;--accent: #ffdfa9;--rim: #ffffff17;--lift: inset 0 1px #ffffff21, 0 2px 5px #0003;display: flex;width: fit-content;position: relative;isolation: isolate;margin: 20px auto 0;color: var(--muted);}.ds-login-theme[hidden] { display: none }.ds-login-theme::before,.ds-login-theme::after {content: \"\";position: absolute;z-index: -1;}.ds-login-theme::before {inset: 4px 0;border-radius: 13px;background: var(--tray);box-shadow: inset 0 0 0 .5px var(--rim);}.ds-login-theme::after {inset: 7px auto 7px 3px;width: calc(var(--segment) - 6px);border-radius: 10px;background: var(--face);box-shadow: var(--lift);}.ds-login-theme:has([value=dark]:checked)::after { transform: translateX(var(--segment)) }.ds-login-theme:has([value=auto]:checked)::after { transform: translateX(calc(2 * var(--segment))) }.ds-login-theme label { position: relative; place-items: center; width: var(--segment); height: 44px; border-radius: 13px }.ds-login-theme input { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; margin: 0; opacity: 0; cursor: pointer }.ds-login-theme .ds-icon { width: 18px; height: 18px; stroke-width: 1.8; pointer-events: none }.ds-login-theme label:hover { color: var(--ink) }.ds-login-theme label:has(:focus-visible) { outline: 2px solid var(--focus); outline-offset: 1px }.ds-login-theme :checked + .ds-icon { color: var(--accent); stroke-width: 2.2 }.ds-login-theme label:active .ds-icon { transform: scale(.93) }.ds-login-theme:active::after { box-shadow: inset 0 0 0 24px var(--rim) }@media (prefers-reduced-motion: no-preference) {.ds-login-theme::after { transition: transform 220ms cubic-bezier(.22,.84,.24,1.06) }.ds-login-theme .ds-icon { transition: transform 130ms ease-out, color 160ms }}.ds-login-theme {--tray: #172f4a12;--face: white;--accent: #154e90;--rim: #0e274814;--lift: 0 1px 3px #142c492b, 0 0 0 .5px #142c490c;}"
+    },
     {
       "name": "主按钮",
       "kind": "button",

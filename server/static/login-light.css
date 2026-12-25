@@ -1,0 +1,19 @@
+.login {
+  --daylight: 1;
+  --ink: #132b45;
+  --muted: #50647a;
+  --control: #8194a8;
+  --rail: #ffffffbf;
+  --focus: #2367bd;
+  color-scheme: light;
+}
+.login-theme {
+  --tray: #172f4a12;
+  --face: white;
+  --accent: #154e90;
+  --rim: #0e274814;
+  --lift: 0 1px 3px #142c492b, 0 0 0 .5px #142c490c;
+}
+.login [type=submit] { background: var(--ink); color: white }
+.login [type=submit]:hover { background: #214469 }
+.login [role=alert] { color: #a61c12 }

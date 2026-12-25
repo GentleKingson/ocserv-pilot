@@ -47,7 +47,6 @@ a:hover,.plain:hover { text-decoration: underline }
 @media (prefers-color-scheme: dark) {
   .brand { background: #24292f }
   aside .brand { background: #394553 }
-  .login .brand { padding: 4px 10px; border-radius: var(--radius) }
 }
 aside {
   position: fixed;
@@ -333,11 +332,167 @@ dialog h2 { font-size: 18px; margin-bottom: 12px }
 dialog p { overflow-wrap: anywhere }
 footer,dialog form[method=dialog]:not(:has(footer)) { margin-top: 22px; display: flex; justify-content: end }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px; background: var(--rail); border-radius: var(--radius) }
-.login { grid-template-columns: minmax(0,1fr); margin: 0; min-height: 100vh; display: grid; place-items: center; background: var(--rail) }
-.login section { width: min(410px,92%); padding: clamp(20px,5vw,36px); box-shadow: 0 4px 20px #00000008 }
-.login h1 { font-size: 22px; margin: 28px 0 18px }
-.login button,.login input { width: 100%; height: 40px }
-.login form { display: grid; gap: 20px }
+.login {
+  --daylight: 0;
+  --sky: #020d1f;
+  --ocean: #051122;
+  --glow: #103358;
+  --ink: #f6f8fc;
+  --muted: #aebbc9;
+  --control: #526073;
+  --focus: #ffc784;
+  --rail: #ffffff0a;
+  color-scheme: dark;
+  position: relative;
+  margin: 0;
+  min-height: 100dvh;
+  display: grid;
+  grid-template-columns: 54% minmax(0,1fr);
+  background: radial-gradient(ellipse 39% 37% at 46% 30%, var(--glow), transparent 86%), linear-gradient(var(--sky), var(--ocean));
+}
+.login::before,.login-globe::before,.login-globe::after,.login-logo::before,.login-logo::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  opacity: var(--daylight);
+  pointer-events: none;
+}
+.login::before { background: linear-gradient(105deg, #709cca 20%, #c3dcf0 49%, #f5f9fd 67%, #fff) }
+.login-earth {
+  --horizon: 57%;
+  position: relative;
+  margin-right: -15%;
+  mask-image: linear-gradient(to right, black 55%, #000e 65%, #0008 77%, #0002 91%, transparent);
+  container-type: size;
+  overflow: hidden;
+}
+/* 两张底图和线路共用转轴，切换时只淡入淡出日景，不重启旋转。 */
+.login-globe {
+  position: relative;
+  height: 100%;
+  background: url(network.webp) center var(--horizon) / cover;
+}
+.login-globe::before { background: url(daylight.webp) center var(--horizon) / cover }
+@media (prefers-reduced-motion: no-preference) {
+  .login-globe {
+    height: auto;
+    left: 50%;
+    top: var(--horizon);
+    translate: -50% calc(-1 * var(--horizon));
+    width: max(112%, calc(112cqh * 820 / 1024));
+    aspect-ratio: 820 / 1024;
+    background-position: center;
+    transform-origin: 84% 146%;
+    animation: earth-turn 11s ease-in-out -5.5s infinite alternate;
+  }
+  .login-globe::after {
+    background: url(routes.svg) center / cover;
+    color-scheme: dark;
+    opacity: calc(1 - .35 * var(--daylight));
+    transition: opacity 1150ms ease-in-out;
+  }
+  .login { --theme-fade: 640ms cubic-bezier(.85,0,.15,1) }
+  .login::before { transition: opacity 1000ms cubic-bezier(.28,0,.25,1) }
+  .login-globe::before { transition: opacity 1000ms ease-in-out }
+  .login-logo::before,.login-logo::after { transition: opacity 650ms ease-in-out }
+  .login,.login h1,.login [role=alert],.login-field input,.login-field input::placeholder,
+  .login-field button,.login [type=submit],.login-theme,.login-theme::before {
+    transition: color var(--theme-fade), background-color var(--theme-fade), border-color var(--theme-fade), outline-color var(--theme-fade), box-shadow var(--theme-fade);
+  }
+  @keyframes earth-turn {
+    from { transform: rotate(-1.6deg) }
+    to { transform: rotate(1.6deg) }
+  }
+}
+.login section {
+  position: relative;
+  place-self: center;
+  width: min(352px, 82%);
+  padding-block: 36px;
+  text-align: center;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+.login-logo { position: relative; width: 68px; height: 68px; margin: auto }
+.login-logo::before { background: url(brand/logo-dark.svg) center / contain no-repeat; opacity: calc(1 - var(--daylight)) }
+.login-logo::after { background: url(brand/logo-light.svg) center / contain no-repeat }
+.login-theme {
+  --segment: 46px;
+  --tray: #fff1;
+  --face: #36465a;
+  --accent: #ffdfa9;
+  --rim: #ffffff17;
+  --lift: inset 0 1px #ffffff21, 0 2px 5px #0003;
+  display: flex;
+  width: fit-content;
+  position: relative;
+  isolation: isolate;
+  margin: 20px auto 0;
+  color: var(--muted);
+}
+.login-theme[hidden] { display: none }
+.login-theme::before,.login-theme::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+}
+.login-theme::before {
+  inset: 4px 0;
+  border-radius: 13px;
+  background: var(--tray);
+  box-shadow: inset 0 0 0 .5px var(--rim);
+}
+.login-theme::after {
+  inset: 7px auto 7px 3px;
+  width: calc(var(--segment) - 6px);
+  border-radius: 10px;
+  background: var(--face);
+  box-shadow: var(--lift);
+}
+.login-theme:has([value=dark]:checked)::after { transform: translateX(var(--segment)) }
+.login-theme:has([value=auto]:checked)::after { transform: translateX(calc(2 * var(--segment))) }
+.login-theme label { position: relative; place-items: center; width: var(--segment); height: 44px; border-radius: 13px }
+.login-theme input { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; margin: 0; opacity: 0; cursor: pointer }
+.login-theme .icon { width: 18px; height: 18px; stroke-width: 1.8; pointer-events: none }
+.login-theme label:hover { color: var(--ink) }
+.login-theme label:has(:focus-visible) { outline: 2px solid var(--focus); outline-offset: 1px }
+.login-theme :checked + .icon { color: var(--accent); stroke-width: 2.2 }
+.login-theme label:active .icon { transform: scale(.93) }
+.login-theme:active::after { box-shadow: inset 0 0 0 24px var(--rim) }
+@media (prefers-reduced-motion: no-preference) {
+  .login-theme::after { transition: transform 220ms cubic-bezier(.22,.84,.24,1), background-color var(--theme-fade), box-shadow var(--theme-fade) }
+  .login-theme .icon { transition: transform 130ms ease-out, color 160ms }
+}
+.login-name { margin-top: 8px; font-size: 30px; line-height: 1.25; font-weight: 650 }
+.login-name span { font-weight: 350 }
+.login h1 { font-size: 16px; line-height: 1.3; font-weight: 400; color: var(--muted); margin: 12px 0 32px }
+.login form { display: grid; gap: 16px }
+.login-field { position: relative }
+.login-field input,.login [type=submit] { width: 100%; height: 48px; font-size: 16px }
+.login-field input { padding: 0 48px 0 14px; background: var(--rail); caret-color: var(--focus) }
+.login-field input::placeholder { color: var(--muted); font-size: 14px }
+.login-field button { position: absolute; right: 2px; top: 2px; width: 44px; height: 44px; padding: 0; background: none; color: var(--muted) }
+.login-field button:hover { color: var(--ink) }
+.login-field .icon { width: 19px; height: 19px }
+.login-field [hidden],.login-field [aria-pressed=false] svg:last-child,.login-field [aria-pressed=true] svg:first-child { display: none }
+.login [role=alert] { border: 0; background: none; padding: 0; color: #ffb1a6 }
+.login [type=submit] { background: #ffe6c0; color: var(--ocean) }
+.login [type=submit]:hover { background: var(--focus) }
+@media (max-width: 760px) {
+  .login {
+    grid-template-columns: minmax(0,1fr);
+    grid-template-rows: min(32dvh, 260px) 1fr;
+    background: radial-gradient(ellipse 95% 32% at 52% 19%, var(--glow), transparent), var(--ocean);
+  }
+  .login::before { background: linear-gradient(#c3def6, #f5f9fd 46%, #fff) }
+  .login-earth {
+    --horizon: 64%;
+    margin: 0 0 -48px;
+    mask-image: linear-gradient(black 42%, #000e 55%, #0006 74%, #0001 92%, transparent);
+  }
+  .login section { align-self: start; width: min(352px, 86%); padding-top: 26px }
+}
 form:popover-open {
   display: grid;
   width: max-content;

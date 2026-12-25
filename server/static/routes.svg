@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 1024" fill="none" stroke="#fff5cb" stroke-width="2.5" stroke-linecap="round">
+  <style>
+    path { stroke-dasharray: 5 195; stroke-dashoffset: 5 }
+    circle { opacity: 0; transform-box: fill-box; transform-origin: center }
+    @media (prefers-reduced-motion: no-preference) {
+      path { animation: transit 9s linear infinite; filter: drop-shadow(0 0 4px #ff9d30) }
+      #north { animation-delay: -3s }
+      #south { animation-delay: -6s }
+      #east { animation-delay: -8s }
+      #west { animation-delay: -1.5s }
+      #islands { animation-delay: -5s }
+      circle { animation: breathe 4.8s ease-in-out infinite }
+      .early { animation-delay: -1.6s }
+      .late { animation-delay: -3.2s }
+    }
+    @media (prefers-color-scheme: light) {
+      circle { --peak-opacity: .7; --peak-scale: .93 }
+    }
+    @keyframes transit { to { stroke-dashoffset: -195 } }
+    @keyframes breathe {
+      0%, 100% { opacity: .12; transform: scale(.6) }
+      50% { opacity: var(--peak-opacity, .95); transform: scale(var(--peak-scale, 1.15)) }
+    }
+  </style>
+  <radialGradient id="light">
+    <stop stop-color="#ffffef"/>
+    <stop offset=".14" stop-color="#ffdf8b" stop-opacity=".9"/>
+    <stop offset=".45" stop-color="#ffa42a" stop-opacity=".38"/>
+    <stop offset="1" stop-color="#ff8700" stop-opacity="0"/>
+  </radialGradient>
+  <g fill="url(#light)" stroke="none">
+    <circle cx="571" cy="564" r="36"/>
+    <circle cx="341" cy="477" r="19" class="early"/>
+    <circle cx="180" cy="675" r="25" class="late"/>
+    <circle cx="747" cy="523" r="23" class="late"/>
+    <circle cx="388" cy="718" r="24" class="early"/>
+    <circle cx="376" cy="809" r="19"/>
+    <circle cx="414" cy="860" r="24" class="late"/>
+  </g>
+  <path pathLength="100" d="M180 675 C263 560 418 518 571 564"/>
+  <path id="north" pathLength="100" d="M341 477 C431 424 528 449 571 564"/>
+  <path id="south" pathLength="100" d="M571 564 Q452 578 388 718"/>
+  <path id="east" pathLength="100" d="M571 564 Q661 461 747 523"/>
+  <path id="west" pathLength="100" d="M140 556 C200 451 268 440 341 477"/>
+  <path id="islands" pathLength="100" d="M414 860 Q472 780 545 785"/>
+</svg>
