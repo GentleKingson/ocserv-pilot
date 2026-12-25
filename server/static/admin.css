@@ -99,7 +99,8 @@ aside {
   width: var(--sidebar);
   background: var(--rail);
   border-right: var(--line);
-  overflow: auto;
+  overflow: hidden auto;
+  z-index: 3;
 }
 strong,nav a,header,header span,header form,.row,.sync,button,.notice,.metrics span,.legend,footer {
   display: flex;
@@ -130,6 +131,59 @@ nav a {
 nav a:focus-visible { outline-offset: -2px }
 nav a:hover { background: var(--hover); color: var(--ink); text-decoration: none }
 nav [aria-current] { color: var(--link); box-shadow: inset 3px 0 var(--link); background: var(--selected); font-weight: 600 }
+.sidebar-toggle {
+  width: 34px;
+  height: 34px;
+  margin-left: -7px;
+  padding: 0;
+  color: var(--muted);
+  background: transparent;
+}
+.sidebar-toggle:hover { color: var(--link); background: var(--hover) }
+.sidebar-toggle .icon { width: 19px; height: 19px }
+.sidebar-toggle[hidden],.sidebar-toggle[aria-expanded=true] .expand-rail,
+.sidebar-toggle[aria-expanded=false] .collapse { display: none }
+@media (width > 760px) {
+  /* 图标始终可见，只让字标中图标右侧的文字淡入淡出。 */
+  .console .brand { overflow: hidden }
+  .console .brand::before {
+    content: "";
+    flex: none;
+    width: 40px;
+    height: 40px;
+    margin-right: -40px;
+    background: url(brand/logo-light.svg) center / contain no-repeat;
+  }
+  :root[data-theme=dark] .brand::before { background-image: url(brand/logo-dark.svg) }
+  .console .brand img { flex: none; max-width: none; height: 40px; clip-path: inset(0 0 0 40px) }
+  .console nav { display: flex; flex-direction: column }
+  .console nav small { position: relative; height: 20px; white-space: nowrap }
+  .console nav small::after { position: absolute; left: calc(2em + 12px); right: 0 }
+  .console nav a { white-space: nowrap; height: 40px }
+  :root.compact { --sidebar: 64px }
+  .compact .brand { padding: 0 12px }
+  /* 分组和菜单项保留展开时的高度与间距，图标只沿水平方向移动。 */
+  .compact .brand img { opacity: 0 }
+  .compact nav small { color: transparent }
+  .compact nav small::after { left: 0 }
+  .compact nav a { padding-inline: 12px 0 }
+  .compact nav a span { opacity: 0; overflow: hidden; pointer-events: none }
+  /* 用原菜单名显示提示，脱离滚动容器以免被窄栏裁掉。 */
+  .compact nav a:is(:hover,:focus-visible):not(.dismissed) span {
+    position: fixed;
+    left: var(--sidebar);
+    padding: 6px 10px;
+    background: var(--ink);
+    color: var(--paper);
+    border-radius: var(--radius);
+    font-size: 13px;
+    font-weight: 500;
+    opacity: 1;
+    overflow: visible;
+    pointer-events: auto;
+  }
+  .compact nav a:is(:hover,:focus-visible):not(.dismissed) span::before { content: ""; position: absolute; inset: 0 100% 0 -14px }
+}
 header,.row { justify-content: space-between }
 header {
   background: var(--paper);
@@ -644,7 +698,26 @@ progress::-moz-progress-bar { background: var(--link) }
   .console,.console :where(aside,header,section,th,.filters input,.filters select,dialog,pre,.tag,.notice,[role=alert],.account-link,.login-field input) {
     transition: background-color 280ms, color 280ms, border-color 280ms;
   }
-  .console nav a { transition: background-color 150ms, color 150ms }
+  @media (width > 760px) {
+    /* 展开时先腾出文字空间，收起时先淡出再经过裁切边缘。 */
+    .console {
+      --rail-motion: 260ms cubic-bezier(.22,.7,.25,1);
+      --label-motion: 180ms ease-in-out 100ms;
+    }
+    .compact .console {
+      --rail-motion: 260ms ease-in-out;
+      --label-motion: 90ms ease-out;
+    }
+    .console,.console aside {
+      transition: margin-left var(--rail-motion), width var(--rail-motion), background-color 280ms, color 280ms, border-color 280ms;
+    }
+    .console .brand { transition: padding-inline var(--rail-motion) }
+    .console nav small { transition: color var(--label-motion) }
+    .console nav small::after { transition: left var(--rail-motion) }
+    .console .brand img,.console nav a span { transition: opacity var(--label-motion) }
+    .compact nav a:is(:hover,:focus-visible):not(.dismissed) span { transition: opacity 120ms }
+  }
+  .console nav a { transition: background-color 150ms, color 150ms, padding-inline var(--rail-motion, 0s) }
   .console button { transition: background-color 120ms, color 120ms, border-color 120ms }
   .console tbody tr { transition: background-color 100ms }
   .console dialog[open] { animation: appear 180ms ease-out }
