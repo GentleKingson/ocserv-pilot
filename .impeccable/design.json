@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-23T17:19:43.089271+00:00",
+  "generatedAt": "2026-12-25T01:23:38+00:00",
   "title": "Design System: OcservPilot",
   "extensions": {
     "colorMeta": {
@@ -312,7 +312,7 @@
       },
       "headline": {
         "displayName": "页标题",
-        "purpose": "当前页面"
+        "purpose": "当前页面，登录页标题字号为 28–44px"
       },
       "title": {
         "displayName": "区块标题",
@@ -338,11 +338,6 @@
         "purpose": "内容区"
       },
       {
-        "name": "login",
-        "value": "0 4px 20px #00000008",
-        "purpose": "登录面板"
-      },
-      {
         "name": "menu",
         "value": "0 4px 16px #0002",
         "purpose": "操作菜单"
@@ -359,6 +354,11 @@
       }
     ],
     "motion": [
+      {
+        "name": "login-earth",
+        "value": "earth-turn 11s ease-in-out -5.5s infinite alternate, breathe 4.8s ease-in-out, transit 9s linear",
+        "purpose": "登录夜景往返转动、节点呼吸与线路流光，仅在无减少动态效果偏好时播放"
+      },
       {
         "name": "chart",
         "value": "none",

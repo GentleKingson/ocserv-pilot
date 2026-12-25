@@ -10,7 +10,8 @@
 </picture>{{end}}
 {{define "csrf"}}<input type="hidden" name="csrf" value="{{.}}">{{end}}
 {{define "login"}}{{template "head" .}}
-<body class="login"><section>{{template "brand"}}<h1>登录 OcservPilot</h1>
+<body class="login"><div class="login-earth" aria-hidden="true"></div>
+<section>{{template "brand"}}<h1>管理员登录</h1>
 {{if .CSRF}}<form method="post">{{template "csrf" .CSRF}}<label>密码<input required autofocus type="password" name="password" autocomplete="current-password"></label>
 {{if .Error}}<p role="alert">{{.Error}}</p>{{end}}<button>登录</button></form>
 {{else}}尚未设置管理员密码。请在服务端以服务账户运行：<pre>ocpilot admin reset-password</pre>{{end}}</section></body></html>{{end}}
