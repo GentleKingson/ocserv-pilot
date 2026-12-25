@@ -10,8 +10,9 @@
 </picture>{{end}}
 {{define "csrf"}}<input type="hidden" name="csrf" value="{{.}}">{{end}}
 {{define "login"}}{{template "head" .}}
-<link rel="stylesheet" href="/static/login-light.css" media="(prefers-color-scheme: light)">
-<body class="login"><div class="login-earth" aria-hidden="true"></div>
+<link rel="stylesheet" href="/static/login-light.css" media="(prefers-color-scheme: light), (scripting: enabled)">
+<script src="/static/login.js"></script>
+<body class="login"><div class="login-earth" aria-hidden="true"><div class="login-globe"></div></div>
 <section><div class="login-logo"></div>
 <p class="login-name">Ocserv <span>Pilot</span></p><h1>管理员登录</h1>
 {{if .CSRF}}
@@ -35,7 +36,6 @@
 <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path fill="currentColor" stroke="none" d="M12 18a6 6 0 0 0 0-12z"/></svg>
 </label>
 </div>
-<script src="/static/login.js"></script>
 </section></body></html>{{end}}
 
 {{define "layout"}}{{template "head" .}}

@@ -1,18 +1,12 @@
 .login {
+  --daylight: 1;
   --ink: #132b45;
   --muted: #50647a;
   --control: #8194a8;
   --rail: #ffffffbf;
   --focus: #2367bd;
   color-scheme: light;
-  background: linear-gradient(105deg, #709cca 20%, #c3dcf0 49%, #f5f9fd 67%, #fff);
 }
-.login-earth {
-  --earth: url(daylight.webp);
-  margin-right: -18%;
-  mask-image: linear-gradient(to right, black 49%, rgb(0 0 0 / 97%) 58%, rgb(0 0 0 / 85%) 68%, rgb(0 0 0 / 58%) 77%, rgb(0 0 0 / 24%) 86%, rgb(0 0 0 / 4.5%) 95%, transparent);
-}
-.login-logo { background-image: url(brand/logo-light.svg) }
 .login-theme {
   --tray: #172f4a12;
   --face: white;
@@ -23,10 +17,3 @@
 .login [type=submit] { background: var(--ink); color: white }
 .login [type=submit]:hover { background: #214469 }
 .login [role=alert] { color: #a61c12 }
-@media (max-width: 760px) {
-  .login { background: linear-gradient(#c3def6, #f5f9fd 46%, #fff) }
-  .login-earth {
-    margin-right: 0;
-    mask-image: linear-gradient(black 48%, #000e 60%, #0008 74%, #0002 88%, transparent);
-  }
-}
