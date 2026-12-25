@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 1024" fill="none" stroke="#ffda8b" stroke-width="1.6" stroke-linecap="round">
+  <defs>
+    <filter id="glow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="0" stdDeviation="1.6" flood-color="#ffb449" flood-opacity=".65"/>
+    </filter>
+  </defs>
+  <path filter="url(#glow)" d="M155 755 C231 708 316 723 376 809 M388 718 Q371 763 376 809"/>
+</svg>

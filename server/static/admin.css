@@ -372,7 +372,11 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px; background:
   height: 100%;
   background: url(network.webp) center var(--horizon) / cover;
 }
-.login-globe::before { background: url(daylight.webp) center var(--horizon) / cover }
+.login-globe::before {
+  background-image: url(daylight-routes.svg), url(daylight.webp);
+  background-position: center var(--horizon);
+  background-size: cover;
+}
 @media (prefers-reduced-motion: no-preference) {
   .login-globe {
     height: auto;
@@ -461,7 +465,8 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px; background:
 .login-theme label:active .icon { transform: scale(.93) }
 .login-theme:active::after { box-shadow: inset 0 0 0 24px var(--rim) }
 @media (prefers-reduced-motion: no-preference) {
-  .login-theme::after { transition: transform 220ms cubic-bezier(.22,.84,.24,1), background-color var(--theme-fade), box-shadow var(--theme-fade) }
+  .login-theme::after { transition: transform var(--slide-duration, 220ms) cubic-bezier(.22,.84,.24,1), background-color var(--theme-fade), box-shadow var(--theme-fade) }
+  .login-theme.skip-middle::after { --slide-duration: 0ms }
   .login-theme .icon { transition: transform 130ms ease-out, color 160ms }
 }
 .login-name { margin-top: 8px; font-size: 30px; line-height: 1.25; font-weight: 650 }
