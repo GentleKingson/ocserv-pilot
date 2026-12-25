@@ -13,10 +13,13 @@
       .early { animation-delay: -1.6s }
       .late { animation-delay: -3.2s }
     }
+    @media (prefers-color-scheme: light) {
+      circle { --peak-opacity: .7; --peak-scale: .93 }
+    }
     @keyframes transit { to { stroke-dashoffset: -195 } }
     @keyframes breathe {
       0%, 100% { opacity: .12; transform: scale(.6) }
-      50% { opacity: .95; transform: scale(1.15) }
+      50% { opacity: var(--peak-opacity, .95); transform: scale(var(--peak-scale, 1.15)) }
     }
   </style>
   <radialGradient id="light">

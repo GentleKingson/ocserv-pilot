@@ -312,7 +312,7 @@
       },
       "headline": {
         "displayName": "页标题",
-        "purpose": "当前页面，登录页标题字号为 28–44px"
+        "purpose": "当前页面，登录页品牌名 30px，管理员登录 16px"
       },
       "title": {
         "displayName": "区块标题",
