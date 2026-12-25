@@ -5,7 +5,9 @@ if (currentPage.parentElement.scrollWidth > currentPage.parentElement.clientWidt
   currentPage.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 
-let chart;
+const overview = $(".overview") !== null;
+const phone = matchMedia("(max-width: 760px)");
+let chart, scrollingChart = false;
 function draw() {
   const canvas = $("canvas");
   if (!canvas) return;
@@ -91,15 +93,29 @@ function draw() {
     const radius = period === "month" ? 16 * 24 * hour : period === "day" ? 12 * hour : hour / 2;
     return Math.abs(times[items[0].index] - at) <= radius ? items : [];
   };
+  // 触屏读数放在图表上半部，避开手指和底部时间轴。
+  if (overview) {
+    Chart.Tooltip.positioners.overview = function(items, position) {
+      const point = Chart.Tooltip.positioners.average.call(this, items, position);
+      if (!point || !phone.matches) return point;
+      return { x: point.x, y: this.chart.chartArea.top + 54, yAlign: "center",
+        xAlign: point.x > this.chart.width / 2 ? "right" : "left" };
+    };
+  }
   chart = new Chart(canvas, {
     type: "line",
     plugins: [{
       id: "bucketGuide",
+      beforeEvent(_, {event}) {
+        // 浏览器接管纵向滚动后仍会发送 touchmove，直到手指离开。
+        if (scrollingChart && event.native?.type === "touchmove") return false;
+      },
       beforeDatasetsDraw({ctx, tooltip, chartArea}) {
         const point = tooltip.getActiveElements()[0];
         if (!point) return;
         ctx.save();
         ctx.strokeStyle = css.getPropertyValue("--control");
+        if (overview && phone.matches) ctx.setLineDash([3, 3]);
         ctx.beginPath();
         ctx.moveTo(point.element.x, chartArea.top);
         ctx.lineTo(point.element.x, chartArea.bottom);
@@ -124,6 +140,7 @@ function draw() {
       plugins: {
         legend: { display: false },
         tooltip: {
+          position: overview ? "overview" : "average",
           usePointStyle: true,
           backgroundColor: css.getPropertyValue("--surface"),
           titleColor: css.getPropertyValue("--ink"),
@@ -134,7 +151,11 @@ function draw() {
           padding: 12, cornerRadius: 6, bodySpacing: 6, boxPadding: 5,
           callbacks: {
             footer: items => "合计  " + size(items.reduce((sum, item) => sum + item.parsed.y, 0)),
-            title: items => labels[items[0].dataIndex] + " UTC",
+            title: items => {
+              const index = items[0].dataIndex;
+              if (!overview || !phone.matches) return labels[index] + " UTC";
+              return tick(times[index]) + " – " + tick(advance(times[index])) + " UTC";
+            },
             label: c => c.dataset.label + "  " + size(c.parsed.y),
           },
         },
@@ -171,6 +192,23 @@ function draw() {
 }
 
 draw();
+if (overview) {
+  // Chart.js 处理 touchstart 和 touchmove。点击图外或转为纵向滚动时清掉读数。
+  function clearReading() {
+    if (!phone.matches || !chart?.tooltip.getActiveElements().length) return;
+    chart.setActiveElements([]);
+    chart.tooltip.setActiveElements([], { x: 0, y: 0 });
+    chart.draw();
+  }
+  document.addEventListener("pointerdown", event => {
+    scrollingChart = false;
+    if (event.target !== chart?.canvas) clearReading();
+  });
+  $(".summary").addEventListener("pointercancel", () => {
+    scrollingChart = true;
+    clearReading();
+  });
+}
 document.addEventListener("themechange", () => {
   if (!chart) return;
   chart.destroy();
@@ -369,7 +407,17 @@ async function refresh(auto = false) {
     connections(doc);
     const focused = document.activeElement;
     for (const [current, next] of blocks) {
-      if (!current.isEqualNode(next)) current.replaceWith(next);
+      if (current.isEqualNode(next)) continue;
+      current.replaceWith(next);
+      if (overview && phone.matches && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        const fields = ".overview b, .totals b, .totals span";
+        const previous = current.querySelectorAll(fields);
+        next.querySelectorAll(fields).forEach((field, index) => {
+          if (field.textContent !== previous[index]?.textContent) {
+            field.animate({ opacity: [0.55, 1] }, { duration: 200, easing: "ease-out" });
+          }
+        });
+      }
     }
     if (focused && !focused.isConnected && focused.id) {
       document.getElementById(focused.id)?.focus({ preventScroll: true });

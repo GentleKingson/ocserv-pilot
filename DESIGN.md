@@ -205,7 +205,7 @@ components:
 | 宽 ≤1340px | 展开时左栏缩至 194px，页边距 24px，指标栏数值缩至 21px |
 | 宽 ≤1230px | 并列表格改为单列 |
 | 宽 ≤1050px | 桌面侧栏默认收起，摘要和审计详情改为单列，合计横排两列，指标可换行 |
-| 宽 ≤760px | 左侧抽屉导航，吸顶栏高 56px，页边距 14px，区块间距 12px，总览指标按 3+2 排列，合计纵排 |
+| 宽 ≤760px | 左侧抽屉导航，吸顶栏高 56px，页边距 14px，区块间距 12px，总览指标按 3+2 排列，今日和本月流量并排 |
 
 节点操作列另看表格滚动容器的宽度。容器宽度 ≤760px 时，操作列固定在右侧，菜单按钮扩大至 44×44px。桌面窄表同样适用。
 
@@ -243,7 +243,9 @@ components:
 
 日景图以 NASA Earth Observatory / Reto Stöckli 的 [Blue Marble 2004 年 7 月地形图](https://science.nasa.gov/earth/earth-observatory/blue-marble-next-generation/base-topography/) 为底图，叠加 [Blue Marble 云层纹理](https://visibleearth.nasa.gov/images/57747/blue-marble-clouds/77558l)（NASA GSFC / Reto Stöckli、Robert Simmon，[裁切来源](https://sgvr.space/assets/orbit/earth-sources.json)）。视角、云层位置、光照和线路经过调整。
 
-**指标与趋势**　指标栏上下各留 18px，列间用竖线。可点击的指标悬停时底色变为侧栏灰。常规图高 226px，摘要图高 260px，手机端 222px。[图表脚本](server/static/admin.js)关闭动画，用 2px 直线连接相邻样本。上传虚线画 5px、空 3px。零值和孤立样本用半径 3px 的点，悬停半径为 4px。定位线指向选中时段，提示中显示上传、下载与合计。
+**指标与趋势**　指标栏上下各留 18px，列间用竖线。可点击的指标悬停时底色变为侧栏灰。常规图高 226px，摘要图高 260px，手机端 230px。[图表脚本](server/static/admin.js)关闭动画，用 2px 直线连接相邻样本。上传虚线画 5px、空 3px。零值和孤立样本用半径 3px 的点，悬停半径为 4px。定位线指向选中时段，提示中显示上传、下载与合计。
+
+**手机总览**　标题、更新时间和刷新按钮同排，时间使用 UTC。状态指标下方两列显示上传和下载速率，单位单独一行。刷新时仅变化的数值用 200ms 淡入，减少动态效果时立即更新。趋势图保留过去 24 小时，轻触或横滑查看逐小时读数，缺失小时留空。点图外或纵向滚动时关闭提示。
 
 **表格与详情**　普通单元格内边距 12px 16px，视口宽 ≤1340px 时改为 9px 12px。常规滚动容器最高 72vh，表头吸顶。活跃连接操作列始终靠右固定。排序表头用 `aria-sort` 切换箭头，[连接日志](server/templates/history.html)用 `aria-expanded` 同步详情箭头。空态文字居中，内边距 28px。
 

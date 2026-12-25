@@ -771,8 +771,6 @@ progress::-moz-progress-bar { background: var(--link) }
   nav a { min-height: 44px; margin-bottom: 0; padding: 8px 10px; font-size: 14px }
   nav small,nav svg,header > span { display: none }
   header { min-height: 48px; height: auto; justify-content: end }
-  .totals { display: block }
-  .totals div + div { border-left: 0; border-top: var(--line) }
   td:not(:last-child) { min-width: 96px }
   .ranges { font-size: 12px }
   .trend .row { padding-inline: 12px }
@@ -805,16 +803,52 @@ progress::-moz-progress-bar { background: var(--link) }
   .filters a { text-align: center; padding: 12px }
   .metrics { display: grid; grid-template-columns: repeat(6,minmax(0,1fr)); padding-block: 14px }
   .metrics > * { min-width: 0; grid-column: span 2; padding-inline: 10px; overflow-wrap: anywhere }
-  .overview > div { grid-column: span 3 }
-  .overview > div:has(.up) { border-left: none }
   .metrics span { gap: 4px }
   .metrics b,.trend .metrics b { font-size: 19px; line-height: 24px }
   .metrics b small { font-size: 12px }
-  .totals div { grid-template-columns: 1fr 1fr; align-items: baseline }
-  .totals :is(b,.down) { text-align: right }
   .plot { padding-inline: 6px }
-  .summary .plot { height: 222px }
-  .summary .row,.trend .row { gap: 12px }
+  .trend .row { gap: 12px }
+
+  /* 总览保留单行时间和完整刷新按钮热区。 */
+  .title:has(~ #live .overview) {
+    flex-wrap: nowrap;
+    align-items: center;
+    h1 { font-size: 22px }
+    .sync { flex-wrap: nowrap; gap: 12px }
+    #time { flex-basis: auto; font-size: 13px }
+    #time span { display: none }
+    #refresh { flex: none; width: 44px; padding: 0; color: var(--link) }
+    #refresh span { position: absolute; clip-path: inset(50%) }
+  }
+  .overview {
+    padding-block: 16px;
+    gap: 16px 0;
+    --inset: clamp(10px, 3.6vw, 18px);
+  }
+  .overview > * { padding-inline: var(--inset) }
+  .overview b { font-size: 22px; line-height: 28px; letter-spacing: normal }
+  .overview > div {
+    grid-column: span 3;
+    border-top: var(--line);
+    padding-top: 16px;
+  }
+  .overview > div:has(.up) { border-left: none }
+  .overview .up { color: var(--chart-up) }
+  .overview .down { color: var(--chart-down) }
+  .overview > div b { font-size: clamp(26px, 8vw, 32px); line-height: 38px; min-height: 58px }
+  .overview > div b small { display: block; font-size: 13px; color: var(--muted); line-height: 20px }
+  .totals { padding-block: 14px }
+  .totals div { grid-template-columns: minmax(0,1fr); gap: 3px; padding: 0 clamp(10px, 3.6vw, 18px) }
+  .totals b { font-size: clamp(19px, 5.8vw, 23px); letter-spacing: normal; margin-bottom: 4px }
+  .totals b small { font-size: 13px }
+  .totals .no-total { grid-column: 1 }
+  .summary .row { padding: 14px 14px 8px; gap: 8px }
+  .summary h2 { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; width: 100% }
+  .summary h2 small { margin: 0 }
+  .summary h2 span { display: none }
+  .summary .legend { font-size: 13px }
+  .summary .plot { height: 230px }
+  .summary canvas { touch-action: pan-y pinch-zoom }
   .ranges { width: 100% }
   .ranges button { flex: 1 }
   .node-grid { gap: var(--gap) }
@@ -828,7 +862,7 @@ progress::-moz-progress-bar { background: var(--link) }
 @media (max-width: 360px) {
   .metrics .icon { display: none }
   .account { gap: 4px }
-  .overview b small { display: inline-block }
+  .overview a b { font-size: 20px }
   .account-link .icon { display: none }
   .metrics > * { padding-inline: 6px }
 }

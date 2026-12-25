@@ -87,7 +87,7 @@
 </main>
 {{else}}
 <main><div class="row title"><h1>{{.Title}}</h1>
-<div class="sync"><small id="time" data-now="{{.Now.Unix}}">{{if not .History}}自动刷新（10s）· {{end}}更新于 {{.Now.Format "15:04:05"}} UTC</small>
+<div class="sync"><small id="time" data-now="{{.Now.Unix}}"><span>{{if not .History}}自动刷新（10s）· {{end}}更新于 </span>{{.Now.Format "15:04:05"}} UTC</small>
 {{if not .History}}<button class="secondary" id="refresh"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 10a9 9 0 1 0-1 7 M21 4v6h-6"/></svg><span>刷新</span></button>{{end}}
 {{if eq .Path "/nodes"}}<button id="add-node" aria-haspopup="dialog">添加节点</button>{{end}}</div></div>
 <p role="alert" id="error">{{.Error}}</p>
@@ -140,7 +140,7 @@
 {{$nodeIssue := .NodeIssues}}
 <div class="notice" data-refresh="notice">{{if or $nodeIssue (ne .ValidRates .Connections)}}<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 1 21h22ZM12 10v4m0 3v.5"/></svg><span>{{if $nodeIssue}}部分节点离线或数据不完整（<b>{{$nodeIssue}} 个</b>）。{{end}}{{if ne .ValidRates .Connections}}已获取 {{.ValidRates}} / {{.Connections}} 条连接的实时速率。{{end}}</span><a href="/nodes">查看节点</a>{{end}}</div>
 <section class="totals" data-refresh="totals"><div><h2>今日流量</h2>{{template "total" .Today}}</div><div><h2>本月流量</h2>{{template "total" .Month}}</div></section>
-<section class="summary"><div class="row"><h2>流量趋势 <small>过去 24 小时（UTC）· 空白处无数据</small></h2>{{template "legend"}}</div>
+<section class="summary"><div class="row"><h2>流量趋势 <small>过去 24 小时（UTC）<span> · 空白处无数据</span></small></h2>{{template "legend"}}</div>
 <div class="plot"><canvas data-values="{{.TrendJSON}}" aria-label="逐小时上传与下载"></canvas></div>
 </section>
 {{end}}
