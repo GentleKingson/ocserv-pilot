@@ -5,9 +5,8 @@
 {{range .Nodes}}
 {{$node:=.}}
 <section>
-<div class="row"><h2>{{nodeLabel .Name .ID}}</h2>{{template "state" .}}</div>
-<div class="row"><small>{{if .BansAt.IsZero}}等待上报{{else}}{{stamp .BansAt.Unix}} UTC{{if not .BansFresh}} <span class="tag partial">未更新</span>{{end}}{{end}}</small>
-{{if not (.Offline $.Now)}}
+<div class="row"><div><h2>{{nodeLabel .Name .ID}}</h2><small>{{if .BansAt.IsZero}}等待上报{{else}}{{stamp .BansAt.Unix}} UTC{{if not .BansFresh}} <span class="tag partial">未更新</span>{{end}}{{end}}</small></div>{{template "state" .}}</div>
+<div class="row">{{if not (.Offline $.Now)}}
 <form action="/operations" method="post" data-node-name="{{nodeLabel .Name .ID}}">{{template "csrf" $.CSRF}}{{template "target" .}}
 <button id="reload-{{.ID}}" name="action" class="secondary" value="reload" data-title="重载 ocserv 配置？" data-confirm="重载 ocserv 配置">重载配置</button></form>
 {{end}}</div>

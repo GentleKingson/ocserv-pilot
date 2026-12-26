@@ -5,9 +5,11 @@
 {{if $audits}}<small class="audit-note">仅保留最近 30 天的连接日志</small>{{end}}
 {{template "nodeFilter" .}}
 <label>用户名<input name="user" value="{{.User}}" placeholder="完整用户名"></label>
-<label>{{if $audits}}断开时间从{{else}}起始时间{{end}}（UTC）<input type="datetime-local" step="60" required name="from" value="{{.From}}"></label>
+<details class="query-time" open><summary>时间范围（UTC）{{if .Group}}与粒度{{end}}</summary>
+<div class="query-fields"><label>{{if $audits}}断开时间从{{else}}起始时间{{end}}（UTC）<input type="datetime-local" step="60" required name="from" value="{{.From}}"></label>
 <label>{{if $audits}}到{{else}}结束时间{{end}}（UTC）<input type="datetime-local" step="60" required name="to" value="{{.To}}"></label>
 {{if .Group}}<label>粒度<select name="group"><option value="hour">小时</option><option value="day" {{if eq .Group "day"}}selected{{end}}>日</option><option value="month" {{if eq .Group "month"}}selected{{end}}>月</option></select></label>{{end}}
+</div></details>
 <button>查询</button><a href="{{.Path}}">重置</a></form>
 {{if not .Error}}
 {{if .Group}}
@@ -27,7 +29,7 @@
 {{range $i, $audit := .Audits}}<tr><td>{{nodeLabel .Name .NodeID}}<br><small>{{.Username}}</small></td><td>{{with .StartedAt}}{{stamp .}}{{else}}—{{end}}<br>{{stamp .EndedAt}}</td><td>{{or .RemoteIP "—"}}<br>{{if or .IPv4 .IPv6}}{{.IPv4}} {{.IPv6}}{{else}}—{{end}}</td>
 <td><span class="up" title="{{.CountedUp}} B">{{size .CountedUp}}</span><br><span class="down" title="{{.CountedDown}} B">{{size .CountedDown}}</span></td>
 <td>{{with .FinalUp}}<span class="up" title="{{.}} B">{{size .}}</span>{{else}}—{{end}}<br>{{with .FinalDown}}<span class="down" title="{{.}} B">{{size .}}</span>{{else}}—{{end}}</td>
-<td>{{with .DiffUp}}<span class="up" title="{{.}} B">{{size .}}</span>{{else}}—{{end}}<br>{{with .DiffDown}}<span class="down" title="{{.}} B">{{size .}}</span>{{else}}—{{end}}</td>
+<td{{if .Mismatch}} class="mismatch"{{end}}>{{with .DiffUp}}<span class="up" title="{{.}} B">{{size .}}</span>{{else}}—{{end}}<br>{{with .DiffDown}}<span class="down" title="{{.}} B">{{size .}}</span>{{else}}—{{end}}</td>
 <td><span>{{reason .Reason}}</span> {{if .Incomplete}}<span class="tag partial">数据不完整</span>{{end}}{{if .CounterReset}}<span class="tag partial">计数重置</span>{{end}}{{if .Mismatch}}<span class="tag danger">差值异常</span>{{end}}<button type="button" class="plain expand" aria-expanded="false" aria-controls="audit-{{$i}}">详情</button></td></tr>
 <tr class="audit" id="audit-{{$i}}" hidden><td colspan="7"><div class="audit-detail">
 <div><span>连接信息</span>PID {{.PID}} · {{.Device}}<br>数据世代 <code>{{.Epoch}}</code><br>会话 <code>{{.SessionID}}</code></div>

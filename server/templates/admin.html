@@ -4,57 +4,73 @@
 <link rel="icon" type="image/svg+xml" href="/static/brand/logo-dark.svg" media="(prefers-color-scheme: dark)">
 <title>{{or .Title "登录"}} · OcservPilot</title><link rel="stylesheet" href="/static/admin.css">
 {{end}}
-{{define "brand"}}<picture class="brand">
-<source media="(prefers-color-scheme: dark)" srcset="/static/brand/wordmark-dark.svg">
+{{define "brand"}}<div class="brand">
 <img src="/static/brand/wordmark-light.svg" width="154" alt="Ocserv Pilot">
-</picture>{{end}}
+<img src="/static/brand/wordmark-dark.svg" width="154" alt="Ocserv Pilot">
+</div>{{end}}
 {{define "csrf"}}<input type="hidden" name="csrf" value="{{.}}">{{end}}
-{{define "login"}}{{template "head" .}}
-<link rel="stylesheet" href="/static/login-light.css" media="(prefers-color-scheme: light), (scripting: enabled)">
-<script src="/static/login.js"></script>
-<body class="login"><div class="login-earth" aria-hidden="true"><div class="login-globe"></div></div>
-<section><div class="login-logo"></div>
-<p class="login-name">Ocserv <span>Pilot</span></p><h1>管理员登录</h1>
-{{if .CSRF}}
-<form method="post">{{template "csrf" .CSRF}}
-<div class="login-field">
-<input required autofocus type="password" name="password" autocomplete="current-password" aria-label="管理员密码" placeholder="请输入管理员密码">
-<button type="button" hidden aria-label="显示密码" aria-pressed="false">
-<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></svg>
-<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.8 10.8 0 0 1-1.444 2.49M14.084 14.158a3 3 0 0 1-4.242-4.242M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143M2 2l20 20"/></svg>
-</button></div>
-{{if .Error}}<p role="alert">{{.Error}}</p>{{end}}<button type="submit">登录</button></form>
-{{else}}尚未设置管理员密码。请在服务端以服务账户运行：<pre>ocpilot admin reset-password</pre>{{end}}
-<div class="login-theme" role="radiogroup" aria-label="登录页外观" hidden>
+{{define "theme"}}<div class="theme-switch" role="radiogroup" aria-label="外观" hidden>
 <label title="浅色模式"><input type="radio" name="theme" value="light" aria-label="浅色模式" autocomplete="off">
 <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2m-7.07-17.07 1.41 1.41m11.32 11.32 1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
 </label>
 <label title="深色模式"><input type="radio" name="theme" value="dark" aria-label="深色模式" autocomplete="off">
 <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"/></svg>
 </label>
-<label title="自动跟随系统"><input type="radio" name="theme" value="auto" aria-label="自动跟随系统" autocomplete="off" checked>
+<label title="自动切换（系统深色或本地时间 18:00 至次日 06:00 时使用深色）"><input type="radio" name="theme" value="auto" aria-label="自动切换" autocomplete="off" checked>
 <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path fill="currentColor" stroke="none" d="M12 18a6 6 0 0 0 0-12z"/></svg>
 </label>
 </div>
+{{end}}
+{{define "eye"}}<button type="button" hidden aria-label="显示密码" aria-pressed="false">
+<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></svg>
+<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.8 10.8 0 0 1-1.444 2.49M14.084 14.158a3 3 0 0 1-4.242-4.242M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143M2 2l20 20"/></svg>
+</button>{{end}}
+{{define "login"}}{{template "head" .}}
+<link rel="stylesheet" href="/static/login-light.css" media="(prefers-color-scheme: light), (scripting: enabled)">
+<script src="/static/theme.js"></script>
+<script defer src="/static/login.js"></script>
+<body class="login"><div class="login-earth" aria-hidden="true"><div class="login-globe"></div></div>
+<section><div class="login-logo"></div>
+<p class="login-name">Ocserv <span>Pilot</span></p><h1>管理员登录</h1>
+{{if .CSRF}}
+<form method="post">{{template "csrf" .CSRF}}
+<div class="login-field">
+<input id="password" required autofocus type="password" name="password" autocomplete="current-password" aria-label="管理员密码" placeholder="请输入管理员密码">
+{{template "eye"}}</div>
+{{if .Error}}<p role="alert">{{.Error}}</p>{{end}}<button type="submit">登录</button></form>
+{{else}}尚未设置管理员密码。请在服务端以服务账户运行：<pre>ocpilot admin reset-password</pre>{{end}}
+{{template "theme"}}
 </section></body></html>{{end}}
 
+{{define "administrator"}}<a class="account-link" href="/password{{if and .ReturnTo (ne .ReturnTo "/")}}?returnTo={{.ReturnTo}}{{end}}" title="修改密码" aria-label="管理员，修改密码"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21q0-7 8-7t8 7"/></svg><span>管理员</span></a>{{end}}
 {{define "layout"}}{{template "head" .}}
+<script src="/static/sidebar.js"></script>
+<script src="/static/theme.js"></script>
 {{if or (eq .Path "/") .Group}}<script defer src="/static/chart.umd.min.js"></script>{{end}}
-{{if ne .Path "/password"}}<script defer src="/static/admin.js"></script>{{end}}
-<body>
-<aside>{{template "brand"}}
+{{if eq .Path "/password"}}<script defer src="/static/login.js"></script>{{else}}<script defer src="/static/admin.js"></script>{{end}}
+<body class="console">
+<dialog class="drawer" id="drawer" aria-label="控制台菜单"></dialog>
+<aside id="sidebar">{{template "brand"}}
+<button class="drawer-close plain" type="button" aria-label="关闭菜单"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M6 18 18 6"/></svg></button>
 <nav aria-label="主导航">
 <small>监控</small>
-<a href="/"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10 12 3l9 7v11h-6v-7H9v7H3Z"/></svg> 总览</a>
-<a href="/online"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7 0l4-4a5 5 0 0 0-7-7l-2 2 M14 11a5 5 0 0 0-7 0l-4 4a5 5 0 0 0 7 7l2-2"/></svg> 活跃连接</a>
-<a href="/traffic"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v18h18 M8 16v-5m5 5V5m5 11V8"/></svg> 流量分析</a>
+<a href="/"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10 12 3l9 7v11h-6v-7H9v7H3Z"/></svg><span>总览</span></a>
+<a href="/online"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7 0l4-4a5 5 0 0 0-7-7l-2 2 M14 11a5 5 0 0 0-7 0l-4 4a5 5 0 0 0 7 7l2-2"/></svg><span>活跃连接</span></a>
+<a href="/traffic"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v18h18 M8 16v-5m5 5V5m5 11V8"/></svg><span>流量分析</span></a>
 <small>管理</small>
-<a href="/nodes"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h18v7H3z M3 14h18v7H3z M7 6.5h1M7 17.5h1"/></svg> 节点</a>
-<a href="/audits"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 2h10l5 5v15H5z M14 2v6h6M9 12h7m-7 5h7"/></svg> 连接日志</a>
-<a href="/operations"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 6a6 6 0 0 0-1 6l-10 7 3 3 8-9a6 6 0 0 0 8-7l-4 4-4-4 4-4a6 6 0 0 0-4 4Z"/></svg> 运维</a>
+<a href="/nodes"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h18v7H3z M3 14h18v7H3z M7 6.5h1M7 17.5h1"/></svg><span>节点</span></a>
+<a href="/audits"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 2h10l5 5v15H5z M14 2v6h6M9 12h7m-7 5h7"/></svg><span>连接日志</span></a>
+<a href="/operations"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 6a6 6 0 0 0-1 6l-10 7 3 3 8-9a6 6 0 0 0 8-7l-4 4-4-4 4-4a6 6 0 0 0-4 4Z"/></svg><span>运维</span></a>
 </nav></aside>
-<header><span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M2 12h20 M12 2q-9 10 0 20 9-10 0-20"/></svg> 控制台 <i>/</i> {{.Title}}</span>
-<form method="post" action="/logout">{{template "csrf" .CSRF}}<a class="account-link" href="/password{{if and .ReturnTo (ne .ReturnTo "/")}}?returnTo={{.ReturnTo}}{{end}}" title="修改密码"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21q0-7 8-7t8 7"/></svg> 管理员</a><button class="plain"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3H3v18h7m-1-9h13l-5-5m5 5-5 5"/></svg> 退出</button></form>
+<header>
+<div class="mobile-brand"><button class="drawer-toggle plain" type="button" aria-haspopup="dialog" aria-controls="drawer" aria-expanded="false" aria-label="打开菜单">
+<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>{{template "brand"}}</div>
+<span><button type="button" class="sidebar-toggle" aria-controls="sidebar" aria-label="收起侧栏" aria-expanded="true" hidden>
+<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/><path class="collapse" d="m16 15-3-3 3-3"/><path class="expand-rail" d="m14 9 3 3-3 3"/></svg>
+</button> 控制台 <i>/</i> {{.Title}}</span>
+<div class="account">{{template "theme"}}
+{{template "administrator" .}}
+<form method="post" action="/logout">{{template "csrf" .CSRF}}{{template "administrator" .}}<button class="plain"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3H3v18h7m-1-9h13l-5-5m5 5-5 5"/></svg> 退出</button></form></div>
 </header>
 {{if eq .Path "/password"}}
 <main class="password-page">
@@ -63,16 +79,16 @@
 <input type="hidden" name="returnTo" value="{{.ReturnTo}}">
 <p id="password-note">修改后，所有设备都需要重新登录。</p>
 {{if .Error}}<p role="alert">{{.Error}}</p>{{end}}
-<label>当前密码<input type="password" name="current" autocomplete="current-password" required autofocus></label>
-<label>新密码<input type="password" name="password" autocomplete="new-password" required></label>
-<label>确认新密码<input type="password" name="confirm" autocomplete="new-password" required></label>
-<button>修改并重新登录</button>
+<div><label for="current">当前密码</label><div class="login-field"><input id="current" type="password" name="current" autocomplete="current-password" required autofocus>{{template "eye"}}</div></div>
+<div><label for="password">新密码</label><div class="login-field"><input id="password" type="password" name="password" autocomplete="new-password" required>{{template "eye"}}</div></div>
+<div><label for="confirm">确认新密码</label><div class="login-field"><input id="confirm" type="password" name="confirm" autocomplete="new-password" required>{{template "eye"}}</div></div>
+<button type="submit">修改并重新登录</button>
 </form>
 </main>
 {{else}}
 <main><div class="row title"><h1>{{.Title}}</h1>
-<div class="sync"><small id="time" data-now="{{.Now.Unix}}">{{if not .History}}自动刷新（10s）· {{end}}更新于 {{.Now.Format "15:04:05"}} UTC</small>
-{{if not .History}}<button class="secondary" id="refresh"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 10a9 9 0 1 0-1 7 M21 4v6h-6"/></svg> 刷新</button>{{end}}
+<div class="sync"><small id="time" data-now="{{.Now.Unix}}"><span>{{if not .History}}自动刷新（10s）· {{end}}更新于 </span>{{.Now.Format "15:04:05"}} UTC</small>
+{{if not .History}}<button class="secondary" id="refresh"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 10a9 9 0 1 0-1 7 M21 4v6h-6"/></svg><span>刷新</span></button>{{end}}
 {{if eq .Path "/nodes"}}<button id="add-node" aria-haspopup="dialog">添加节点</button>{{end}}</div></div>
 <p role="alert" id="error">{{.Error}}</p>
 {{if eq .Path "/nodes"}}
@@ -84,7 +100,7 @@
 </form></dialog>
 <dialog id="token" data-version="{{release}}">
 <h2>保存节点 Token</h2>
-<p>仅展示一次，关闭后无法找回。请妥善保存，手动配置时填入 agent.json。</p>
+<p class="notice">仅展示一次，关闭后无法找回。请妥善保存，手动配置时填入 agent.json。</p>
 <pre></pre>
 <div hidden>
 <strong>Agent 命令</strong>
@@ -121,10 +137,10 @@
 <div><span class="up"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21V3l-7 7m7-7 7 7"/></svg> 上传速率</span><b>{{if .ValidRates}}{{template "value" (printf "%s/s" (rate .Up))}}{{else}}—{{end}}</b></div>
 <div><span class="down"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18l-7-7m7 7 7-7"/></svg> 下载速率</span><b>{{if .ValidRates}}{{template "value" (printf "%s/s" (rate .Down))}}{{else}}—{{end}}</b></div>
 </section>
-{{$nodeIssue := or .Incomplete (ne .Online (len .Nodes))}}
-<div class="notice" data-refresh="notice">{{if or $nodeIssue (ne .ValidRates .Connections)}}<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 1 21h22ZM12 10v4m0 3v.5"/></svg> {{if $nodeIssue}}部分节点离线或数据不完整。{{end}}{{if .Connections}}已获取 {{.ValidRates}} / {{.Connections}} 条连接的实时速率。{{end}}<a href="/nodes">查看节点</a>{{end}}</div>
+{{$nodeIssue := .NodeIssues}}
+<div class="notice" data-refresh="notice">{{if or $nodeIssue (ne .ValidRates .Connections)}}<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 1 21h22ZM12 10v4m0 3v.5"/></svg><span>{{if $nodeIssue}}部分节点离线或数据不完整（<b>{{$nodeIssue}} 个</b>）。{{end}}{{if ne .ValidRates .Connections}}已获取 {{.ValidRates}} / {{.Connections}} 条连接的实时速率。{{end}}</span><a href="/nodes">查看节点</a>{{end}}</div>
 <section class="totals" data-refresh="totals"><div><h2>今日流量</h2>{{template "total" .Today}}</div><div><h2>本月流量</h2>{{template "total" .Month}}</div></section>
-<section class="summary"><div class="row"><h2>流量趋势 <small>过去 24 小时（UTC）· 空白处无数据</small></h2>{{template "legend"}}</div>
+<section class="summary"><div class="row"><h2>流量趋势 <small>过去 24 小时（UTC）<span> · 空白处无数据</span></small></h2>{{template "legend"}}</div>
 <div class="plot"><canvas data-values="{{.TrendJSON}}" aria-label="逐小时上传与下载"></canvas></div>
 </section>
 {{end}}
@@ -140,7 +156,7 @@
 </tr></thead><tbody data-refresh="nodes">
 {{range .Nodes}}
 <tr {{if .Stale}}class="stale"{{end}}>
-<td><a id="node-{{.ID}}" href="/traffic?node={{.ID}}">{{nodeLabel .Name .ID}}</a></td>
+<td class="node-name"><a id="node-{{.ID}}" href="/traffic?node={{.ID}}">{{nodeLabel .Name .ID}}</a></td>
 <td>{{template "state" .}}</td>
 <td class="node-value">{{if .Fresh}}{{len .Online}}{{else}}—{{end}}</td>
 <td><code>{{or .Version "—"}}</code></td>

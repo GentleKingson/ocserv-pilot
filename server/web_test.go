@@ -183,6 +183,15 @@ func TestAdmin(t *testing.T) {
 		t.Fatal("second login page replaced the first form token")
 	}
 	request("/favicon.ico", nil, 404)
+	request("/static/theme.js", nil, 200)
+	checkTheme := func(path, body string) {
+		t.Helper()
+		script := strings.Index(body, `src="/static/theme.js"`)
+		if script < 0 || script > strings.Index(body, "<body") || strings.Count(body, `name="theme"`) != 3 {
+			t.Fatalf("missing early theme initialization or mode selector: %s", path)
+		}
+	}
+	checkTheme("/login", login.Body.String())
 	for _, name := range []string{"logo-light", "logo-dark", "wordmark-light", "wordmark-dark"} {
 		res := request("/static/brand/"+name+".svg", nil, 200)
 		if res.Header().Get("Content-Type") != "image/svg+xml" || !bytes.Contains(res.Body.Bytes(), []byte("<svg")) {
@@ -223,6 +232,7 @@ func TestAdmin(t *testing.T) {
 	}
 	for path := range titles {
 		body := request(path, nil, 200).Body.String()
+		checkTheme(path, body)
 		if strings.Contains(body, "uncommitted") || strings.Contains(body, token) || !strings.Contains(body, "</html>") {
 			t.Fatalf("invalid page %s", path)
 		}
@@ -366,6 +376,16 @@ func TestAdmin(t *testing.T) {
 		t.Fatal(err)
 	}
 	request("/nodes", form, 303)
+}
+
+func TestNodeIssues(t *testing.T) {
+	p := page{Nodes: []nodeView{
+		{State: "已吊销"}, {Authorized: true, State: "等待心跳"}, {Fresh: true},
+		{Stale: true}, {Fresh: true, Snapshot: Snapshot{Heartbeat: protocol.Heartbeat{Partial: true}}},
+	}}
+	if got := p.NodeIssues(); got != 2 {
+		t.Fatalf("expected stale and partial nodes only, got %d", got)
+	}
 }
 
 func TestDashboardHistory(t *testing.T) {

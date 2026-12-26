@@ -229,6 +229,17 @@ type page struct {
 
 func (p *page) History() bool { return p.Path == "/traffic" || p.Path == "/audits" }
 
+// 等待心跳、待接入和已吊销的节点不计为采集异常。
+func (p *page) NodeIssues() int {
+	count := 0
+	for _, node := range p.Nodes {
+		if node.Stale || node.Fresh && node.Partial {
+			count++
+		}
+	}
+	return count
+}
+
 func (p *page) TrendJSON() (string, error) {
 	if p.Group != "" {
 		data, err := json.Marshal(p.Periods)

@@ -1,7 +1,13 @@
 const $ = (selector) => document.querySelector(selector);
-$(`nav a[href="${location.pathname}"]`).setAttribute("aria-current", "page");
+const currentPage = $(`nav a[href="${location.pathname}"]`);
+currentPage.setAttribute("aria-current", "page");
+if (currentPage.parentElement.scrollWidth > currentPage.parentElement.clientWidth) {
+  currentPage.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
 
-let chart;
+const overview = $(".overview") !== null;
+const phone = matchMedia("(max-width: 760px)");
+let chart, scrollingChart = false;
 function draw() {
   const canvas = $("canvas");
   if (!canvas) return;
@@ -53,6 +59,7 @@ function draw() {
     return period === "month" ? label : label.slice(5);
   };
   const css = getComputedStyle(document.documentElement);
+  const muted = css.getPropertyValue("--muted").trim();
   const dataset = (label, field, color) => ({
     label,
     borderColor: color,
@@ -86,8 +93,36 @@ function draw() {
     const radius = period === "month" ? 16 * 24 * hour : period === "day" ? 12 * hour : hour / 2;
     return Math.abs(times[items[0].index] - at) <= radius ? items : [];
   };
+  // 触屏读数放在图表上半部，避开手指和底部时间轴。
+  if (overview) {
+    Chart.Tooltip.positioners.overview = function(items, position) {
+      const point = Chart.Tooltip.positioners.average.call(this, items, position);
+      if (!point || !phone.matches) return point;
+      return { x: point.x, y: this.chart.chartArea.top + 54, yAlign: "center",
+        xAlign: point.x > this.chart.width / 2 ? "right" : "left" };
+    };
+  }
   chart = new Chart(canvas, {
     type: "line",
+    plugins: [{
+      id: "bucketGuide",
+      beforeEvent(_, {event}) {
+        // 浏览器接管纵向滚动后仍会发送 touchmove，直到手指离开。
+        if (scrollingChart && event.native?.type === "touchmove") return false;
+      },
+      beforeDatasetsDraw({ctx, tooltip, chartArea}) {
+        const point = tooltip.getActiveElements()[0];
+        if (!point) return;
+        ctx.save();
+        ctx.strokeStyle = css.getPropertyValue("--control");
+        if (overview && phone.matches) ctx.setLineDash([3, 3]);
+        ctx.beginPath();
+        ctx.moveTo(point.element.x, chartArea.top);
+        ctx.lineTo(point.element.x, chartArea.bottom);
+        ctx.stroke();
+        ctx.restore();
+      },
+    }],
     data: {
       labels,
       datasets: [
@@ -97,7 +132,7 @@ function draw() {
     },
     options: {
       animation: false,
-      color: css.getPropertyValue("--muted").trim(),
+      color: muted,
       font: { family: getComputedStyle(canvas).fontFamily },
       layout: { padding: { top: 6, right: 8 } },
       maintainAspectRatio: false,
@@ -105,10 +140,22 @@ function draw() {
       plugins: {
         legend: { display: false },
         tooltip: {
+          position: overview ? "overview" : "average",
           usePointStyle: true,
+          backgroundColor: css.getPropertyValue("--surface"),
+          titleColor: css.getPropertyValue("--ink"),
+          bodyColor: css.getPropertyValue("--ink"),
+          footerColor: css.getPropertyValue("--ink"),
+          borderColor: css.getPropertyValue("--control"),
+          borderWidth: 1,
           padding: 12, cornerRadius: 6, bodySpacing: 6, boxPadding: 5,
           callbacks: {
-            title: items => labels[items[0].dataIndex] + " UTC",
+            footer: items => "合计  " + size(items.reduce((sum, item) => sum + item.parsed.y, 0)),
+            title: items => {
+              const index = items[0].dataIndex;
+              if (!overview || !phone.matches) return labels[index] + " UTC";
+              return tick(times[index]) + " – " + tick(advance(times[index])) + " UTC";
+            },
             label: c => c.dataset.label + "  " + size(c.parsed.y),
           },
         },
@@ -128,15 +175,16 @@ function draw() {
             ticks.add(last);
             scale.ticks = [...ticks].map(value => ({ value }));
           },
-          ticks: { maxRotation: 0, padding: 8, maxTicksLimit: 8,
+          ticks: { color: muted, maxRotation: 0, padding: 8,
+            maxTicksLimit: context => context.chart.width < 500 ? 4 : 8,
             callback: i => tick(group ? i : times[i]) },
         },
         y: {
           beginAtZero: true,
           suggestedMax: max || 1,
           border: { display: false },
-          ticks: { padding: 8, stepSize: step || 1, maxTicksLimit: 6, callback: n => size(n, scaleIndex) },
-          grid: { color: "rgba(0,0,0,0.07)" },
+          ticks: { color: muted, padding: 8, stepSize: step || 1, maxTicksLimit: 6, callback: n => size(n, scaleIndex) },
+          grid: { color: css.getPropertyValue("--border") },
         },
       },
     },
@@ -144,6 +192,28 @@ function draw() {
 }
 
 draw();
+if (overview) {
+  // Chart.js 处理 touchstart 和 touchmove。点击图外或转为纵向滚动时清掉读数。
+  function clearReading() {
+    if (!phone.matches || !chart?.tooltip.getActiveElements().length) return;
+    chart.setActiveElements([]);
+    chart.tooltip.setActiveElements([], { x: 0, y: 0 });
+    chart.draw();
+  }
+  document.addEventListener("pointerdown", event => {
+    scrollingChart = false;
+    if (event.target !== chart?.canvas) clearReading();
+  });
+  $(".summary").addEventListener("pointercancel", () => {
+    scrollingChart = true;
+    clearReading();
+  });
+}
+document.addEventListener("themechange", () => {
+  if (!chart) return;
+  chart.destroy();
+  draw();
+});
 const search = $("#search");
 let { column = -1, direction = 1 } = history.state ?? {};
 const collator = new Intl.Collator("zh-CN", { numeric: true });
@@ -208,6 +278,14 @@ if (search) {
   search.addEventListener("submit", e => e.preventDefault());
 } else if (filters) {
   const { from, to } = filters.elements;
+  const timeFields = $(".query-time");
+  const narrow = matchMedia("(max-width: 760px)");
+  function displayFilters() {
+    timeFields.open = !narrow.matches || !!$("#error").textContent;
+  }
+  displayFilters();
+  narrow.addEventListener("change", displayFilters);
+  filters.addEventListener("invalid", () => { timeFields.open = true; }, true);
   window.addEventListener("pageshow", () => {
     filters.reset();
     to.setCustomValidity("");
@@ -293,6 +371,12 @@ async function refresh(auto = false) {
   if (refreshing || document.hidden || busy(auto)) return;
   const request = new AbortController();
   refreshing = request;
+  const button = $("#refresh");
+  if (!auto) {
+    button.disabled = true;
+    button.setAttribute("aria-busy", "true");
+    button.querySelector("span").textContent = "刷新中";
+  }
   try {
     const signal = AbortSignal.any([request.signal, AbortSignal.timeout(9000)]);
     const res = await fetch(location.href, { signal });
@@ -323,7 +407,17 @@ async function refresh(auto = false) {
     connections(doc);
     const focused = document.activeElement;
     for (const [current, next] of blocks) {
-      if (!current.isEqualNode(next)) current.replaceWith(next);
+      if (current.isEqualNode(next)) continue;
+      current.replaceWith(next);
+      if (overview && phone.matches && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        const fields = ".overview b, .totals b, .totals span";
+        const previous = current.querySelectorAll(fields);
+        next.querySelectorAll(fields).forEach((field, index) => {
+          if (field.textContent !== previous[index]?.textContent) {
+            field.animate({ opacity: [0.55, 1] }, { duration: 200, easing: "ease-out" });
+          }
+        });
+      }
     }
     if (focused && !focused.isConnected && focused.id) {
       document.getElementById(focused.id)?.focus({ preventScroll: true });
@@ -340,9 +434,16 @@ async function refresh(auto = false) {
     }
   } catch {
     if (request.signal.aborted) return;
-    $("#time").classList.add("warn");
-    $("#time").textContent = "刷新失败，当前显示上次更新的数据";
+    const time = $("#time");
+    time.classList.add("warn");
+    const stamp = new Date(Number(time.dataset.now) * 1000).toISOString().slice(11, 19);
+    time.textContent = `刷新失败 · 上次更新 ${stamp} UTC`;
   } finally {
+    if (!auto) {
+      button.disabled = false;
+      button.removeAttribute("aria-busy");
+      button.querySelector("span").textContent = "刷新";
+    }
     if (refreshing === request) refreshing = null;
   }
 }
@@ -399,8 +500,12 @@ function showToken(text, action) {
 async function confirmAction(button, message) {
   const dialog = $("#confirm");
   dialog.querySelector("h2").textContent = button.dataset.title;
-  dialog.querySelector("[value=ok]").textContent = button.textContent;
-  dialog.querySelector("p").textContent = message;
+  const confirm = dialog.querySelector("[value=ok]");
+  confirm.textContent = button.textContent;
+  confirm.classList.toggle("destructive", !["reload", "unban"].includes(button.value));
+  const target = document.createElement("strong");
+  target.textContent = button.form.dataset.nodeName;
+  dialog.querySelector("p").replaceChildren("节点 ", target, " · ", message);
   dialog.returnValue = "";
   dialog.showModal();
   await new Promise(resolve => dialog.addEventListener("close", resolve, {once:true}));
@@ -423,11 +528,11 @@ document.addEventListener("submit", async event => {
   try {
     if (operations && !button.dataset.confirm) return;
     const warning = operations
-      ? `将在节点 ${node} 上${button.dataset.confirm}。命令 60 秒内有效，提交后可在操作记录中查看结果。`
+      ? `将${button.dataset.confirm}。命令 60 秒内有效，提交后可在操作记录中查看结果。`
       : {
-        rotate: `将为节点 ${node} 生成新 Token，旧 Token 会立即失效。`,
-        revoke: `节点 ${node} 将立即失去上报权限，需轮换 Token 才能恢复。`,
-        confirm: `将节点 ${node} 绑定到新数据库 ID ${data.get("epoch")}。中心保留历史数据，停止接收旧数据库的上报。`,
+        rotate: `将生成新 Token，旧 Token 会立即失效。`,
+        revoke: `将立即失去上报权限，需轮换 Token 才能恢复。`,
+        confirm: `将绑定到新数据库 ID ${data.get("epoch")}。中心保留历史数据，停止接收旧数据库的上报。`,
       }[button.value];
     if (warning && !await confirmAction(button, warning)) return;
     if (register?.open) register.querySelector(".secondary").disabled = true;
