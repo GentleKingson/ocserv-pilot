@@ -214,6 +214,42 @@ document.addEventListener("themechange", () => {
   chart.destroy();
   draw();
 });
+const nodeFilters = $(".node-filters");
+const splitNodes = matchMedia("(min-width: 1100px)");
+function filterNodes(root, selectFirst) {
+  const selected = nodeFilters.querySelector('[aria-pressed="true"]').dataset.status;
+  const rows = root.querySelectorAll("tr[data-state]");
+  const counts = new Map([["全部", rows.length]]);
+  for (const row of rows) {
+    const state = row.dataset.state;
+    counts.set(state, (counts.get(state) ?? 0) + 1);
+    row.hidden = selected !== "全部" && state !== selected;
+    const open = row.querySelector('.node-toggle[aria-expanded="true"]');
+    if (row.hidden && open) expand(open, false);
+  }
+  for (const button of nodeFilters.children) {
+    button.querySelector("span").textContent = counts.get(button.dataset.status) ?? 0;
+  }
+  root.querySelector("#no-nodes").hidden = !rows.length || counts.has(selected);
+  if (selectFirst && splitNodes.matches && !root.querySelector('.node-toggle[aria-expanded="true"]')) {
+    const first = root.querySelector('tr[data-state]:not([hidden]) .node-toggle');
+    if (first) expand(first, true);
+  }
+}
+if (nodeFilters) {
+  nodeFilters.addEventListener("click", e => {
+    const button = e.target.closest("button");
+    if (!button) return;
+    for (const item of nodeFilters.children) item.ariaPressed = String(item === button);
+    filterNodes(document, true);
+  });
+  filterNodes(document, true);
+  splitNodes.addEventListener("change", () => {
+    const open = $('.node-toggle[aria-expanded="true"]');
+    if (open) expand(open, true);
+  });
+}
+
 const search = $("#search");
 let { column = -1, direction = 1 } = history.state ?? {};
 const collator = new Intl.Collator("zh-CN", { numeric: true });
@@ -264,9 +300,11 @@ function updateSearch() {
 const filters = $(".filters");
 if (search) {
   function restoreSearch() {
-    for (const [key, value] of Object.entries(history.state?.filters ?? {})) {
+    const node = new URLSearchParams(location.search).get("node") ?? "";
+    for (const [key, value] of Object.entries(history.state?.filters ?? { node })) {
       search.elements[key].value = value;
     }
+    if (search.elements.node.selectedIndex < 0) search.elements.node.selectedIndex = 0;
     connections();
   }
   restoreSearch();
@@ -318,8 +356,17 @@ for (const button of document.querySelectorAll("[data-hours]")) {
 }
 
 function expand(button, open) {
+  const root = button.ownerDocument;
+  const detail = root.getElementById(button.getAttribute("aria-controls"));
+  if (button.matches(".node-toggle")) {
+    const current = root.querySelector('.node-toggle[aria-expanded="true"]');
+    if (open && current && current !== button) expand(current, false);
+    // 同一份详情及确认表单在桌面放到右栏，窄屏放回节点下方。
+    const target = open && splitNodes.matches ? button.closest(".node-board") : button.closest("tr").nextElementSibling.cells[0];
+    if (detail.parentElement !== target) target.append(detail);
+  }
   button.setAttribute("aria-expanded", String(open));
-  button.ownerDocument.getElementById(button.getAttribute("aria-controls")).hidden = !open;
+  detail.hidden = !open;
 }
 
 let feedbackTimer;
@@ -342,10 +389,20 @@ async function copyCommand(button) {
 }
 
 document.addEventListener("click", e => {
+  const rename = e.target.closest("[data-rename]");
+  if (rename) {
+    rename.form.hidePopover();
+    editNode(rename.form.elements.id.value, rename.dataset.rename);
+  }
   const copy = e.target.closest(".copy");
   if (copy) copyCommand(copy);
   const toggle = e.target.closest(".expand");
   if (toggle) expand(toggle, toggle.getAttribute("aria-expanded") !== "true");
+  if (e.target.closest(".node-close")) {
+    const current = $('.node-toggle[aria-expanded="true"]');
+    expand(current, false);
+    current.focus();
+  }
   if (e.target.matches(".sort")) {
     const index = e.target.parentElement.cellIndex;
     direction = column === index ? -direction : 1;
@@ -404,11 +461,14 @@ async function refresh(auto = false) {
         if (select.selectedIndex < 0) select.selectedIndex = 0;
       }
     }
+    if (nodeFilters) filterNodes(doc, false);
     connections(doc);
     const focused = document.activeElement;
+    const panelScroll = nodeFilters && $(".node-board > .epoch-detail")?.scrollTop;
     for (const [current, next] of blocks) {
       if (current.isEqualNode(next)) continue;
       current.replaceWith(next);
+      if (panelScroll && next.matches(".node-board")) next.querySelector(":scope > .epoch-detail")?.scrollTo(0, panelScroll);
       if (overview && phone.matches && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
         const fields = ".overview b, .totals b, .totals span";
         const previous = current.querySelectorAll(fields);
@@ -453,9 +513,19 @@ if ($("#live")) {
 }
 
 const register = $("#register");
-$("#add-node")?.addEventListener("click", () => register.showModal());
+function editNode(id, name) {
+  const form = register.querySelector("form");
+  form.elements.id.value = id;
+  form.elements.name.value = name;
+  $("#register-title").textContent = id ? `重命名节点 #${id}` : "添加节点";
+  form.elements.action.value = id ? "rename" : "create";
+  form.elements.action.textContent = id ? "保存" : "添加节点";
+  register.querySelector("[role=alert]").textContent = "";
+  register.showModal();
+  form.elements.name.select();
+}
+$("#add-node")?.addEventListener("click", () => editNode("", ""));
 register?.querySelector(".secondary").addEventListener("click", () => register.close());
-register?.addEventListener("close", () => register.querySelector("form").reset());
 register?.addEventListener("cancel", e => {
   if (submitting) e.preventDefault();
 });
@@ -520,6 +590,13 @@ document.addEventListener("submit", async event => {
   const button = event.submitter;
   const data = new URLSearchParams(new FormData(form, button));
   const node = form.dataset.nodeName;
+  const editing = register?.open;
+  const error = editing ? register.querySelector("[role=alert]") : $("#error");
+  if (editing && !data.get("name").trim()) {
+    error.textContent = "请输入节点名称，不能只填空格。";
+    form.elements.name.focus();
+    return;
+  }
   if (form.matches(":popover-open")) form.hidePopover();
   submitting = true;
   // 操作前的快照不能覆盖操作结果，也不能挡住提交后的刷新。
@@ -535,9 +612,12 @@ document.addEventListener("submit", async event => {
         confirm: `将绑定到新数据库 ID ${data.get("epoch")}。中心保留历史数据，停止接收旧数据库的上报。`,
       }[button.value];
     if (warning && !await confirmAction(button, warning)) return;
-    if (register?.open) register.querySelector(".secondary").disabled = true;
+    if (editing) {
+      register.querySelector(".secondary").disabled = true;
+      form.elements.name.readOnly = true;
+    }
     button.disabled = true;
-    $("#error").textContent = "";
+    error.textContent = "";
     // 由浏览器导航一次，避免 fetch 跟随 303 后再次加载操作记录。
     const res = await fetch(operations ? "/operations" : "/nodes", {
       method: "POST", body: data, redirect: "manual",
@@ -547,25 +627,29 @@ document.addEventListener("submit", async event => {
       return location.replace("/login");
     }
     const text = await res.text();
-    if (register?.open) register.close();
     if (!res.ok) {
-      $("#error").textContent = res.headers.get("Content-Type")?.startsWith("text/plain")
+      error.textContent = res.headers.get("Content-Type")?.startsWith("text/plain")
         ? text.trim() : "服务端处理失败，请稍后重试";
       return;
     }
-    if (text) {
+    if (editing) register.close();
+    if (button.value === "rename") {
+      feedback(`已重命名节点 #${data.get("id")}`);
+    } else if (text) {
       showToken(text, button.value);
     } else {
       feedback(button.value === "revoke" ? `已吊销 ${node} 的 Token` : `已为 ${node} 确认新数据库 ID`);
     }
   } catch {
-    if (register?.open) register.close();
-    $("#error").textContent = "请求未收到响应，请刷新页面确认状态。";
+    error.textContent = "请求未收到响应，请刷新页面确认状态。";
   } finally {
     submitting = false;
     button.disabled = false;
-    if (register) register.querySelector(".secondary").disabled = false;
-    if ($("#error").textContent) $("#error").scrollIntoView({ block: "nearest" });
-    if (!operations && !token?.open && !$("#error").textContent) refresh();
+    if (editing) {
+      register.querySelector(".secondary").disabled = false;
+      form.elements.name.readOnly = false;
+    }
+    if (error.textContent) error.scrollIntoView({ block: "nearest" });
+    if (!operations && !token?.open && !error.textContent) refresh();
   }
 });

@@ -276,15 +276,18 @@ func TestAdmin(t *testing.T) {
 	if body := request("/", nil, 200).Body.String(); strings.Contains(body, `data-refresh="nodes"`) || !strings.Contains(body, "在线节点") {
 		t.Fatal("overview should show only the node summary")
 	}
-	if body := request("/nodes", nil, 200).Body.String(); !strings.Contains(body, `<th class="node-value">连接数</th>`) || !strings.Contains(body, `<td class="node-value">3</td>`) {
-		t.Fatal("missing per-node connection count")
+	body := request("/nodes", nil, 200).Body.String()
+	if !strings.Contains(body, `href="/online?node=1" aria-label="test node #1 的活跃连接：3">3</a>`) {
+		t.Fatal("missing per-node connection link")
 	}
 	statusAt := n.Latest(1).StatusAt
 	if statusAt.IsZero() || n.Latest(1).Status != nil {
 		t.Fatal("expected only status timestamp")
 	}
-	if body := request("/nodes", nil, 200).Body.String(); !strings.Contains(body, `<code title="`+h.EpochID+`">`+h.EpochID[:8]+`</code>`) || !strings.Contains(body, `当前数据库 ID <code>`+h.EpochID+`</code>`) {
-		t.Fatal("missing epoch prefix or full ID")
+	for _, want := range []string{`aria-controls="epoch-1"`, `id="epoch-1" hidden`, `当前数据库 ID <code>` + h.EpochID + `</code>`, `href="/traffic?node=1"`, `href="/audits?node=1"`} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("missing node detail: %s", want)
+		}
 	}
 	h.Status = nil
 	if body := request("/online", nil, 200).Body.String(); strings.Count(body, `data-value="0">0s</td>`) != 3 {
@@ -373,6 +376,23 @@ func TestAdmin(t *testing.T) {
 	request("/operations", unban, 400)
 	unban.Set("snapshot", snapshot())
 	request("/operations", unban, 303)
+	rename := url.Values{"action": {"rename"}, "id": {"1"}, "name": {"  香港 & Tokyo  "}}
+	request("/nodes", rename, 403)
+	rename.Set("csrf", csrf[1])
+	if request("/nodes", rename, 200).Body.Len() != 0 {
+		t.Fatal("rename must not issue a token")
+	}
+	rename.Set("id", "999")
+	request("/nodes", rename, 400)
+	rename.Set("id", "1")
+	for _, name := range []string{"  ", strings.Repeat("界", 86)} {
+		rename.Set("name", name)
+		request("/nodes", rename, 400)
+	}
+	beat() // 原 Token 和世代仍能上报。
+	if body := request("/nodes", nil, 200).Body.String(); !strings.Contains(body, `data-node-name="香港 &amp; Tokyo #1"`) || !strings.Contains(body, `当前数据库 ID <code>`+h.EpochID+`</code>`) {
+		t.Fatal("rename lost the node identity or stored the wrong name")
+	}
 	for _, path := range []string{"/traffic", "/audits"} {
 		body := request(path+"?node=999&user=Alice", nil, 400).Body.String()
 		if !strings.Contains(body, "无效节点 #999") || !strings.Contains(body, `value="Alice"`) || !strings.Contains(body, "节点不存在") {

@@ -176,15 +176,19 @@ func (n *Nodes) admin(w http.ResponseWriter, r *http.Request) error {
 	if r.Method == "POST" && path == "/nodes" {
 		form := r.PostForm
 		id, err := strconv.ParseInt(form.Get("id"), 10, 64)
-		if form.Get("action") != "create" && (err != nil || id <= 0) {
+		action := form.Get("action")
+		if action != "create" && (err != nil || id <= 0) {
 			return badInput
 		}
 		var token string
-		switch form.Get("action") {
-		case "create":
+		switch action {
+		case "create", "rename":
 			name := strings.TrimSpace(form.Get("name"))
 			if name == "" || len(name) > 256 {
 				return badInput
+			}
+			if action == "rename" {
+				return n.db.QueryRow(`UPDATE nodes SET name=? WHERE id=? RETURNING id`, name, id).Scan(&id)
 			}
 			id, token, err = n.Create(name)
 		case "rotate":
