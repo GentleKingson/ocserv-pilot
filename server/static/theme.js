@@ -1,4 +1,4 @@
-const daylight = document.querySelector('link[href="/static/login-light.css"]');
+const daylight = document.getElementById("daylight");
 const systemDark = matchMedia("(prefers-color-scheme: dark)");
 const themeKey = "ocpilot.login.theme";
 
@@ -48,7 +48,8 @@ document.addEventListener("visibilitychange", () => {
   if (!document.hidden) applyTheme();
 });
 
-document.addEventListener("DOMContentLoaded", () => {
+document.addEventListener("readystatechange", () => {
+  if (document.readyState !== "interactive") return;
   const theme = document.querySelector('.theme-switch');
   theme.querySelector(`[value="${mode}"]`).checked = true;
   theme.hidden = false;

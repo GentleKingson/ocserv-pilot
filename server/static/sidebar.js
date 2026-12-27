@@ -24,7 +24,9 @@ function updateSidebar() {
 updateSidebar();
 narrowDesktop.addEventListener("change", updateSidebar);
 
-document.addEventListener("DOMContentLoaded", () => {
+// DOM 解析完就显示顶栏，不等 defer 的图表和页面脚本。
+document.addEventListener("readystatechange", () => {
+  if (document.readyState !== "interactive") return;
   setupDrawer();
   updateSidebar();
   document.querySelector(".sidebar-toggle").addEventListener("click", () => {

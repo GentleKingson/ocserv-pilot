@@ -184,9 +184,16 @@ func TestAdmin(t *testing.T) {
 	}
 	request("/favicon.ico", nil, 404)
 	request("/static/theme.js", nil, 200)
+	for _, file := range []string{"theme.js", "admin.css", "brand/logo-light.svg", "brand/wordmark-dark.svg"} {
+		w := httptest.NewRecorder()
+		n.ServeHTTP(w, httptest.NewRequest("GET", staticBase+file, nil))
+		if w.Code != 200 || w.Header().Get("Cache-Control") != "private, max-age=31536000, immutable" {
+			t.Fatalf("%s: %d, %s", file, w.Code, w.Header().Get("Cache-Control"))
+		}
+	}
 	checkTheme := func(path, body string) {
 		t.Helper()
-		script := strings.Index(body, `src="/static/theme.js"`)
+		script := strings.Index(body, `src="`+staticBase+`theme.js"`)
 		if script < 0 || script > strings.Index(body, "<body") || strings.Count(body, `name="theme"`) != 3 {
 			t.Fatalf("missing early theme initialization or mode selector: %s", path)
 		}

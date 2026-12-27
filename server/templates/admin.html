@@ -1,12 +1,12 @@
 {{define "head"}}<!doctype html>
 <html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<link rel="icon" type="image/svg+xml" href="/static/brand/logo-light.svg" media="(prefers-color-scheme: light)">
-<link rel="icon" type="image/svg+xml" href="/static/brand/logo-dark.svg" media="(prefers-color-scheme: dark)">
-<title>{{or .Title "登录"}} · OcservPilot</title><link rel="stylesheet" href="/static/admin.css">
+<link rel="icon" type="image/svg+xml" href="{{static}}brand/logo-light.svg" media="(prefers-color-scheme: light)">
+<link rel="icon" type="image/svg+xml" href="{{static}}brand/logo-dark.svg" media="(prefers-color-scheme: dark)">
+<title>{{or .Title "登录"}} · OcservPilot</title><link rel="stylesheet" href="{{static}}admin.css">
 {{end}}
 {{define "brand"}}<div class="brand">
-<img src="/static/brand/wordmark-light.svg" width="154" alt="Ocserv Pilot">
-<img src="/static/brand/wordmark-dark.svg" width="154" alt="Ocserv Pilot">
+<img src="{{static}}brand/wordmark-light.svg" width="154" alt="Ocserv Pilot">
+<img src="{{static}}brand/wordmark-dark.svg" width="154" alt="Ocserv Pilot">
 </div>{{end}}
 {{define "csrf"}}<input type="hidden" name="csrf" value="{{.}}">{{end}}
 {{define "theme"}}<div class="theme-switch" role="radiogroup" aria-label="外观" hidden>
@@ -26,9 +26,9 @@
 <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.8 10.8 0 0 1-1.444 2.49M14.084 14.158a3 3 0 0 1-4.242-4.242M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143M2 2l20 20"/></svg>
 </button>{{end}}
 {{define "login"}}{{template "head" .}}
-<link rel="stylesheet" href="/static/login-light.css" media="(prefers-color-scheme: light), (scripting: enabled)">
-<script src="/static/theme.js"></script>
-<script defer src="/static/login.js"></script>
+<link id="daylight" rel="stylesheet" href="{{static}}login-light.css" media="(prefers-color-scheme: light), (scripting: enabled)">
+<script src="{{static}}theme.js"></script>
+<script defer src="{{static}}login.js"></script>
 <body class="login"><div class="login-earth" aria-hidden="true"><div class="login-globe"></div></div>
 <section><div class="login-logo"></div>
 <p class="login-name">Ocserv <span>Pilot</span></p><h1>管理员登录</h1>
@@ -44,10 +44,10 @@
 
 {{define "administrator"}}<a class="account-link" href="/password{{if and .ReturnTo (ne .ReturnTo "/")}}?returnTo={{.ReturnTo}}{{end}}" title="修改密码" aria-label="管理员，修改密码"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21q0-7 8-7t8 7"/></svg><span>管理员</span></a>{{end}}
 {{define "layout"}}{{template "head" .}}
-<script src="/static/sidebar.js"></script>
-<script src="/static/theme.js"></script>
-{{if or (eq .Path "/") .Group}}<script defer src="/static/chart.umd.min.js"></script>{{end}}
-{{if eq .Path "/password"}}<script defer src="/static/login.js"></script>{{else}}<script defer src="/static/admin.js"></script>{{end}}
+<script src="{{static}}sidebar.js"></script>
+<script src="{{static}}theme.js"></script>
+{{if or (eq .Path "/") .Group}}<script defer src="{{static}}chart.umd.min.js"></script>{{end}}
+{{if eq .Path "/password"}}<script defer src="{{static}}login.js"></script>{{else}}<script defer src="{{static}}admin.js"></script>{{end}}
 <body class="console">
 <dialog class="drawer" id="drawer" aria-label="控制台菜单"></dialog>
 <aside id="sidebar">{{template "brand"}}
