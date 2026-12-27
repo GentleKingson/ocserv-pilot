@@ -1,6 +1,7 @@
 package server
 
 import (
+	"crypto/sha256"
 	"database/sql"
 	"embed"
 	"encoding/json"
@@ -20,10 +21,32 @@ import (
 //go:embed templates/* static/*
 var assets embed.FS
 
+// CSS 通过相对路径引用图片，整套静态资源共用一个内容指纹。
+var staticBase = func() string {
+	hash := sha256.New()
+	err := fs.WalkDir(assets, "static", func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		data, err := assets.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(hash, "%s:%d:", path, len(data))
+		hash.Write(data)
+		return nil
+	})
+	if err != nil {
+		panic(err)
+	}
+	return fmt.Sprintf("/static/%x/", hash.Sum(nil)[:16])
+}()
+
 // DEB 构建时注入，源码构建保留手动配置入口。
 var releaseVersion string
 
 var pages = template.Must(template.New("").Funcs(template.FuncMap{
+	"static":    func() string { return staticBase },
 	"nodeLabel": func(name string, id int64) string { return fmt.Sprintf("%s #%d", name, id) },
 	"release":   func() string { return releaseVersion },
 	"parts":     strings.Fields,
@@ -92,7 +115,12 @@ func (n *Nodes) web(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	if strings.HasPrefix(r.URL.Path, "/static/") && fs.ValidPath(r.URL.Path[1:]) {
-		http.ServeFileFS(w, r, assets, r.URL.Path[1:])
+		path := r.URL.Path[1:]
+		if name, ok := strings.CutPrefix(r.URL.Path, staticBase); ok {
+			path = "static/" + name
+			w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
+		}
+		http.ServeFileFS(w, r, assets, path)
 		return
 	}
 	err := n.admin(w, r)
