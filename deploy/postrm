@@ -7,6 +7,11 @@ case "$1" in
         if [ -d "/etc/ocservpilot/.$role-installing" ]; then rmdir "/etc/ocservpilot/.$role-installing"; fi
         rm -f "/etc/ocservpilot/$role.json"
         rm -rf "/var/lib/ocservpilot/$role"
-        if [ "$role" = agent ]; then rm -rf /var/spool/ocservpilot/disconnect; fi
+        if [ "$role" = agent ]; then
+            rm -rf /var/spool/ocservpilot/disconnect
+            if [ "${OCP_AGENT_CLEANUP:-}" != yes ]; then
+                rm -f /etc/ocservpilot/.agent-account /etc/ocservpilot/.agent-install.json
+            fi
+        fi
         ;;
 esac

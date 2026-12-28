@@ -69,6 +69,9 @@ install_deb() (
     status 安装 "正在通过 APT 安装 $pkg，日志：$install_log" >&2
     LC_ALL=C DEBIAN_FRONTEND=noninteractive apt-get install -y --no-remove "./$file" </dev/null >>"$install_log" 2>&1 ||
         apt_failure "$?"
+    if [[ ${role:-} == agent ]]; then
+        agent_tools | python3 -I - record "${OCSERV_CONF:-/etc/ocserv/ocserv.conf}" "$install_log"
+    fi
 )
 
 # 不把 Token 传入子进程参数。沿用 DEB 模板或原配置，仅替换指定字段。
@@ -124,6 +127,7 @@ configure_hook() (
     fi
     backup=$(mktemp "$conf.bak.XXXXXX")
     cp -p -- "$conf" "$backup"
+    if [[ ${role:-} == agent ]]; then agent_tools | python3 -I - record "$conf" "$backup"; fi
     status 备份 "ocserv 配置备份：$backup" >&2
     tmp=$(mktemp "$conf.tmp.XXXXXX")
     trap 'rm -f -- "$tmp"' EXIT
@@ -267,6 +271,304 @@ server_access() {
     fi
 }
 
+# 保持 curl | bash 单文件入口。安装记录只由 root 维护，数据库只由服务账户读取。
+agent_tools() {
+    cat <<'PY'
+import errno, fcntl, grp, hashlib, json, os, pwd, re, signal, subprocess, sys, tempfile, time
+from pathlib import Path
+
+pkg = 'ocservpilot-agent'
+account = 'ocservpilot'
+etc = Path('/etc/ocservpilot')
+config = etc / 'agent.json'
+manifest = etc / '.agent-install.json'
+owner = etc / '.agent-account'
+data = Path('/var/lib/ocservpilot/agent')
+spool = Path('/var/spool/ocservpilot/disconnect')
+hook = b'disconnect-script = /etc/ocservpilot/disconnect-hook'
+
+def run(*args, **kwargs):
+    return subprocess.run(args, check=True, text=True, timeout=kwargs.pop('timeout', 15), **kwargs)
+
+def digest(path):
+    checksum = hashlib.sha256()
+    with path.open('rb') as f:
+        for block in iter(lambda: f.read(65536), b''):
+            checksum.update(block)
+    return checksum.hexdigest()
+
+def record(info, conf, filename):
+    info['conf'] = conf
+    info['files'][filename] = digest(Path(filename))
+    with tempfile.NamedTemporaryFile(dir=etc, delete=False, mode='w') as f:
+        try:
+            json.dump(info, f)
+            f.close()
+            os.replace(f.name, manifest)
+        finally:
+            Path(f.name).unlink(missing_ok=True)
+
+def package_state():
+    try:
+        return run('dpkg-query', '-W', '-f=${db:Status-Status}', pkg, capture_output=True).stdout
+    except subprocess.CalledProcessError as e:
+        if e.returncode == 1:
+            return 'not-installed'
+        raise
+
+def detach(content):
+    lines = content.splitlines(keepends=True)
+    entries = [line for line in lines if re.match(rb'\s*(?:disconnect-script(?:[\s=]|$)|include(?:[\s=]|$)|\[)', line, re.I)]
+    if len(entries) == 1 and entries[0].rstrip(b'\r\n') == hook:
+        return b''.join(line for line in lines if line != entries[0])
+    if entries and (os.getenv('HOOK_DETACHED') != 'yes' or any(b'/etc/ocservpilot/disconnect-hook' in line for line in entries)):
+        sys.exit('请先手动解除附加配置或串联脚本中的 Hook，使配置生效后设置 HOOK_DETACHED=yes')
+    return content
+
+def replace_conf(conf, before, after):
+    with tempfile.NamedTemporaryFile(dir=conf.parent, prefix='.ocpilot-', delete=False) as f:
+        tmp = Path(f.name)
+        try:
+            f.close()
+            run('cp', '-p', '--', conf, tmp)
+            tmp.write_bytes(after)
+            run('ocserv', '--test-config', '--config', tmp)
+            if conf.is_symlink() or conf.read_bytes() != before:
+                sys.exit('ocserv 配置已被修改，保留现场，请人工核对')
+            os.replace(tmp, conf)
+        finally:
+            tmp.unlink(missing_ok=True)
+
+def reload_conf():
+    run('occtl', 'reload')
+    # reload 只安排 SIGHUP，随后再向主进程发一次请求。
+    run('occtl', '--json', 'show', 'status', stdout=subprocess.DEVNULL)
+
+def pending(db):
+    reader = '''
+import sqlite3, sys
+from pathlib import Path
+db, spool = map(Path, sys.argv[1:])
+items = []
+if spool.exists() and any(spool.iterdir()):
+    items.append('断线队列')
+if db.exists():
+    conn = sqlite3.connect(db.as_uri() + '?mode=ro', uri=True)
+    for pragma in ('busy_timeout=5000', 'journal_mode=WAL', 'synchronous=NORMAL', 'foreign_keys=ON'):
+        conn.execute('PRAGMA ' + pragma)
+    for name, query in [('小时流量', 'traffic_hourly WHERE revision>acked_revision'),
+                        ('断线审计', 'session_audits'), ('命令结果', 'commands WHERE confirmed=0')]:
+        if conn.execute('SELECT 1 FROM ' + query + ' LIMIT 1').fetchone():
+            items.append(name)
+    conn.close()
+elif any(Path(str(db) + ext).exists() for ext in ('-wal', '-shm', '-journal')):
+    sys.exit('数据库主文件缺失，请人工检查')
+print('、'.join(items))
+'''
+    return run('runuser', '-u', account, '--', 'python3', '-I', '-', db, spool,
+               input=reader, stdout=subprocess.PIPE).stdout.strip()
+
+def check_pending(db, purge, wait):
+    deadline = time.monotonic() + (75 if purge and wait else 0)
+    previous = None
+    while True:
+        try:
+            items = pending(db)
+        except subprocess.SubprocessError:
+            if purge:
+                raise
+            print('[注意] 无法检查待传项，保留数据，请在重装后核对')
+            return
+        if not items:
+            return
+        if items != previous:
+            print('[注意] 尚未同步：' + items, flush=True)
+            previous = items
+        if not purge:
+            return
+        if time.monotonic() >= deadline:
+            sys.exit('拒绝永久清除，请先启动或装回 Agent 完成同步')
+        time.sleep(2)
+
+def remove_account():
+    try:
+        user = pwd.getpwnam(account)
+        group = grp.getgrnam(account)
+    except KeyError:
+        print('[保留] 账户或组不完整，请人工核对')
+        return
+    current = ''.join(run('getent', table, account, capture_output=True).stdout for table in ('passwd', 'group'))
+    if (not owner.exists() or owner.read_text() != current or group.gr_mem or
+            os.getgrouplist(account, user.pw_gid) != [group.gr_gid] or
+            any(p.pw_gid == group.gr_gid and p.pw_name != account for p in pwd.getpwall())):
+        print('[保留] 账户或组归属不明或用途已变化：ocservpilot')
+        return
+    try:
+        extra = run('find', '/', '(', '-path', '/proc', '-o', '-path', '/sys', '-o', '-path', '/dev',
+                    ')', '-prune', '-o', '(', '-uid', str(user.pw_uid), '-o', '-gid', str(group.gr_gid),
+                    ')', '-print', '-quit', capture_output=True, timeout=30).stdout
+        if extra:
+            print('[保留] 账户或组仍拥有文件：' + extra.strip())
+            return
+        run('userdel', account)
+        if any(g.gr_name == account for g in grp.getgrall()):
+            run('groupdel', account)
+        print('[完成] 已移除专属账户和组')
+    except subprocess.SubprocessError as e:
+        print('[注意] 账户或组未完成清理，请人工核对：', e)
+
+def cleanup(info, conf, custom):
+    for name, expected in info['files'].items():
+        path = Path(name)
+        if not path.exists():
+            continue
+        if (path.resolve() == path and path.is_file() and path.stat().st_uid == os.geteuid() and
+                re.fullmatch('(?:' + re.escape(str(conf)) + r'\.bak\.|/var/log/ocservpilot-agent-install\.)[A-Za-z0-9]{6}', name) and
+                digest(path) == expected):
+            path.unlink()
+            print('[清除]', name)
+        else:
+            print('[保留] 请人工核对：', name)
+    for pattern in (str(conf) + '.bak.*', '/var/log/ocservpilot-agent-install.*'):
+        for path in Path(pattern).parent.glob(Path(pattern).name):
+            if str(path) not in info['files']:
+                print('[保留] 无安装记录，请人工核对：', path)
+    if custom:
+        print('[保留] 自定义数据库和服务账户，请人工核对')
+    else:
+        remove_account()
+    manifest.unlink(missing_ok=True)
+    owner.unlink(missing_ok=True)
+    for directory in (etc, data.parent, spool.parent):
+        try:
+            directory.rmdir()
+        except OSError as e:
+            if e.errno not in (errno.ENOENT, errno.ENOTEMPTY):
+                raise
+
+def uninstall(info, purge):
+    state = package_state()
+    if state not in ('installed', 'config-files', 'not-installed'):
+        sys.exit('请先修复 Agent 软件包状态：' + state)
+    installed = state == 'installed'
+    if not installed and (not purge or state == 'not-installed' and not (manifest.exists() or owner.exists())):
+        print('[完成] Agent 已卸载')
+        return
+    conf = Path(os.getenv('OCSERV_CONF') or info.get('conf', '/etc/ocserv/ocserv.conf'))
+    if not conf.is_absolute() or conf.resolve() != conf:
+        sys.exit('请指定真实的 ocserv 主配置绝对路径')
+    if installed and info.get('conf', str(conf)) != str(conf) and os.getenv('HOOK_DETACHED') != 'yes':
+        sys.exit('配置路径与安装记录不同，请先核对旧配置的 Hook')
+    db, node = data / 'agent.db', '未知'
+    if config.exists():
+        cfg = json.loads(config.read_bytes())
+        if not isinstance(cfg, dict) or type(cfg.get('node_id')) is not int or not isinstance(cfg.get('database'), str):
+            sys.exit('请检查 agent.json 的节点 ID 和数据库路径')
+        db, node = Path(cfg['database']), cfg['node_id']
+    custom = db != data / 'agent.db'
+    if purge and (not db.is_absolute() or db.resolve() != db or
+                  (custom and (data in db.parents or spool in db.parents or (data / 'agent.db').exists()))):
+        sys.exit('请先核对 Agent 默认数据目录及自定义数据库路径')
+    print('[检查] 节点', node, '· 主配置', conf, '· 数据库', db)
+    before = after = None
+    if installed:
+        if conf.exists():
+            if not conf.is_file() or conf.stat().st_uid != os.geteuid():
+                sys.exit('请检查 ocserv 配置类型和属主')
+            before = conf.read_bytes()
+            after = detach(before)
+        elif os.getenv('HOOK_DETACHED') != 'yes':
+            sys.exit('未找到主配置，请指定 OCSERV_CONF 或手动解除 Hook 并确认')
+        if before != after:
+            print('[移除]', hook.decode())
+        elif 'conf' not in info and os.getenv('HOOK_DETACHED') != 'yes':
+            sys.exit('没有安装记录，无法确认实际配置，请指定正确的 OCSERV_CONF 或确认已解除 Hook 后设置 HOOK_DETACHED=yes')
+        print('[移除] Agent 服务、程序和 sudo 授权；不重启 VPN，不删除中心历史')
+    if purge:
+        print('[永久清除]', config, data, spool, '及可确认归属的账户、备份和安装日志')
+        if custom:
+            print('[保留] 自定义数据库', db)
+        print('请输入 PURGE 确认：', flush=True)
+        try:
+            with open('/dev/tty') as tty:
+                if tty.readline().strip() != 'PURGE':
+                    sys.exit('已取消')
+        except OSError:
+            sys.exit('永久清除需要交互终端')
+    else:
+        print('[保留] 配置、Token、数据库、断线队列和账户')
+    active = enabled = False
+    if installed:
+        active = run('systemctl', 'show', '-p', 'ActiveState', '--value', pkg, capture_output=True).stdout.strip() == 'active'
+        enabled = run('systemctl', 'show', '-p', 'UnitFileState', '--value', pkg, capture_output=True).stdout.strip() == 'enabled'
+    changed = stopped = removing = False
+    if purge and state != 'not-installed':
+        check_pending(db, True, active)
+    try:
+        if before != after:
+            replace_conf(conf, before, after)
+            changed = True
+            reload_conf()
+        if installed:
+            if changed and purge:
+                check_pending(db, True, active)
+            stopped = active
+            run('systemctl', 'stop', pkg, timeout=120)
+            print('[停止采集]', time.strftime('%Y-%m-%d %H:%M:%S %Z'))
+            check_pending(db, purge, False)
+            if after is not None and conf.read_bytes() != after:
+                sys.exit('主配置已变化，请先核对 Hook')
+        if state != 'not-installed':
+            removing = True
+            run('dpkg', '--purge' if purge else '--remove', pkg, timeout=180,
+                env=dict(os.environ, OCSERV_CONF=str(conf) if before is not None else '',
+                         HOOK_DETACHED='yes', OCP_AGENT_CLEANUP='yes'))
+        if package_state() not in (('not-installed',) if purge else ('config-files', 'not-installed')):
+            sys.exit('请核对 Agent 卸载状态')
+    except BaseException:
+        current = package_state()
+        print('[中断] Agent 包状态：', current, file=sys.stderr)
+        if installed and current == 'installed':
+            try:
+                if changed:
+                    replace_conf(conf, after, before)
+                    reload_conf()
+            finally:
+                if enabled and removing:
+                    run('systemctl', 'enable', pkg)
+                if stopped:
+                    run('systemctl', 'start', pkg, timeout=120)
+            print('[恢复] 已保留原 Hook 和服务状态', file=sys.stderr)
+        else:
+            print('请核对服务和 Hook 状态，未恢复已解除的引用', file=sys.stderr)
+        raise
+    if purge:
+        cleanup(info, conf, custom)
+        print('[完成] Agent 已清除。永久下线请在中心吊销 Token；重装将产生新世代。')
+    else:
+        print('[完成] Agent 已卸载。恢复时请手动装回 DEB、配置 Hook 并启动服务。')
+
+if __name__ == '__main__':
+    try:
+        signal.signal(signal.SIGTERM, signal.default_int_handler)
+        signal.signal(signal.SIGHUP, signal.default_int_handler)
+        if etc.exists():
+            lock = os.open(etc, os.O_DIRECTORY | os.O_NOFOLLOW)
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        info = json.loads(manifest.read_bytes()) if manifest.exists() else {'files': {}}
+        if (not isinstance(info, dict) or not isinstance(info.get('files'), dict) or
+                not isinstance(info.get('conf', ''), str) or
+                any(not isinstance(value, str) for value in info['files'].values())):
+            sys.exit('Agent 安装记录损坏，请人工核对')
+        if sys.argv[1] == 'record':
+            record(info, *sys.argv[2:])
+        else:
+            uninstall(info, sys.argv[2:] == ['--purge'])
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as e:
+        sys.exit('[失败] ' + str(e))
+PY
+}
+
 main() {
     local domain='' skip_caddy='' answer
     local role deb_version version='' server='' node='' mode='' secret='' pkg config state installed='' occtl
@@ -275,14 +577,29 @@ main() {
     local repo=https://github.com/GentleKingson/ocserv-pilot
     export -n secret
     if (( $# == 0 )); then
-        printf 'OcservPilot  |  一键安装\n  1) 安装 Server（默认）\n  2) 接入 Agent\n' >&2
+        printf 'OcservPilot  |  安装与卸载\n  1) 安装 Server（默认）\n  2) 接入 Agent\n  3) 卸载 Agent\n' >&2
         read -rp '[选择] 请选择 [1]：' role </dev/tty || die '请选择安装角色，需在交互终端运行'
         terminal_ready=yes
         case $role in
             1|'') set -- server ;;
             2) status 提示 '请在中心控制台「节点」创建节点或轮换 Token，复制命令到节点执行。'; return ;;
+            3)
+                read -rp '1) 保留数据（默认）  2) 永久清除  0) 取消  请选择 [1]：' answer </dev/tty || die '需要交互终端'
+                case $answer in
+                    1|'') set -- uninstall agent ;;
+                    2) set -- uninstall agent --purge ;;
+                    0) return ;;
+                    *) die '无效选项' ;;
+                esac ;;
             *) die '无效选项' ;;
         esac
+    fi
+    if [[ $1 == uninstall ]]; then
+        [[ ${2:-} == agent && ( $# == 2 || ( $# == 3 && $3 == --purge ) ) ]] || die '用法：install.sh uninstall agent [--purge]'
+        (( EUID == 0 )) || die '请使用 sudo 或 root 运行'
+        [[ -d /run/systemd/system ]] || die '需要 systemd'
+        agent_tools | python3 -I -u - uninstall "${@:3}"
+        return
     fi
     role=$1
     shift

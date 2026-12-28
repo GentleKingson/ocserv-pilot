@@ -34,6 +34,8 @@
 
 清除两端后运行当前提交的 [install.sh](../../install.sh)。正式版经 `releases/latest` 安装，RC 验收时该地址仍指向上一正式版，Server 显式指定 RC。在伪终端用 `curl | sudo -n bash` 验证密码隐藏、终端恢复、确认不一致、无终端拒绝、断点重跑、登录和控制台内嵌版本。Agent 按指定版本安装，检查断线 Hook、服务启用、首次心跳、普通重跑和 Token 轮换后的新心跳。
 
+一键卸载验收覆盖无终端和取消确认、重复卸载、保留用户编辑、已在线连接断开时不再调用原 Hook、待传事件阻止清除、先卸载后清除与直接清除。核对复用账户保留、新建专属账户和安装记录清除、同机 Server 进程及原世代不变。
+
 仅在一次性容器内将 `github.com` 解析到 `127.0.0.1`，由容器 CA 签发域名证书。Nginx 在回环地址提供候选包和同一 Artifact 的摘要。验收先用 curl 核对 HTTPS 连接地址和摘要文件，保留脚本自身的 TLS、摘要和包元数据校验。
 
 `setup.sh` 和 `guest.py` 会修改网络、证书、服务和系统包，仅在一次性容器运行。[入口](container.sh) 使用 Podman systemd mode、私有 cgroup v2 命名空间和独立桥接网络，映射 /dev/net/tun。容器内的 OpenConnect 在独立网络命名空间运行，通过 veth 连接 ocserv。退出时清理容器、本地构建镜像和临时包。部署约定见[部署手册](../../docs/deploy.md)。

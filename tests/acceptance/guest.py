@@ -682,6 +682,57 @@ def installer(current):
     after = snapshot()
     assert after["epoch"] == before["epoch"] and after["files"] == before["files"]
 
+    stage("uninstall-agent")
+    uninstall = ["bash", "install.sh", "uninstall", "agent"]
+    purge_cmd = ["script", "-qec", "bash install.sh uninstall agent --purge", "/dev/null"]
+    manifest = CONFIG.with_name(".agent-install.json")
+    files = [Path(name) for name in json.loads(manifest.read_text())["files"]]
+    assert len(files) == 2 and all(path.exists() for path in files)
+    assert new not in manifest.read_text() and token not in manifest.read_text()
+    rejected(["setsid", *uninstall, "--purge"], "永久清除需要交互终端")
+    cancel = sp.run(purge_cmd, input="NO\n", capture_output=True, text=True, timeout=20)
+    assert cancel.returncode and "已取消" in cancel.stdout
+    assert state(AGENT, "ActiveState") == "active" and snapshot() == after
+
+    # 冻结采样，确认已在线的连接在重载后断开时不再调用旧入口。
+    service("stop", AGENT)
+    row = connect()
+    CONF.write_text(CONF.read_text() + "# local edit\n")
+    server_pid = state(SERVER, "MainPID")
+    run(*uninstall)
+    run(*uninstall)
+    assert CONF.read_text() == original + "\n# local edit\n"
+    assert snapshot() == after and occtl("users")[0]["ID"] == row["ID"]
+    hook = CONFIG.with_name("disconnect-hook")
+    assert not hook.exists() and not Path("/etc/sudoers.d/ocservpilot").exists()
+    hook.write_text("#!/bin/sh\ntouch /run/stale-hook\n")
+    hook.chmod(0o755)
+    service("stop", "client")
+    wait(lambda: not occtl("users"))
+    time.sleep(1)
+    assert not Path("/run/stale-hook").exists()
+    hook.unlink()
+
+    event = SPOOL / "pending.tmp"
+    event.touch()
+    blocked = sp.run(purge_cmd, input="PURGE\n", capture_output=True, text=True, timeout=30)
+    assert blocked.returncode and "拒绝永久清除" in blocked.stdout and event.exists()
+    event.unlink()
+    run(*purge_cmd, data="PURGE\n")
+    assert not manifest.exists() and not any(path.exists() for path in files)
+    assert not CONFIG.exists() and not dbpath("agent").parent.exists() and not SPOOL.exists()
+    # 前一次手工 purge 保留了账户，本次安装复用的账户不能删除。
+    pwd.getpwnam(ACCOUNT)
+    run("userdel", ACCOUNT)
+    if sp.run(["getent", "group", ACCOUNT], capture_output=True, timeout=5).returncode == 0:
+        run("groupdel", ACCOUNT)
+    agent("--token", new)
+    run(*purge_cmd, data="PURGE\n", timeout=180)
+    assert sp.run(["getent", "passwd", ACCOUNT], capture_output=True, timeout=5).returncode == 2
+    assert sp.run(["getent", "group", ACCOUNT], capture_output=True, timeout=5).returncode == 2
+    assert state(SERVER, "MainPID") == server_pid and os.path.realpath(BIN) == SERVER_BIN
+    assert sql("server", "SELECT epoch_id FROM node_epochs WHERE state='current'") == after["epoch"]
+
 
 def exercise():
     old, current = Path("versions").read_text().split()
