@@ -190,3 +190,110 @@ for args in 'server --domain https://bad.org' 'server --domain x.org --skip-cadd
     if (main $args) 2>"$work/error"; then exit 1; fi
     grep -Eq '有效域名|互斥|仅限 Server' "$work/error"
 done
+
+for args in 'uninstall server' 'uninstall agent --force' 'uninstall agent --purge extra'; do
+    if (main $args) 2>"$work/error"; then exit 1; fi
+    grep -q '用法：install.sh uninstall agent' "$work/error"
+done
+
+# 只替代外部服务和包管理器，使用真实配置文件、迁移和只读 SQLite 检查。
+agent_tools >"$work/agent.py"
+python3 -I - "$work" <<'PY'
+import io, os, sqlite3, subprocess, sys
+from pathlib import Path
+from unittest.mock import patch
+
+root = Path(sys.argv[1])
+tools = {'__name__': 'agent'}
+exec((root / 'agent.py').read_text(), tools)
+conf = root / 'custom.conf'
+original = b'use-occtl = true\n\ndisconnect-script = /etc/ocservpilot/disconnect-hook\nmax-clients = 23\n'
+conf.write_bytes(original)
+info = {'conf': str(conf), 'files': {}}
+spool = root / 'spool'
+spool.mkdir()
+db = root / 'agent.db'
+conn = sqlite3.connect(db)
+conn.execute('PRAGMA journal_mode=WAL')
+conn.execute('PRAGMA foreign_keys=ON')
+for migration in sorted(Path('agent/migrations').glob('*.sql')):
+    conn.executescript(migration.read_text())
+conn.execute("INSERT INTO traffic_hourly VALUES ('test',0,41,9,3,2)")
+conn.execute("INSERT INTO commands(id,node_id,epoch_id) VALUES ('c',1,'epoch')")
+conn.execute("INSERT INTO sessions(session_id,pid,username,device) VALUES ('s',42,'test','vpns0')")
+conn.execute("INSERT INTO session_audits(session_id,revision,ended_at,reason) VALUES ('s',1,2,'disconnect')")
+conn.commit()
+event = spool / 'late.tmp'
+event.touch()
+real_run = tools['run']
+state = 'installed'
+active = True
+
+def run(*args, **kwargs):
+    global active, state
+    if args[0] == 'runuser':
+        return real_run(*args[4:], **kwargs)
+    if args[0] == 'cp':
+        return real_run(*args, **kwargs)
+    if args[0] == 'systemctl':
+        if args[1] == 'show':
+            return subprocess.CompletedProcess(args, 0, 'active' if args[3] == 'ActiveState' else 'disabled')
+        active = args[1] == 'start'
+        if not active and failure == 'late':
+            event.touch()
+    elif args[0] == 'ocserv':
+        if failure == 'edit':
+            conf.write_bytes(original + b'# concurrent edit\n')
+    elif args[0] == 'occtl':
+        if failure == 'reload' and conf.read_bytes() != original:
+            raise subprocess.CalledProcessError(1, args)
+    elif args[0] == 'dpkg':
+        if failure == 'dpkg':
+            raise subprocess.CalledProcessError(2, args)
+        assert failure == 'remove' and args[1:] == ('--remove', 'ocservpilot-agent')
+        state = 'config-files'
+    else:
+        raise AssertionError(args)
+
+tools.update(run=run, config=root / 'missing', data=root, spool=spool, package_state=lambda: state)
+assert tools['pending'](db) == '断线队列、小时流量、断线审计、命令结果'
+conn.executescript('UPDATE traffic_hourly SET acked_revision=revision; DELETE FROM session_audits; UPDATE commands SET confirmed=1;')
+event.unlink()
+assert not tools['pending'](db)
+os.environ.pop('OCSERV_CONF', None)
+os.environ.pop('HOOK_DETACHED', None)
+for extra in (b'include = other.conf\n', b'disconnect-script = /other\n', original):
+    try:
+        tools['detach'](original + extra)
+        raise AssertionError('unexpected automatic removal')
+    except SystemExit as e:
+        assert '手动解除' in str(e)
+for failure, expected in [('edit', '已被修改'), ('reload', 'occtl'), ('dpkg', 'dpkg'), ('late', '拒绝永久清除')]:
+    conf.write_bytes(original)
+    with patch('builtins.open', return_value=io.StringIO('PURGE\n')):
+        try:
+            tools['uninstall'](info, True)
+            raise AssertionError('unexpected purge')
+        except (SystemExit, subprocess.CalledProcessError) as e:
+            assert expected in str(e)
+    assert conf.read_bytes() == original + (b'# concurrent edit\n' if failure == 'edit' else b'')
+    assert active and state == 'installed' and db.exists()
+failure = 'remove'
+tools['uninstall'](info, False)
+assert conf.read_bytes() == b'use-occtl = true\n\nmax-clients = 23\n'
+assert state == 'config-files' and not active and event.exists() and db.exists()
+conn.close()
+
+# 只能删除已记录且内容未变的备份。未记录和事后被编辑的文件都要留下。
+tools.update(etc=root, data=root / 'data' / 'agent', manifest=root / 'record', owner=root / 'owner', remove_account=lambda: None)
+tools['data'].parent.mkdir()
+saved, edited, other = [root / ('custom.conf.bak.' + name) for name in ('abc123', 'def456', 'xyz789')]
+for path in (saved, edited, other):
+    path.write_bytes(original)
+for path in (saved, edited):
+    tools['record'](info, str(conf), str(path))
+edited.write_text('local edits')
+tools['cleanup'](info, conf, False)
+assert not tools['data'].parent.exists() and not tools['manifest'].exists()
+assert not saved.exists() and edited.read_text() == 'local edits' and other.read_bytes() == original
+PY

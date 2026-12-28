@@ -70,6 +70,8 @@ function draw() {
     tension: 0,
     spanGaps: false,
     borderWidth: 2,
+    // 固定时间轴两端也要留出圆点和悬停描边的空间。
+    clip: 6,
     // Keep isolated samples visible even when adjacent buckets are absent.
     pointRadius: ({ dataIndex: i }) => values[i]?.[field] === 0 || (!values[i - 1] && !values[i + 1]) ? 3 : 0,
     pointHoverRadius: 4,
@@ -111,7 +113,8 @@ function draw() {
         if (scrollingChart && event.native?.type === "touchmove") return false;
       },
       beforeDatasetsDraw({ctx, tooltip, chartArea}) {
-        const point = tooltip.getActiveElements()[0];
+        // 容器宽度有小数时，Chart.js 可能在创建 tooltip 前先绘制一次。
+        const point = tooltip?.getActiveElements()[0];
         if (!point) return;
         ctx.save();
         ctx.strokeStyle = css.getPropertyValue("--control");

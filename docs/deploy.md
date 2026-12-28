@@ -283,7 +283,22 @@ sudo ocpilot doctor agent
 
 ### 保留数据卸载或永久清除
 
-移除 Agent 前，先从所有配置和串联脚本解除 Hook 引用，恢复原断线入口并使配置生效。确认 Spool 已消费、待传数据已获中心确认，再设置 `HOOK_DETACHED=yes`。节点永久下线时在「节点」吊销 Token。
+**一键卸载 Agent**：在节点运行安装菜单选择「3) 卸载 Agent」，或按需选一条命令。需要 Python 3，无需重新提供 Token 或下载 DEB。
+
+```sh
+# 默认保留配置、Token、数据库、断线队列和服务账户
+curl -fsSL https://raw.githubusercontent.com/GentleKingson/ocserv-pilot/main/install.sh | sudo bash -s -- uninstall agent
+# 永久清除，须在终端输入 PURGE；也适用于已 remove 的节点
+curl -fsSL https://raw.githubusercontent.com/GentleKingson/ocserv-pilot/main/install.sh | sudo bash -s -- uninstall agent --purge
+```
+
+已有脚本可执行 `sudo bash install.sh uninstall agent`，永久清除追加 `--purge`。脚本只卸载 Agent，不重启 VPN，不移除同机 Server，也不删除中心历史。停止采集后不再记录后续流量。普通卸载后要沿用原世代，请手动装回相同版本的 DEB，恢复 Hook 并启用、启动服务。永久清除后重装会产生新世代，需在中心确认。永久下线时请在「节点」吊销 Token。
+
+- 脚本按安装记录定位主配置，旧版默认 `/etc/ocserv/ocserv.conf`。使用其他路径时在 `sudo` 和 `bash` 之间加 `OCSERV_CONF=/实际路径/ocserv.conf`。只自动删除唯一且与安装模板完全一致的 Hook 行，校验后原子替换并执行 `occtl reload`。检测到第三方脚本、附加配置或无法确认引用时，先手动解除所有项目引用、恢复原入口并使配置生效，再加 `HOOK_DETACHED=yes` 重跑。若并发编辑或重载失败，请核对现场提示。
+- 永久清除前检查断线队列、待传小时流量、审计和命令结果。服务运行时每轮最多等待约 75 秒，停服后再检查。仍有积压或检查失败时拒绝清除，请恢复同步再试。已卸载的节点需要先手动装回 DEB 补传。
+- 永久清除删除 `agent.json`、默认 Agent 数据目录和断线队列。新安装在 `/etc/ocservpilot/` 下用 `.agent-install.json` 记录主配置路径、日志及备份的路径和摘要，用 `.agent-account` 标记 DEB 新建的账户和组。只清理记录匹配的文件和未另作他用的专属账户。复用的账户、旧版无记录或已更改的备份和日志、自定义数据库留给管理员核对。请勿在默认 Agent 数据目录混放其他文件。
+
+**手动使用 APT**：移除 Agent 前，先从所有配置和串联脚本解除 Hook 引用，恢复原断线入口并使配置生效。确认 Spool 已消费、待传数据已获中心确认，再设置 `HOOK_DETACHED=yes`。直接运行 APT 不会执行一键脚本的同步检查和额外清理。
 
 按角色选一条命令。`remove` 停用并移除服务，保留配置、数据库、Spool 和账户。另一角色仍安装时，统一命令切换至剩余角色。
 

@@ -31,8 +31,10 @@ if [[ $role == agent ]]; then
     [[ ! -L $spool/disconnect ]] || die "拒绝符号链接: $spool/disconnect"
     visudo -cf "$templates/sudoers"
 fi
+created=''
 if ! id "$account" >/dev/null 2>&1; then
     useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin "$account"
+    created=yes
 fi
 [[ $(id -Gn "$account") == "$account" && $(id -u "$account") != 0 && $(id -g "$account") != 0 ]] || die '需要独立的非 root 服务账户和同名专用组'
 if [[ -e $etc/$role.json ]]; then
@@ -44,6 +46,12 @@ if [[ ! -e $etc/$role.json ]]; then
     install -m 0640 -g "$account" "$templates/$role.json" "$etc/$role.json"
 fi
 if [[ $role == agent ]]; then
+    if [[ $created ]]; then
+        tmp=$(mktemp "$etc/.agent-account.XXXXXX")
+        getent passwd "$account" >"$tmp"
+        getent group "$account" >>"$tmp"
+        mv -fT "$tmp" "$etc/.agent-account"
+    fi
     install -d -m 0755 "$spool"
     install -d -m 0770 -g "$account" "$spool/disconnect"
     tmp=$(mktemp /etc/sudoers.d/.ocservpilot.XXXXXX)
