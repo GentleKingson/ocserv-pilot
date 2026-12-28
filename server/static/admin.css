@@ -241,7 +241,7 @@ input:hover,select:hover { border-color: var(--link) }
 .filters label { flex: 1 1 110px }
 .filters label:has([name=node]) { flex-basis: 136px }
 @media (forced-colors: none) {
-  .filters select[name=node] {
+  .filters select[name=node],.filters select[name=group] {
     appearance: none;
     padding-right: 44px;
     text-overflow: ellipsis;
@@ -253,6 +253,7 @@ input:hover,select:hover { border-color: var(--link) }
     background-size: 5px 5px, 5px 5px, 1px 16px;
     background-repeat: no-repeat;
   }
+  .filters select[name=group] { padding-right: 38px }
   @supports (appearance: base-select) {
     .filters select[name=node],.filters select[name=node]::picker(select) { appearance: base-select }
     .filters select[name=node] { align-items: center; overflow: hidden; white-space: nowrap }
