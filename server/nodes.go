@@ -17,12 +17,17 @@ import (
 
 type Nodes struct {
 	// 写操作持有唯一写连接直到发布快照。页面使用独立的 WAL 读连接。
-	db, read *sql.DB
-	mu       sync.RWMutex
-	latest   map[int64]Snapshot
+	db, read     *sql.DB
+	mu           sync.RWMutex
+	latest       map[int64]Snapshot
+	pendingRates map[int64]rateQueue
+	rates        [rateWindow / rateInterval]ratePoint
+	rateIndex    int
 }
 
-func NewNodes(db *sql.DB) *Nodes { return &Nodes{db: db, read: db, latest: make(map[int64]Snapshot)} }
+func NewNodes(db *sql.DB) *Nodes {
+	return &Nodes{db: db, read: db, latest: make(map[int64]Snapshot), pendingRates: make(map[int64]rateQueue)}
+}
 
 type Snapshot struct {
 	protocol.Heartbeat
@@ -85,6 +90,7 @@ func (n *Nodes) Revoke(id int64) error {
 	}
 	n.mu.Lock()
 	delete(n.latest, id)
+	delete(n.pendingRates, id)
 	n.mu.Unlock()
 	return nil
 }
@@ -115,6 +121,7 @@ func (n *Nodes) Confirm(id int64, epoch string) error {
 	}
 	n.mu.Lock()
 	delete(n.latest, id)
+	n.pendingRates[id] = rateQueue{}
 	n.mu.Unlock()
 	return nil
 }

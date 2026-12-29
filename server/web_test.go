@@ -273,8 +273,13 @@ func TestAdmin(t *testing.T) {
 	}
 	h.Status = json.RawMessage(`{"status":"ok"}`)
 	beat()
-	if body := request("/", nil, 200).Body.String(); strings.Contains(body, `data-refresh="nodes"`) || !strings.Contains(body, "在线节点") {
-		t.Fatal("overview should show only the node summary")
+	firstTick := n.Latest(1).Received.Add(6 * time.Second)
+	n.sampleRates(firstTick)
+	if len(n.recentRates(firstTick)) != 0 {
+		t.Fatal("no connection has a rate baseline yet")
+	}
+	if body := request("/", nil, 200).Body.String(); strings.Contains(body, "节点运行概况") || strings.Contains(body, "<canvas") || !strings.Contains(body, "等待有效速率采样") {
+		t.Fatal("first heartbeat should not produce a zero rate")
 	}
 	body := request("/nodes", nil, 200).Body.String()
 	if !strings.Contains(body, `href="/online?node=1" aria-label="test node #1 的活跃连接：3">3</a>`) {
@@ -303,7 +308,16 @@ func TestAdmin(t *testing.T) {
 		t.Fatal("missing partial ban warning or node identity")
 	}
 	h.Bans = json.RawMessage(`[{"IP":"203.0.113.9","Score":"50"}]`)
+	h.Online[0].RateValid, h.Online[0].UpRate, h.Online[0].DownRate = true, 21, 7
+	h.Online[1].RateValid, h.Online[1].UpRate, h.Online[1].DownRate = true, 4, 9
 	beat()
+	n.sampleRates(time.Now())
+	if body := request("/", nil, 200).Body.String(); !strings.Contains(body, "最近 10 分钟") || !strings.Contains(body, "<canvas") || !strings.Contains(body, "空心点") {
+		t.Fatal("missing partially measured rate series")
+	}
+	if got := n.recentRates(time.Now()); len(got) != 1 || got[0].Up != 25 || got[0].Down != 16 || !got[0].Partial {
+		t.Fatal(got)
+	}
 	if !n.Latest(1).StatusAt.Equal(statusAt) {
 		t.Fatal("missing status changed timestamp")
 	}
@@ -415,6 +429,45 @@ func TestNodeIssues(t *testing.T) {
 	}
 }
 
+func TestDecimalUnits(t *testing.T) {
+	for value, want := range map[float64]string{
+		999: "999 B", 1000: "1.00 KB", 1_000_000: "1.00 MB",
+		1_073_741_824: "1.07 GB", -1_250_000: "-1.25 MB",
+	} {
+		if got := units(value); got != want {
+			t.Errorf("units(%v) = %q, want %q", value, got, want)
+		}
+	}
+}
+
+func TestRateWindow(t *testing.T) {
+	n := NewNodes(nil)
+	now := time.Unix(1_800_000_000, 0)
+	// 心跳在采样边界前后到达，第二轮收到两条，第三轮没有新心跳。
+	n.pendingRates[1] = rateQueue{newer: rateSample{received: now.Add(-time.Second), valid: true, up: 12}}
+	n.sampleRates(now)
+	q := n.pendingRates[1]
+	q.older, q.newer = q.newer, rateSample{received: now.Add(9 * time.Second), valid: true, down: 31}
+	n.pendingRates[1] = q
+	n.pendingRates[2] = rateQueue{newer: rateSample{received: now.Add(2 * time.Second), valid: true, up: 5, down: 7}}
+	for i := 1; i <= 3; i++ {
+		n.sampleRates(now.Add(time.Duration(i) * rateInterval))
+	}
+	got := n.recentRates(now.Add(30 * time.Second))
+	if len(got) != 2 || got[0] != (ratePoint{At: now.Unix() + 10, Up: 17, Down: 7}) || got[1] != (ratePoint{At: now.Unix() + 20, Down: 31, Partial: true}) {
+		t.Fatalf("duplicated or lost a sample: %+v", got)
+	}
+	for i := 4; i <= 64; i++ {
+		at := now.Add(time.Duration(i) * rateInterval)
+		n.pendingRates[1] = rateQueue{newer: rateSample{received: at.Add(-6 * time.Second), valid: true}}
+		n.sampleRates(at)
+	}
+	got = n.recentRates(now.Add(640 * time.Second))
+	if len(got) != 60 || got[0].At != now.Unix()+50 || got[59].At != now.Unix()+640 || len(n.recentRates(now.Add(1240*time.Second))) != 0 {
+		t.Fatal("wrong rolling window", got)
+	}
+}
+
 func TestDashboardHistory(t *testing.T) {
 	db, err := OpenDB(filepath.Join(t.TempDir(), "server.db"))
 	if err != nil {
@@ -436,10 +489,13 @@ func TestDashboardHistory(t *testing.T) {
 	if err = p.overview(db); err != nil {
 		t.Fatal(err)
 	}
-	if p.Today.Up != 16 || p.Month.Down != 21 || p.Trend[20] != nil || p.Trend[21].Up != 4 || p.Trend[23].Total() != 0 {
-		t.Fatal("wrong hourly series or totals")
+	if p.Today.Up != 16 || p.Month.Down != 21 {
+		t.Fatal("wrong overview totals")
 	}
 	p.Path = "/traffic"
+	if err = p.history(db, nil); err != nil || len(p.Periods) != 3 || p.Periods[2].Up != 4 || p.Periods[0].Total() != 0 {
+		t.Fatal("wrong hourly series", err, p.Periods)
+	}
 	if err = p.history(db, url.Values{"from": {"2026-01-31T23:00"}, "to": {"2026-02-01T01:00"}, "group": {"month"}, "user": {"A"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -657,6 +713,27 @@ func TestTimezoneResolutionAndViews(t *testing.T) {
 	if !ok {
 		t.Fatal("failed to load America/New_York")
 	}
+	for hour, want := range map[int]int64{5: 300, 6: 1000} {
+		home := page{Now: time.Date(2026, 11, 1, hour, 30, 0, 0, time.UTC), Loc: ny, ExplicitTZ: true}
+		if err := home.overview(db); err != nil {
+			t.Fatal(err)
+		}
+		for _, link := range []string{home.TodayURL, home.MonthURL} {
+			u, err := url.Parse(link)
+			if err != nil {
+				t.Fatal(err)
+			}
+			detail := page{Path: u.Path, Now: home.Now}
+			if err := detail.history(db, u.Query()); err != nil || detail.PeriodTotal() == nil || detail.PeriodTotal().Total() != want {
+				t.Errorf("%s: got %+v, %v; want %d bytes", link, detail.PeriodTotal(), err, want)
+			}
+			edited := u.Query()
+			edited.Set("to", "2026-11-01T03:00")
+			if err := detail.history(db, edited); err != nil || detail.PeriodTotal() == nil || detail.PeriodTotal().Total() != 1000 {
+				t.Errorf("manual end time: got %+v, %v; want 1000 bytes", detail.PeriodTotal(), err)
+			}
+		}
+	}
 	dst := page{Path: "/traffic", Now: time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC), Loc: ny}
 	if err = dst.history(db, url.Values{"from": {"2026-11-01T00:00"}, "to": {"2026-11-01T03:00"}, "group": {"hour"}}); err != nil {
 		t.Fatal(err)
@@ -686,6 +763,15 @@ func TestTimezoneResolutionAndViews(t *testing.T) {
 		t.Fatalf("unexpected IST today: %+v", in.Today)
 	}
 	in.Path = "/traffic"
+	for group, link := range map[string]string{"hour": in.TodayURL, "day": in.MonthURL} {
+		u, err := url.Parse(link)
+		if err != nil || u.Path != "/traffic" || u.Query().Get("group") != group || u.Query().Get("tz") != "Asia/Kolkata" {
+			t.Fatal("invalid overview link", link)
+		}
+		if err := in.history(db, u.Query()); err != nil || len(in.Periods) != 1 || *in.PeriodTotal() != *in.Today {
+			t.Fatal("overview link included the previous day", link, err, in.Periods)
+		}
+	}
 	if err = in.history(db, url.Values{"from": {"2026-01-31T23:30"}, "to": {"2026-02-01T01:30"}, "group": {"hour"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -731,7 +817,7 @@ func TestTimezoneResolutionAndViews(t *testing.T) {
 		return w.Body.String()
 	}
 	overviewBody := get("/", "Asia%2FHong_Kong")
-	if !strings.Contains(overviewBody, `data-tz="Asia/Hong_Kong"`) || !strings.Contains(overviewBody, "过去 24 小时（UTC&#43;8）") {
+	if !strings.Contains(overviewBody, `data-tz="Asia/Hong_Kong"`) || !strings.Contains(overviewBody, "tz=Asia%2FHong_Kong") {
 		t.Fatalf("overview did not render Asia/Hong_Kong: %.500s", overviewBody)
 	}
 	trafficBody := get("/traffic?from=2026-01-31T23:00&to=2026-02-01T01:00&group=hour&tz=Asia/Hong_Kong", "UTC")
@@ -747,7 +833,7 @@ func TestTimezoneResolutionAndViews(t *testing.T) {
 		t.Fatal("operations page did not render Asia/Hong_Kong")
 	}
 	fallbackBody := get("/", "Local")
-	if !strings.Contains(fallbackBody, `data-tz="UTC"`) || !strings.Contains(fallbackBody, "过去 24 小时（UTC）") {
+	if !strings.Contains(fallbackBody, `data-tz="UTC"`) || !strings.Contains(fallbackBody, "当前时区：UTC") {
 		t.Fatal("Local timezone did not fall back to UTC")
 	}
 }

@@ -243,9 +243,9 @@ components:
 
 日景图以 NASA Earth Observatory / Reto Stöckli 的 [Blue Marble 2004 年 7 月地形图](https://science.nasa.gov/earth/earth-observatory/blue-marble-next-generation/base-topography/) 为底图，叠加 [Blue Marble 云层纹理](https://visibleearth.nasa.gov/images/57747/blue-marble-clouds/77558l)（NASA GSFC / Reto Stöckli、Robert Simmon，[裁切来源](https://sgvr.space/assets/orbit/earth-sources.json)）。视角、云层位置、光照和线路经过调整。
 
-**指标与趋势**　指标栏上下各留 18px，列间用竖线。可点击的指标悬停时底色变为侧栏灰。常规图高 226px，摘要图高 260px，手机端 230px。[图表脚本](server/static/admin.js)关闭动画，用 2px 直线连接相邻样本。上传虚线画 5px、空 3px。零值和孤立样本用半径 3px 的点，悬停半径为 4px。定位线指向选中时段，提示中显示上传、下载与合计。
+**指标与趋势**　指标栏上下各留 18px，列间用竖线。可点击的指标悬停时底色变为侧栏灰。总览的今日、本月流量分别链接到按小时、按日汇总的流量分析。总览展示最近 10 分钟的上下行速率，图高 260px，空心点表示部分数据，缺测时断线。流量分析展示累计用量，图高 226px，提示中显示上传、下载与合计。[图表脚本](server/static/admin.js)关闭动画，用 2px 直线连接相邻样本。上传虚线画 5px、空 3px。孤立样本用半径 3px 的点，悬停半径为 4px。
 
-**手机总览**　标题、更新时间和刷新按钮同排，时间跟随浏览器时区并标注短偏移（如 `UTC+8`，回退为 `UTC`）。状态指标下方两列显示上传和下载速率，单位单独一行。刷新时仅变化的数值用 200ms 淡入，减少动态效果时立即更新。趋势图保留过去 24 小时，轻触或横滑查看逐小时读数，缺失小时留空。点图外或纵向滚动时关闭提示。
+**手机总览**　标题、更新时间和刷新按钮同排，时间跟随浏览器时区并标注短偏移（如 `UTC+8`，回退为 `UTC`）。状态指标下方两列显示上传和下载速率，单位单独一行。刷新时仅变化的数值用 200ms 淡入，减少动态效果时立即更新。速率图高 230px，轻触或横滑查看读数，点图外或纵向滚动时关闭提示。
 
 **表格与详情**　普通单元格内边距 12px 16px，视口宽 ≤1340px 时改为 9px 12px。常规滚动容器最高 72vh，表头吸顶。活跃连接操作列始终靠右固定。排序表头用 `aria-sort` 切换箭头，[连接日志](server/templates/history.html)用 `aria-expanded` 同步详情箭头。空态文字居中，内边距 28px。
 

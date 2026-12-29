@@ -299,17 +299,17 @@ input,select { font-size: 14px; font-weight: 400; width: 100% }
 .metrics { display: flex; padding: 18px 0 }
 .metrics > * { flex: 1; padding: 0 20px; color: var(--muted); font-size: 13px }
 .metrics > * + * { border-left: var(--line) }
-.metrics a:hover { color: var(--ink); text-decoration: none; background: var(--rail) }
+.metrics a:hover,.totals a:hover { color: var(--ink); text-decoration: none; background: var(--rail) }
 .metrics b,.totals b { display: block; font-size: 24px; line-height: 32px; color: var(--ink); font-weight: 600; letter-spacing: -.025em; margin-top: 6px }
 .metrics b small,.totals b small { font-size: 14px; letter-spacing: normal }
 .columns { display: grid; gap: var(--gap); grid-template-columns: minmax(0, 46fr) minmax(0, 54fr); align-items: start }
 .totals { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)) }
-.totals div { display: grid; grid-template-columns: auto 1fr auto auto; align-items: baseline; gap: 6px 14px; padding: 10px 18px }
-.totals h2 { color: var(--muted); font-size: 14px; font-weight: 500 }
-.totals div + div { border-left: var(--line) }
+.totals a { display: grid; grid-template-columns: auto 1fr auto auto; align-items: baseline; gap: 6px 14px; padding: 10px 18px; color: var(--muted) }
+.totals h2 { color: var(--link); font-size: 14px; font-weight: 500 }
+.totals a:hover h2 { text-decoration: underline }
+.totals a + a { border-left: var(--line) }
 .totals b { font-size: 20px; margin: 0 }
 .no-total { color: var(--muted); line-height: 32px }
-.plot:has(.empty) { display: grid; place-items: center }
 .plot { min-width: 0; overflow: hidden; height: 226px; padding: 0 18px 12px; position: relative }
 .trend .metrics { border-top: var(--line); padding: 12px 0 }
 .trend b { font-size: 20px }
@@ -744,9 +744,10 @@ progress::-moz-progress-bar { background: var(--link) }
 .columns td,.columns th { padding: 9px 12px }
 .ranking td:not(.empty),.ranking th { padding-inline: 10px }
 .columns td:first-child:not(.empty) { min-width: 100px }
-.summary .plot { height: 260px }
-.overview ~ section td { padding-block: 8px }
-.overview ~ section th { padding-block: 8px }
+.rates .plot { height: 260px }
+.rates .empty { padding-block: 100px }
+.rate-note { display: block; padding: 0 20px 12px }
+.rate-note span { color: var(--partial) }
 
 /* 控制台和登录页共用外观选择器，顶栏使用紧凑尺寸。 */
 .account { display: flex; align-items: center; gap: 16px }
@@ -856,7 +857,7 @@ progress::-moz-progress-bar { background: var(--link) }
   .share { grid-template-columns: 48px 44px }
 }
 @media (max-width: 1230px) {
-  .totals div { grid-template-columns: auto 1fr; gap: 4px 12px }
+  .totals a { grid-template-columns: auto 1fr; gap: 4px 12px }
   .columns { grid-template-columns: minmax(0,1fr) }
 }
 @media (max-width: 1050px) {
@@ -944,17 +945,17 @@ progress::-moz-progress-bar { background: var(--link) }
   .overview > div b { font-size: clamp(26px, 8vw, 32px); line-height: 38px; min-height: 58px }
   .overview > div b small { display: block; font-size: 13px; color: var(--muted); line-height: 20px }
   .totals { padding-block: 14px }
-  .totals div { grid-template-columns: minmax(0,1fr); gap: 3px; padding: 0 clamp(10px, 3.6vw, 18px) }
+  .totals a { grid-template-columns: minmax(0,1fr); gap: 3px; padding: 0 clamp(10px, 3.6vw, 18px) }
   .totals b { font-size: clamp(19px, 5.8vw, 23px); letter-spacing: normal; margin-bottom: 4px }
   .totals b small { font-size: 13px }
   .totals .no-total { grid-column: 1 }
-  .summary .row { padding: 14px 14px 8px; gap: 8px }
-  .summary h2 { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; width: 100% }
-  .summary h2 small { margin: 0 }
-  .summary h2 span { display: none }
-  .summary .legend { font-size: 13px }
-  .summary .plot { height: 230px }
-  .summary canvas { touch-action: pan-y pinch-zoom }
+  .rates .row { padding: 14px 14px 8px; gap: 8px }
+  .rates h2 { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; width: 100% }
+  .rates h2 small { margin: 0 }
+  .rates .legend { font-size: 13px }
+  .rates .plot { height: 230px }
+  .rates canvas { touch-action: pan-y pinch-zoom }
+  .rate-note { padding-inline: 14px }
   .ranges { width: 100% }
   .ranges button { flex: 1 }
   .node-grid { gap: var(--gap) }
