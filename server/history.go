@@ -35,34 +35,41 @@ func (p *page) overview(db *sql.DB) error {
 	now := p.Now.In(loc)
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc).Unix()
 	month := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, loc).Unix()
-	start := p.Now.Truncate(time.Hour).Unix() - 23*3600
-	rows, err := db.Query(`SELECT hour_start,sum(upload_bytes),sum(download_bytes) FROM traffic_hourly WHERE hour_start>=? AND hour_start<? GROUP BY hour_start`, min(month, start), start+24*3600)
+	end := now.Truncate(time.Hour).Add(time.Hour)
+	trafficURL := func(midnight int64, group string) string {
+		// 非整点时区只计入当地午夜之后开始的 UTC 小时桶。
+		start := time.Unix(midnight, 0).In(loc).Add(time.Hour - time.Second).Truncate(time.Hour)
+		to := end
+		if start.Equal(to) {
+			to = start.Add(time.Hour)
+		}
+		const layout = "2006-01-02T15:04"
+		q := url.Values{"from": {start.Format(layout)}, "to": {to.Format(layout)}, "group": {group},
+			"fromUTC": {start.UTC().Format(layout)}, "toUTC": {to.UTC().Format(layout)}}
+		if p.KeepTZ() {
+			q.Set("tz", p.TZName())
+		}
+		return "/traffic?" + q.Encode()
+	}
+	p.TodayURL, p.MonthURL = trafficURL(today, "hour"), trafficURL(month, "day")
+	rows, err := db.Query(`SELECT hour_start>=?,sum(upload_bytes),sum(download_bytes) FROM traffic_hourly WHERE hour_start>=? AND hour_start<? GROUP BY 1`, today, month, end.Unix())
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var at int64
+		var isToday bool
 		var v volume
-		if err = rows.Scan(&at, &v.Up, &v.Down); err != nil {
+		if err = rows.Scan(&isToday, &v.Up, &v.Down); err != nil {
 			return err
 		}
-		if at >= start {
-			p.Trend[(at-start)/3600] = &v
+		if p.Month == nil {
+			p.Month = &volume{}
 		}
-		if at >= month {
-			if p.Month == nil {
-				p.Month = &volume{}
-			}
-			p.Month.Up += v.Up
-			p.Month.Down += v.Down
-		}
-		if at >= today {
-			if p.Today == nil {
-				p.Today = &volume{}
-			}
-			p.Today.Up += v.Up
-			p.Today.Down += v.Down
+		p.Month.Up += v.Up
+		p.Month.Down += v.Down
+		if isToday {
+			p.Today = &v
 		}
 	}
 	return rows.Err()
@@ -104,8 +111,24 @@ func (p *page) history(db *sql.DB, q url.Values) error {
 		}
 		p.Node = id
 	}
-	from, startErr := time.ParseInLocation(layout, p.From, loc)
-	to, endErr := time.ParseInLocation(layout, p.To, loc)
+	parseBound := func(key, value string, fallback time.Time) (time.Time, error) {
+		if !q.Has(key) {
+			return fallback, nil
+		}
+		// 回拨时同一当地时间对应两个时刻。手动改过时间后，旧的 UTC 值不再适用。
+		if p.Path == "/traffic" && q.Has(key+"UTC") {
+			exact, err := time.Parse(layout, q.Get(key+"UTC"))
+			if err != nil {
+				return time.Time{}, err
+			}
+			if exact.In(loc).Format(layout) == value {
+				return exact.In(loc), nil
+			}
+		}
+		return time.ParseInLocation(layout, value, loc)
+	}
+	from, startErr := parseBound("from", p.From, from)
+	to, endErr := parseBound("to", p.To, to)
 	if startErr != nil || endErr != nil || !from.Before(to) {
 		p.Error = "请输入有效的时间范围，起始时间须早于结束时间。"
 		return badInput
@@ -115,6 +138,7 @@ func (p *page) history(db *sql.DB, q url.Values) error {
 		if !to.UTC().Equal(to.UTC().Truncate(time.Hour)) {
 			to = to.UTC().Truncate(time.Hour).Add(time.Hour).In(loc)
 		}
+		p.FromUTC, p.ToUTC = from.UTC().Format(layout), to.UTC().Format(layout)
 	}
 	p.From, p.To = from.Format(layout), to.Format(layout)
 	args := []any{from.Unix(), to.Unix(), p.Node, p.Node, p.User, p.User}

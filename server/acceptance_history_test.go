@@ -45,8 +45,17 @@ func TestAcceptanceViews(t *testing.T) {
 	if err = p.overview(db); err != nil {
 		t.Fatal(err)
 	}
-	if *p.Today != (volume{"", 2_000_000, 16}) || *p.Month != (volume{"", 102_000_000, 25}) || *p.Trend[22] != (volume{"", 100_000_000, 9}) || *p.Trend[23] != *p.Today {
-		t.Fatal("incorrect day, month or hourly totals after late credit")
+	if *p.Today != (volume{"", 2_000_000, 16}) || *p.Month != (volume{"", 102_000_000, 25}) {
+		t.Fatal("incorrect day or month totals after late credit")
+	}
+	for link, want := range map[string]*volume{p.TodayURL: p.Today, p.MonthURL: p.Month} {
+		u, err := url.Parse(link)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := p.history(db, u.Query()); err != nil || p.PeriodTotal() == nil || *p.PeriodTotal() != *want {
+			t.Fatal("overview and traffic totals differ", link, err, p.PeriodTotal())
+		}
 	}
 	for group, want := range map[string][]bucket{
 		"hour": {

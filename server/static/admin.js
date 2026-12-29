@@ -85,52 +85,36 @@ function snapPeriod(ms, period) {
 }
 let chart, scrollingChart = false;
 function draw() {
+  chart?.destroy();
+  chart = null;
   const canvas = $("canvas");
   if (!canvas) return;
   const buckets = JSON.parse(canvas.dataset.values);
-  if (!buckets.some(Boolean)) {
-    const empty = document.createElement("p");
-    empty.className = "empty";
-    empty.dataset.values = canvas.dataset.values;
-    empty.textContent = "暂无流量数据";
-    canvas.replaceWith(empty);
-    chart = null;
-    return;
-  }
-  const group = canvas.dataset.group;
+  const period = canvas.dataset.group;
   const hour = 3600000;
-  const period = group || "hour";
   const format = ms => formatPeriod(ms, period);
-  const end = Number($("#time").dataset.now) * 1000;
-  const start = group ? Number(canvas.dataset.start) * 1000 : Math.floor(end / hour) * hour - 23 * hour;
-  const last = group ? Number(canvas.dataset.last) * 1000 : Math.floor(end / hour) * hour;
+  const last = Number(canvas.dataset.last) * 1000;
+  const start = overview ? last - 600000 : Number(canvas.dataset.start) * 1000;
   const values = [], times = [], labels = [];
   // One null breaks a line of any duration. Coordinates retain elapsed Unix time.
-  if (group) {
-    let next = start;
-    for (const bucket of buckets.slice().reverse()) {
-      const at = bucket.Start * 1000;
-      if (at > next) {
-        times.push(next);
-        values.push(null);
-        labels.push("");
-      }
-      times.push(at);
-      values.push(bucket);
-      labels.push(bucket.Label);
-      next = bucket.End * 1000;
+  let next = start;
+  if (!overview) buckets.reverse();
+  for (const bucket of buckets) {
+    const at = (overview ? bucket.At : bucket.Start) * 1000;
+    if (at > next) {
+      times.push(next);
+      values.push(null);
+      labels.push("");
     }
-  } else {
-    for (let i = 0; i < buckets.length; i++) {
-      const at = start + i * hour;
-      times.push(at);
-      values.push(buckets[i]);
-      labels.push(format(at));
-    }
+    times.push(at);
+    values.push(bucket);
+    labels.push(overview ? formatClock(at) : bucket.Label);
+    next = overview ? at + 15000 : bucket.End * 1000;
   }
   const single = start === last;
   const half = period === "month" ? 15 * 24 * hour : period === "day" ? 12 * hour : hour / 2;
   const tick = ms => {
+    if (overview) return formatClock(ms).slice(0, 5);
     const label = format(ms);
     if (last - start >= 365 * 24 * hour) return label;
     if (period === "hour" && last - start < 24 * hour) return label.slice(11);
@@ -143,7 +127,7 @@ function draw() {
     borderColor: color,
     backgroundColor: color,
     borderDash: field === "Up" ? [5, 3] : [],
-    pointBackgroundColor: color,
+    pointBackgroundColor: ({dataIndex: i}) => values[i]?.Partial ? css.getPropertyValue("--paper") : color,
     fill: false,
     tension: 0,
     spanGaps: false,
@@ -151,16 +135,25 @@ function draw() {
     // 固定时间轴两端也要留出圆点和悬停描边的空间。
     clip: 6,
     // Keep isolated samples visible even when adjacent buckets are absent.
-    pointRadius: ({ dataIndex: i }) => values[i]?.[field] === 0 || (!values[i - 1] && !values[i + 1]) ? 3 : 0,
+    pointRadius: ({ chart, dataIndex: i }) => {
+      if (values[i]?.Partial) return chart.width < 500 ? 1.5 : 3;
+      return (!overview && values[i]?.[field] === 0) || (!values[i - 1] && !values[i + 1]) ? 3 : 0;
+    },
+    pointBorderWidth: ({ chart, dataIndex: i }) => values[i]?.Partial && chart.width < 500 ? 1 : 2,
     pointHoverRadius: 4,
-    data: values.map((v, i) => group ? { x: times[i], y: v?.[field] ?? null } : v?.[field] ?? null),
+    data: values.map((v, i) => ({ x: times[i], y: v?.[field] ?? null })),
   });
-  const magnitude = n => Math.max(0, Math.floor(Math.log2(n || 1) / 10));
+  const units = ["B", "KB", "MB", "GB", "TB", "PB", "EB", "ZB"];
+  const magnitude = n => {
+    let i = 0;
+    while (i < units.length - 1 && n >= 1000 ** (i + 1)) i++;
+    return i;
+  };
   const size = (n, i = magnitude(n)) =>
-    +(n / 1024 ** i).toFixed(2) + " " + ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"][i];
+    +(n / 1000 ** i).toFixed(2) + " " + units[i] + (overview ? "/s" : "");
   const max = values.reduce((n, v) => Math.max(n, v?.Up ?? 0, v?.Down ?? 0), 0);
   const scaleIndex = magnitude(max);
-  const unit = 1024 ** scaleIndex;
+  const unit = 1000 ** scaleIndex;
   // Allow quarter-unit ticks near a unit boundary without fractional bytes.
   const quantum = Math.max(1, unit / 4);
   const step = Math.ceil(max / quantum / 5) * quantum;
@@ -168,26 +161,15 @@ function draw() {
   Chart.Interaction.modes.bucket = (chart, event, options) => {
     const items = Chart.Interaction.modes.index(chart, event, options);
     if (!items.length) return items;
-    const x = chart.scales.x.getValueForPixel(event.x);
-    const at = group ? x : start + x * hour;
-    const radius = period === "month" ? 16 * 24 * hour : period === "day" ? 12 * hour : hour / 2;
+    const at = chart.scales.x.getValueForPixel(event.x);
+    const radius = overview ? 5000 : period === "month" ? 16 * 24 * hour : period === "day" ? 12 * hour : hour / 2;
     return Math.abs(times[items[0].index] - at) <= radius ? items : [];
   };
-  // 触屏读数放在图表上半部，避开手指和底部时间轴。
-  if (overview) {
-    Chart.Tooltip.positioners.overview = function(items, position) {
-      const point = Chart.Tooltip.positioners.average.call(this, items, position);
-      if (!point || !phone.matches) return point;
-      return { x: point.x, y: this.chart.chartArea.top + 54, yAlign: "center",
-        xAlign: point.x > this.chart.width / 2 ? "right" : "left" };
-    };
-  }
   chart = new Chart(canvas, {
     type: "line",
     plugins: [{
       id: "bucketGuide",
       beforeEvent(_, {event}) {
-        // 浏览器接管纵向滚动后仍会发送 touchmove，直到手指离开。
         if (scrollingChart && event.native?.type === "touchmove") return false;
       },
       beforeDatasetsDraw({ctx, tooltip, chartArea}) {
@@ -196,7 +178,6 @@ function draw() {
         if (!point) return;
         ctx.save();
         ctx.strokeStyle = css.getPropertyValue("--control");
-        if (overview && phone.matches) ctx.setLineDash([3, 3]);
         ctx.beginPath();
         ctx.moveTo(point.element.x, chartArea.top);
         ctx.lineTo(point.element.x, chartArea.bottom);
@@ -221,7 +202,6 @@ function draw() {
       plugins: {
         legend: { display: false },
         tooltip: {
-          position: overview ? "overview" : "average",
           usePointStyle: true,
           backgroundColor: css.getPropertyValue("--surface"),
           titleColor: css.getPropertyValue("--ink"),
@@ -231,15 +211,13 @@ function draw() {
           borderWidth: 1,
           padding: 12, cornerRadius: 6, bodySpacing: 6, boxPadding: 5,
           callbacks: {
-            footer: items => "合计  " + size(items.reduce((sum, item) => sum + item.parsed.y, 0)),
+            footer: items => overview ? (values[items[0].dataIndex]?.Partial ? "仅统计部分数据" : "") :
+              "合计  " + size(items.reduce((sum, item) => sum + item.parsed.y, 0)),
             title: items => {
               const index = items[0].dataIndex;
               const at = times[index];
               const offset = zoneOffset(at);
-              if (!overview || !phone.matches) {
-                return labels[index].includes("UTC") ? labels[index] : `${labels[index]} ${offset}`;
-              }
-              return `${tick(at)} – ${tick(at + hour)} ${offset}`;
+              return labels[index].includes("UTC") ? labels[index] : `${labels[index]} ${offset}`;
             },
             label: c => c.dataset.label + "  " + size(c.parsed.y),
           },
@@ -249,11 +227,16 @@ function draw() {
         x: {
           border: { display: false },
           grid: { display: false },
-          type: group ? "linear" : "category",
-          min: group ? start - (single ? half : 0) : 0,
-          max: group ? last + (single ? half : 0) : 23,
+          type: "linear",
+          min: start - (single ? half : 0),
+          max: last + (single ? half : 0),
           afterBuildTicks(scale) {
-            if (!group) return;
+            if (overview) {
+              const step = scale.width < 500 ? 180000 : 120000;
+              scale.ticks = [];
+              for (let at = Math.ceil(start / step) * step; at <= last; at += step) scale.ticks.push({ value: at });
+              return;
+            }
             const count = Math.min(7, Math.max(1, Math.floor(scale.width / (period === "hour" ? 132 : 90))));
             const ticks = new Set([start]);
             for (let i = 1; i < count; i++) ticks.add(snapPeriod(start + (last - start) * i / count, period));
@@ -262,7 +245,7 @@ function draw() {
           },
           ticks: { color: muted, maxRotation: 0, padding: 8,
             maxTicksLimit: context => context.chart.width < 500 ? 4 : 8,
-            callback: i => tick(group ? i : times[i]) },
+            callback: tick },
         },
         y: {
           beginAtZero: true,
@@ -277,8 +260,8 @@ function draw() {
 }
 
 draw();
+document.addEventListener("themechange", draw);
 if (overview) {
-  // Chart.js 处理 touchstart 和 touchmove。点击图外或转为纵向滚动时清掉读数。
   function clearReading() {
     if (!phone.matches || !chart?.tooltip.getActiveElements().length) return;
     chart.setActiveElements([]);
@@ -289,16 +272,12 @@ if (overview) {
     scrollingChart = false;
     if (event.target !== chart?.canvas) clearReading();
   });
-  $(".summary").addEventListener("pointercancel", () => {
+  document.addEventListener("pointercancel", event => {
+    if (event.target !== chart?.canvas) return;
     scrollingChart = true;
     clearReading();
   });
 }
-document.addEventListener("themechange", () => {
-  if (!chart) return;
-  chart.destroy();
-  draw();
-});
 const nodeFilters = $(".node-filters");
 const splitNodes = matchMedia("(min-width: 1100px)");
 function filterNodes(root, selectFirst) {
@@ -544,9 +523,7 @@ async function refresh(auto = false) {
     const time = doc.querySelector("#time");
     const blocks = [...document.querySelectorAll("[data-refresh]")].map(el =>
       [el, doc.querySelector(`[data-refresh="${el.dataset.refresh}"]`)]);
-    const plot = $("#live .plot");
-    const canvas = doc.querySelector("#live canvas");
-    if (!time || !doc.querySelector("#live") || blocks.some(([, next]) => !next) || (plot && !canvas)) throw Error();
+    if (!time || !doc.querySelector("#live") || blocks.some(([, next]) => !next)) throw Error();
     for (const open of document.querySelectorAll('.expand[aria-expanded="true"]')) {
       const toggle = doc.getElementById(open.id);
       if (toggle) expand(toggle, true);
@@ -568,6 +545,7 @@ async function refresh(auto = false) {
     for (const [current, next] of blocks) {
       if (current.isEqualNode(next)) continue;
       current.replaceWith(next);
+      if (next.matches(".rates")) draw();
       if (panelScroll && next.matches(".node-board")) next.querySelector(":scope > .epoch-detail")?.scrollTo(0, panelScroll);
       if (overview && phone.matches && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
         const fields = ".overview b, .totals b, .totals span";
@@ -582,16 +560,8 @@ async function refresh(auto = false) {
     if (focused && !focused.isConnected && focused.id) {
       document.getElementById(focused.id)?.focus({ preventScroll: true });
     }
-    const hour = el => Math.floor(Number(el.dataset.now) / 3600);
-    const redraw = plot && (plot.firstElementChild.dataset.values !== canvas.dataset.values ||
-      hour($("#time")) !== hour(time));
     $("#time").replaceWith(time);
     if (!auto) $("#error").textContent = "";
-    if (redraw) {
-      chart?.destroy();
-      plot.replaceChildren(canvas);
-      draw();
-    }
   } catch {
     if (request.signal.aborted) return;
     const time = $("#time");

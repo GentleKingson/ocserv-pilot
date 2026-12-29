@@ -3,6 +3,7 @@
 {{$audits := eq .Path "/audits"}}
 <form class="filters{{if $audits}} audit-filters{{end}}" autocomplete="off">
 {{if .KeepTZ}}<input type="hidden" name="tz" value="{{.TZName}}">{{end}}
+{{if .FromUTC}}<input type="hidden" name="fromUTC" value="{{.FromUTC}}"><input type="hidden" name="toUTC" value="{{.ToUTC}}">{{end}}
 {{if $audits}}<small class="audit-note">仅保留最近 30 天的连接日志</small>{{end}}
 {{template "nodeFilter" .}}
 <label>用户名<input name="user" value="{{.User}}" placeholder="完整用户名"></label>
@@ -22,7 +23,7 @@
 <div class="columns"><section><h2>流量明细</h2><div class="scroll"><table><thead><tr><th title="{{.TZName}}">时间（{{.TZLabel}}）</th><th>上传</th><th>下载</th><th>合计</th></tr></thead>
 <tbody>{{range .Periods}}<tr><td>{{.Label}}</td>{{template "bytes" .}}</tr>{{else}}{{template "empty"}}{{end}}</tbody></table></div></section>
 <section class="ranking"><h2>用户排行 <small>Top 20</small></h2><div class="scroll"><table><thead><tr><th>用户名</th><th>上传</th><th>下载</th><th>合计</th><th>占总流量</th></tr></thead>
-<tbody>{{range .Ranking}}<tr><td><a href="/traffic?user={{.Label}}&from={{$.From}}&to={{$.To}}&group={{$.Group}}{{if $.Node}}&node={{$.Node}}{{end}}{{if $.KeepTZ}}&tz={{$.TZName}}{{end}}">{{.Label}}</a></td>{{template "bytes" .}}
+<tbody>{{range .Ranking}}<tr><td><a href="/traffic?user={{.Label}}&from={{$.From}}&to={{$.To}}&fromUTC={{$.FromUTC}}&toUTC={{$.ToUTC}}&group={{$.Group}}{{if $.Node}}&node={{$.Node}}{{end}}{{if $.KeepTZ}}&tz={{$.TZName}}{{end}}">{{.Label}}</a></td>{{template "bytes" .}}
 <td>{{if $total.Total}}<span class="share"><progress aria-label="占总流量" value="{{.Total}}" max="{{$total.Total}}"></progress>{{percent .Total $total.Total}}</span>{{else}}—{{end}}</td>
 </tr>{{else}}<tr><td colspan="5" class="empty">所选时段暂无流量数据</td></tr>{{end}}</tbody></table></div></section></div>
 {{else}}<section><div class="row"><h2>历史连接 <small>差值 = 断开上报 − 基线 − 采样累计</small></h2>{{template "legend"}}</div>

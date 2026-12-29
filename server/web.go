@@ -127,16 +127,16 @@ func units(v float64) string {
 	if v < 0 {
 		return "-" + units(-v)
 	}
-	for _, unit := range []string{"B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"} {
-		if v < 1024 {
+	for _, unit := range []string{"B", "KB", "MB", "GB", "TB", "PB", "EB"} {
+		if v < 1000 {
 			if unit == "B" {
 				return fmt.Sprintf("%.0f B", v)
 			}
 			return fmt.Sprintf("%.2f %s", v, unit)
 		}
-		v /= 1024
+		v /= 1000
 	}
-	return fmt.Sprintf("%.2f ZiB", v)
+	return fmt.Sprintf("%.2f ZB", v)
 }
 
 var forbidden = errors.New("页面已过期，请刷新后重试")
@@ -246,6 +246,7 @@ func (n *Nodes) admin(w http.ResponseWriter, r *http.Request) error {
 	}
 	switch path {
 	case "/":
+		p.Rates = n.recentRates(p.Now)
 		err = p.overview(n.read)
 	case "/operations":
 		err = p.operations(n.read, r.URL.Query())
@@ -285,10 +286,12 @@ type page struct {
 	Up, Down                               float64
 	Incomplete                             bool
 	Today, Month                           *volume
-	Trend                                  [24]*volume
+	TodayURL, MonthURL                     string
+	Rates                                  []ratePoint
 	Node                                   int64
 	InvalidNode                            string
 	User, From, To, Group, Next, Prev      string
+	FromUTC, ToUTC                         string
 	ChartStart, ChartLast                  int64
 	Periods                                []bucket
 	Ranking                                []volume
@@ -362,11 +365,11 @@ func (p *page) NodeIssues() int {
 }
 
 func (p *page) TrendJSON() (string, error) {
-	if p.Group != "" {
-		data, err := json.Marshal(p.Periods)
+	if p.Path == "/" {
+		data, err := json.Marshal(p.Rates)
 		return string(data), err
 	}
-	data, err := json.Marshal(p.Trend)
+	data, err := json.Marshal(p.Periods)
 	return string(data), err
 }
 
@@ -430,13 +433,12 @@ func (p *page) loadNodes(n *Nodes) error {
 				}
 				for _, u := range v.Online {
 					users[u.Username] = true
-					p.Connections++
-					if u.RateValid {
-						p.ValidRates++
-						p.Up += u.UpRate
-						p.Down += u.DownRate
-					}
 				}
+				up, down, valid := sumRates(v.Online)
+				p.Connections += len(v.Online)
+				p.ValidRates += valid
+				p.Up += up
+				p.Down += down
 			}
 		}
 		p.Nodes = append(p.Nodes, v)

@@ -156,8 +156,15 @@ func (n *Nodes) heartbeat(ctx context.Context, auth string, h protocol.Heartbeat
 	if skipped > 0 {
 		slog.Warn("跳过无效封禁记录", "node_id", h.NodeID, "count", skipped)
 	}
+	up, down, valid := sumRates(h.Online)
+	sample := rateSample{received: now, up: up, down: down,
+		valid:   valid > 0 || h.Online != nil && len(h.Online) == 0 && !h.Partial,
+		partial: h.Partial || valid < len(h.Online)}
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	q := n.pendingRates[h.NodeID]
+	q.older, q.newer = q.newer, sample
+	n.pendingRates[h.NodeID] = q
 	h.Results = nil
 	s := n.latest[h.NodeID]
 	s.CollectionFailed = h.Online == nil
@@ -290,6 +297,22 @@ func Run(ctx context.Context, db *sql.DB, path, addr string) error {
 	}
 	defer read.Close()
 	n.read = read
+	// 重启后尚未上报的已接入节点也影响全局速率的完整性。
+	rows, err := read.Query(`SELECT id FROM nodes JOIN node_epochs ON node_id=id WHERE token_hash IS NOT NULL AND state='current'`)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+		n.pendingRates[id] = rateQueue{}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
 	srv := &http.Server{
 		Addr:              addr,
 		Handler:           n,
@@ -302,7 +325,9 @@ func Run(ctx context.Context, db *sql.DB, path, addr string) error {
 	go func() { done <- srv.ListenAndServe() }()
 	daily := time.NewTicker(24 * time.Hour)
 	defer daily.Stop()
-	for {
+	rates := time.NewTicker(rateInterval)
+	defer rates.Stop()
+	cleanup := func() {
 		if _, err := db.Exec(`DELETE FROM commands WHERE created_at<=unixepoch()-90*86400`); err != nil {
 			slog.Error("清理命令失败", "error", err)
 		}
@@ -312,7 +337,12 @@ func Run(ctx context.Context, db *sql.DB, path, addr string) error {
 		if _, err := db.Exec(`DELETE FROM session_audits WHERE ended_at<?`, time.Now().Unix()-retention); err != nil {
 			slog.Error("审计清理失败", "error", err)
 		}
+	}
+	cleanup()
+	for {
 		select {
+		case <-rates.C:
+			n.sampleRates(time.Now())
 		case err := <-done:
 			return err
 		case <-ctx.Done():
@@ -320,6 +350,7 @@ func Run(ctx context.Context, db *sql.DB, path, addr string) error {
 			defer cancel()
 			return srv.Shutdown(stop)
 		case <-daily.C:
+			cleanup()
 		}
 	}
 }
