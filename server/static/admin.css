@@ -757,7 +757,7 @@ progress::-moz-progress-bar { background: var(--link) }
   --accent: var(--link);
   --rim: var(--border);
   --lift: none;
-  --theme-fade: 280ms ease;
+  --theme-fade: 0s;
   margin: 0;
 }
 .account .theme-switch::before { border-radius: 8px }
@@ -789,9 +789,20 @@ progress::-moz-progress-bar { background: var(--link) }
 .action [value=revoke] { border-top: var(--line); margin-top: 4px; padding-top: 10px }
 #impact strong { display: inline; font-size: inherit; overflow-wrap: anywhere }
 #refresh[aria-busy=true] { color: var(--muted) }
+:root.theme-switching .console,
+:root.theme-switching .console *,
+:root.theme-switching .console *::before,
+:root.theme-switching .console *::after {
+  transition: none !important;
+}
 @media (prefers-reduced-motion: no-preference) {
-  .console,.console :where(aside,header,section,th,.filters input,.filters select,dialog,pre,.tag,.notice,[role=alert],.account-link,.login-field input) {
-    transition: background-color 280ms, color 280ms, border-color 280ms;
+  ::view-transition { pointer-events: none }
+  ::view-transition-old(root),::view-transition-new(root) {
+    animation-duration: 220ms;
+    animation-timing-function: ease-out;
+  }
+  :root.theme-switching .account .theme-switch::after {
+    transition: transform var(--slide-duration, 220ms) cubic-bezier(.22,.84,.24,1) !important;
   }
   @media (width > 760px) {
     /* 展开时先腾出文字空间，收起时先淡出再经过裁切边缘。 */
@@ -804,7 +815,7 @@ progress::-moz-progress-bar { background: var(--link) }
       --label-motion: 90ms ease-out;
     }
     .console,.console aside {
-      transition: margin-left var(--rail-motion), width var(--rail-motion), background-color 280ms, color 280ms, border-color 280ms;
+      transition: margin-left var(--rail-motion), width var(--rail-motion);
     }
     .console .brand { transition: padding-inline var(--rail-motion) }
     .console nav small { transition: color var(--label-motion) }
