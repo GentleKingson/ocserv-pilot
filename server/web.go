@@ -11,9 +11,11 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
+	_ "time/tzdata"
 
 	"github.com/GentleKingson/ocserv-pilot/protocol"
 )
@@ -51,9 +53,7 @@ var pages = template.Must(template.New("").Funcs(template.FuncMap{
 	"release":   func() string { return releaseVersion },
 	"parts":     strings.Fields,
 	"size":      func(v int64) string { return units(float64(v)) }, "rate": units,
-	"stamp":    func(v int64) string { return time.Unix(v, 0).UTC().Format("2006-01-02 15:04:05") },
-	"relative": relative,
-	"percent":  func(n, total int64) string { return fmt.Sprintf("%.1f%%", 100*float64(n)/float64(total)) },
+	"percent": func(n, total int64) string { return fmt.Sprintf("%.1f%%", 100*float64(n)/float64(total)) },
 	"reason": func(code string) string {
 		switch code {
 		case "disconnect":
@@ -73,22 +73,54 @@ var pages = template.Must(template.New("").Funcs(template.FuncMap{
 	"duration": func(now, start int64) string { return (time.Duration(max(0, now-start)) * time.Second).String() },
 }).ParseFS(assets, "templates/*"))
 
-func relative(now time.Time, stamp int64) string {
-	seconds := now.Unix() - stamp
-	switch {
-	case seconds < 0:
-		return time.Unix(stamp, 0).UTC().Format("2006-01-02 15:04:05 UTC")
-	case seconds < 5:
-		return "刚刚"
-	case seconds < 60:
-		return fmt.Sprintf("%d 秒前", seconds)
-	case seconds < 3600:
-		return fmt.Sprintf("%d 分钟前", seconds/60)
-	case seconds < 86400:
-		return fmt.Sprintf("%d 小时前", seconds/3600)
-	default:
-		return fmt.Sprintf("%d 天前", seconds/86400)
+func loadLocation(name string) (*time.Location, bool) {
+	if name == "" || len(name) > 64 || name == "Local" || strings.HasPrefix(name, "/") || strings.HasSuffix(name, "/") || strings.Contains(name, "..") || strings.Contains(name, "//") {
+		return nil, false
 	}
+	for i := range len(name) {
+		c := name[i]
+		if !(c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '/' || c == '_' || c == '-' || c == '+') {
+			return nil, false
+		}
+	}
+	loc, err := time.LoadLocation(name)
+	if err != nil {
+		return nil, false
+	}
+	return loc, true
+}
+
+func resolveLocation(r *http.Request) (*time.Location, bool) {
+	if q := r.URL.Query().Get("tz"); q != "" {
+		if loc, ok := loadLocation(q); ok {
+			return loc, true
+		}
+	}
+	if c, err := r.Cookie("__Host-tz"); err == nil {
+		if raw, err := url.QueryUnescape(c.Value); err == nil {
+			if loc, ok := loadLocation(raw); ok {
+				return loc, false
+			}
+		}
+	}
+	return time.UTC, false
+}
+
+func tzOffset(t time.Time) string {
+	_, offset := t.Zone()
+	if offset == 0 {
+		return "UTC"
+	}
+	sign := "+"
+	if offset < 0 {
+		sign = "-"
+		offset = -offset
+	}
+	hours, mins := offset/3600, (offset%3600)/60
+	if mins == 0 {
+		return fmt.Sprintf("UTC%s%d", sign, hours)
+	}
+	return fmt.Sprintf("UTC%s%d:%02d", sign, hours, mins)
 }
 
 func units(v float64) string {
@@ -207,7 +239,8 @@ func (n *Nodes) admin(w http.ResponseWriter, r *http.Request) error {
 		_, err = fmt.Fprintf(w, "node_id: %d\ntoken: %s", id, token)
 		return err
 	}
-	p := page{Path: path, Title: titles[path], CSRF: csrf, ReturnTo: r.URL.RequestURI(), Now: time.Now().UTC()}
+	loc, explicitTZ := resolveLocation(r)
+	p := page{Path: path, Title: titles[path], CSRF: csrf, ReturnTo: r.URL.RequestURI(), Now: time.Now().UTC(), Loc: loc, ExplicitTZ: explicitTZ}
 	if err = p.loadNodes(n); err != nil {
 		return err
 	}
@@ -245,6 +278,8 @@ type nodeView struct {
 type page struct {
 	Path, Title, CSRF, Error, ReturnTo     string
 	Now                                    time.Time
+	Loc                                    *time.Location
+	ExplicitTZ                             bool
 	Nodes                                  []nodeView
 	Online, Users, Connections, ValidRates int
 	Up, Down                               float64
@@ -254,9 +289,63 @@ type page struct {
 	Node                                   int64
 	InvalidNode                            string
 	User, From, To, Group, Next, Prev      string
-	Periods, Ranking                       []volume
+	ChartStart, ChartLast                  int64
+	Periods                                []bucket
+	Ranking                                []volume
 	Audits                                 []auditView
 	Commands                               []commandView
+}
+
+func (p page) location() *time.Location {
+	if p.Loc != nil {
+		return p.Loc
+	}
+	return time.UTC
+}
+
+func (p page) TZAttr() string {
+	if p.Loc == nil {
+		return ""
+	}
+	return p.Loc.String()
+}
+
+func (p page) TZName() string { return p.location().String() }
+
+func (p page) TZLabel() string { return tzOffset(p.Now.In(p.location())) }
+
+func (p page) KeepTZ() bool { return p.ExplicitTZ || p.TZName() != "UTC" }
+
+func (p page) NowClock() string {
+	t := p.Now.In(p.location())
+	return t.Format("15:04:05") + " " + tzOffset(t)
+}
+
+func (p page) Stamp(v int64) string {
+	return time.Unix(v, 0).In(p.location()).Format("2006-01-02 15:04:05")
+}
+
+func (p page) StampTZ(v int64) string {
+	t := time.Unix(v, 0).In(p.location())
+	return t.Format("2006-01-02 15:04:05") + " " + tzOffset(t)
+}
+
+func (p page) Relative(stamp int64) string {
+	seconds := p.Now.Unix() - stamp
+	switch {
+	case seconds < 0:
+		return p.StampTZ(stamp)
+	case seconds < 5:
+		return "刚刚"
+	case seconds < 60:
+		return fmt.Sprintf("%d 秒前", seconds)
+	case seconds < 3600:
+		return fmt.Sprintf("%d 分钟前", seconds/60)
+	case seconds < 86400:
+		return fmt.Sprintf("%d 小时前", seconds/3600)
+	default:
+		return fmt.Sprintf("%d 天前", seconds/86400)
+	}
 }
 
 func (p *page) History() bool { return p.Path == "/traffic" || p.Path == "/audits" }

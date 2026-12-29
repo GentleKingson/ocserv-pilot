@@ -366,6 +366,8 @@ def sudo_journal():
     logs = run("journalctl", "-q", "--no-pager", "-t", "sudo", "-o", "json",
                "--since", f"@{start}", "--until", f"@{int(time.time()) + 1}")
     check_journal(logs, pids, control)
+    # 拒绝对照会留下带服务组 GID 的 sudo 时间戳，避免重装复用 GID 时误判为外部文件。
+    run("runuser", "-u", ACCOUNT, "--", "/usr/bin/sudo", "-K")
 
 
 def permissions():
@@ -718,7 +720,8 @@ def installer(current):
     blocked = sp.run(purge_cmd, input="PURGE\n", capture_output=True, text=True, timeout=30)
     assert blocked.returncode and "拒绝永久清除" in blocked.stdout and event.exists()
     event.unlink()
-    run(*purge_cmd, data="PURGE\n")
+    output = run(*purge_cmd, data="PURGE\n")
+    assert "Agent 已清除，服务账户或组未完全清理" in output
     assert not manifest.exists() and not any(path.exists() for path in files)
     assert not CONFIG.exists() and not dbpath("agent").parent.exists() and not SPOOL.exists()
     # 前一次手工 purge 保留了账户，本次安装复用的账户不能删除。
@@ -727,7 +730,8 @@ def installer(current):
     if sp.run(["getent", "group", ACCOUNT], capture_output=True, timeout=5).returncode == 0:
         run("groupdel", ACCOUNT)
     agent("--token", new)
-    run(*purge_cmd, data="PURGE\n", timeout=180)
+    output = run(*purge_cmd, data="PURGE\n", timeout=180)
+    assert "Agent 已清除，专属账户和组已移除" in output
     assert sp.run(["getent", "passwd", ACCOUNT], capture_output=True, timeout=5).returncode == 2
     assert sp.run(["getent", "group", ACCOUNT], capture_output=True, timeout=5).returncode == 2
     assert state(SERVER, "MainPID") == server_pid and os.path.realpath(BIN) == SERVER_BIN

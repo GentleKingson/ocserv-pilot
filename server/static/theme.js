@@ -1,5 +1,6 @@
 const daylight = document.getElementById("daylight");
 const systemDark = matchMedia("(prefers-color-scheme: dark)");
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 const themeKey = "ocpilot.login.theme";
 
 function readMode() {
@@ -15,6 +16,21 @@ function readMode() {
 // 在首屏绘制前确定配色，登录页和控制台共用原有偏好。
 let mode = readMode();
 let themeTimer;
+let targetTheme;
+let activeTransition;
+
+function commitTheme() {
+  const root = document.documentElement;
+  if (!targetTheme || root.dataset.theme === targetTheme) return;
+  const consolePage = document.body?.classList.contains("console");
+  if (consolePage) root.classList.add("theme-switching");
+  root.dataset.theme = targetTheme;
+  document.dispatchEvent(new Event("themechange"));
+  if (consolePage) {
+    void document.body.offsetHeight;
+    root.classList.remove("theme-switching");
+  }
+}
 
 function applyTheme() {
   clearTimeout(themeTimer);
@@ -33,11 +49,28 @@ function applyTheme() {
   }
   const media = dark ? "not all" : "all";
   if (daylight && daylight.media !== media) daylight.media = media;
-  const root = document.documentElement;
   const color = dark ? "dark" : "light";
-  if (root.dataset.theme === color) return;
-  root.dataset.theme = color;
-  document.dispatchEvent(new Event("themechange"));
+  if (targetTheme === color) return;
+  targetTheme = color;
+
+  // 控制台使用整帧交叉淡化，避免背景与分隔线、图表网格线过渡错拍；登录页保留原有昼夜动画。
+  if (
+    document.body?.classList.contains("console") &&
+    !document.hidden &&
+    !reducedMotion.matches &&
+    typeof document.startViewTransition === "function"
+  ) {
+    activeTransition?.skipTransition();
+    const transition = document.startViewTransition(commitTheme);
+    activeTransition = transition;
+    const clear = () => {
+      if (activeTransition === transition) activeTransition = null;
+    };
+    transition.ready.catch(() => {});
+    transition.finished.then(clear, clear);
+    return;
+  }
+  commitTheme();
 }
 applyTheme();
 systemDark.addEventListener("change", applyTheme);

@@ -396,26 +396,27 @@ def remove_account():
         group = grp.getgrnam(account)
     except KeyError:
         print('[保留] 账户或组不完整，请人工核对')
-        return
+        return False
     current = ''.join(run('getent', table, account, capture_output=True).stdout for table in ('passwd', 'group'))
     if (not owner.exists() or owner.read_text() != current or group.gr_mem or
             os.getgrouplist(account, user.pw_gid) != [group.gr_gid] or
             any(p.pw_gid == group.gr_gid and p.pw_name != account for p in pwd.getpwall())):
         print('[保留] 账户或组归属不明或用途已变化：ocservpilot')
-        return
+        return False
     try:
         extra = run('find', '/', '(', '-path', '/proc', '-o', '-path', '/sys', '-o', '-path', '/dev',
                     ')', '-prune', '-o', '(', '-uid', str(user.pw_uid), '-o', '-gid', str(group.gr_gid),
                     ')', '-print', '-quit', capture_output=True, timeout=30).stdout
         if extra:
             print('[保留] 账户或组仍拥有文件：' + extra.strip())
-            return
+            return False
         run('userdel', account)
         if any(g.gr_name == account for g in grp.getgrall()):
             run('groupdel', account)
-        print('[完成] 已移除专属账户和组')
+        return True
     except subprocess.SubprocessError as e:
         print('[注意] 账户或组未完成清理，请人工核对：', e)
+        return False
 
 def cleanup(info, conf, custom):
     for name, expected in info['files'].items():
@@ -435,8 +436,9 @@ def cleanup(info, conf, custom):
                 print('[保留] 无安装记录，请人工核对：', path)
     if custom:
         print('[保留] 自定义数据库和服务账户，请人工核对')
+        removed = False
     else:
-        remove_account()
+        removed = remove_account()
     manifest.unlink(missing_ok=True)
     owner.unlink(missing_ok=True)
     for directory in (etc, data.parent, spool.parent):
@@ -445,6 +447,7 @@ def cleanup(info, conf, custom):
         except OSError as e:
             if e.errno not in (errno.ENOENT, errno.ENOTEMPTY):
                 raise
+    return removed
 
 def uninstall(info, purge):
     state = package_state()
@@ -543,8 +546,11 @@ def uninstall(info, purge):
             print('请核对服务和 Hook 状态，未恢复已解除的引用', file=sys.stderr)
         raise
     if purge:
-        cleanup(info, conf, custom)
-        print('[完成] Agent 已清除。永久下线请在中心吊销 Token；重装将产生新世代。')
+        if cleanup(info, conf, custom):
+            print('[完成] Agent 已清除，专属账户和组已移除。')
+        else:
+            print('[注意] Agent 已清除，服务账户或组未完全清理，请人工核对。')
+        print('永久下线请在中心吊销 Token；重装将产生新世代。')
     else:
         print('[完成] Agent 已卸载。恢复时请手动装回 DEB、配置 Hook 并启动服务。')
 

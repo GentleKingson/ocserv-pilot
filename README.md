@@ -5,65 +5,102 @@
   </picture>
 </h1>
 
-用 `occtl` 能快速查看一台 ocserv 的当前连接。想知道某个用户连在哪几台机器上、这个月用了多少流量，或昨天断线前发生了什么，就需要把各节点的数据汇总并留存。
+<p align="center">
+  面向个人和小团队的 ocserv 自托管 Web 控制台，用于集中查看多节点连接、留存历史流量和执行受限运维。
+</p>
 
-OcservPilot 为个人和小团队提供自托管 Web 控制台。中心（Server）汇总各节点（Agent）的在线状态和历史流量，两端使用同一份 Go 代码，分别安装独立程序，各自使用本地 SQLite。
+<p align="center">
+  <a href="#快速开始">快速开始</a> ·
+  <a href="#架构与原理">架构与原理</a> ·
+  <a href="#功能一览">功能一览</a> ·
+  <a href="docs/deploy.md">部署手册</a> ·
+  <a href="https://github.com/GentleKingson/ocserv-pilot/releases">版本发布</a>
+</p>
 
-## 控制台
+## 为什么用 OcservPilot
 
-| 页面 | 可以做什么 |
+在单台服务器上，用 `occtl` 就能很快查到当前在线用户。可一旦同时维护两三台 ocserv，想知道某个用户连在哪几台机器、这个月用了多少流量，或者昨天断线前发生了什么，单靠命令行就很难拼全。
+
+OcservPilot 用一套中文 Web 控制台把这些分散信息收拢到一起：各节点运行轻量 Agent，持续把在线状态、小时流量和断线记录同步到中心 Server。两端出自同一份 Go 代码，各自使用本地 SQLite，不依赖外部数据库或消息队列。
+
+## 功能一览
+
+| 页面 | 主要用途 |
 | --- | --- |
-| 总览 | 查看在线节点、用户和连接数，比较实时速率、今日与本月流量，回看 24 小时趋势 |
-| 节点 | 注册节点，查看各节点状态、连接数、心跳和时钟偏差，轮换或吊销 Token，确认新数据库 ID |
-| 活跃连接 | 跨节点筛选连接，查看累计流量和速率，按连接或用户名踢出 |
-| 流量分析 | 按节点、用户和时段查询，查看小时、日、月汇总和排行 |
-| 连接日志 | 回查近 30 天的断线记录，对比采样累计值和断线最终值 |
-| 运维 | 查看封禁列表，解除指定 IP 封禁，执行 `occtl reload`，跟踪命令结果 |
+| 总览 | 查看在线节点、用户与连接数，对比实时速率、今日/本月流量及 24 小时趋势 |
+| 节点 | 注册主机，查看状态、连接数、心跳和时钟偏差，轮换或吊销 Token，确认新数据库世代 |
+| 活跃连接 | 跨节点筛选当前连接，查看累计流量和实时速率，按单条连接或用户名踢出 |
+| 流量分析 | 按节点、用户与时间范围查询，展示小时、日、月汇总和用量排行 |
+| 连接日志 | 回查近 30 天的断线记录，对照采样累计值与断线最终上报值 |
+| 运维 | 查看并解除指定 IP 封禁，执行 `occtl reload`，跟踪命令执行结果 |
 
-## 工作方式
+## 架构与原理
 
 ```text
-浏览器 ─────── HTTPS ──┐
-                        ├─ Caddy / Nginx ── Server ── SQLite
-SQLite ── Agent ─ HTTPS ┘
-            ↑
-          Spool ← 断线 Hook ← ocserv
+Browser ----------------- HTTPS ---+
+                                   v
+                            [Caddy / Nginx] ---> [Server] <---> [SQLite]
+                                   ^
+[SQLite] <---> [Agent] -- HTTPS ---+
+                  ^
+                  |
+               [Spool] <--- (disconnect hook) --- [ocserv]
 ```
 
-- **部署简单**。各角色程序内嵌前端和 SQLite，无需外部数据库、消息队列或前端构建工具。
-- **节点主动外连**。Agent 通过 HTTPS 上报并领取命令，无需开放入站端口。中心断网期间继续采集，恢复后补传流量和连接日志。
-- **批量采集**。每 10 秒一次性查询在线用户，再读取各 TUN 接口计数。断线 Hook 把最终计数写入本地队列（Spool），Agent 据此补齐正差额。
-- **最小权限**。Agent 以普通账户运行，sudo 仅授权采集和受限运维两个入口。只读采集成功时保持静默，运维和拒绝记录照常保留。
-
-## 适用范围
-
-适合由一名管理员维护多台 ocserv，集中监控、分析用量和处理连接。管理员负责 VPN 账号、认证、证书和 ocserv 服务。Agent 一键首装可备份并添加断线 Hook。采集故障可能漏记，断线校正只补不扣，统计用于运维，不用于计费。
-
-目标平台为 Linux `amd64` / `arm64`，覆盖 Debian 12/13 和 Ubuntu 22.04/24.04。主机使用 systemd，节点原生安装 ocserv。
-
-v0.1.0 已通过 [ocserv-pkg](https://github.com/GentleKingson/ocserv-pkg) 构建的 [ocserv 1.6.0](https://github.com/GentleKingson/ocserv-pilot/actions/runs/49185218938) 和 [ocserv 1.6.1](https://github.com/GentleKingson/ocserv-pilot/actions/runs/49140730748) 兼容性验收，两版本均覆盖上述八种平台组合。其他 ocserv 版本及发行版官方仓库构建尚未验证。日常验收结果见 [GitHub Actions](https://github.com/GentleKingson/ocserv-pilot/actions/workflows/acceptance.yml)。
+- Server 和 Agent 均为独立二进制程序，内嵌前端页面与 SQLite，安装时不依赖外部数据库、消息队列或前端构建工具。
+- Agent 仅通过 HTTPS 主动外连中心上报数据并领取命令，节点侧不用开放入站端口；中心短暂断网时节点照常在本地采集，恢复后自动补传。
+- 采集器每 10 秒批量查询一次在线用户并读取对应 TUN 网卡计数；连接断开时，Hook 将最终计数写入本地 Spool，Agent 据此只补正差额、不回扣。
+- Agent 以普通系统账户运行，sudo 仅放行只读采集和受限运维两个固定入口；常规采集成功时保持静默，不刷系统日志，运维动作和拒绝记录正常保留。
 
 ## 快速开始
 
-将域名解析到中心主机，开放 TCP 80、443。运行以下命令，选择 Server，按提示输入域名并设置管理员密码。默认安装或复用 Caddy 提供 HTTPS，Server 仍只监听回环地址。脚本从最新稳定 Release 下载并校验 DEB，启动服务并设置开机自启。
+开始前准备一台已解析域名并开放 TCP `80`、`443` 端口的中心主机，以及运行原生 `ocserv` 的节点主机。
+
+### 第一步：部署中心（Server）
+
+在中心主机执行一键安装脚本，交互菜单中选择 `Server`，按提示输入域名并设置管理员密码：
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/GentleKingson/ocserv-pilot/main/install.sh | sudo bash
 ```
 
-可在命令末尾追加 `-s -- server --domain pilot.example.com` 指定域名。自管代理时在菜单选否，或追加 `-s -- server --skip-caddy`，再按[部署手册](docs/deploy.md#配置-https-反向代理)配置 HTTPS。
+脚本会自动下载并校验最新稳定版 DEB，默认安装或复用 Caddy 签发 HTTPS 证书（Server 仅监听回环地址），同时配置开机自启。
 
-证书签发后访问中心 HTTPS 地址。登录后在「节点」添加节点，复制 Agent 命令到运行 ocserv 的主机执行。轮换 Token 后复制新的更新命令。命令含明文凭据，请保护剪贴板和终端历史。服务启动后在「节点」确认心跳。
+如果希望跳过菜单直接传参，或者改用已有的 Nginx 等反向代理，可以使用对应参数：
 
-默认安装最新正式版，真机验收可[指定 RC](docs/deploy.md#安装候选版)。从 v0.1.1 起，Server 发布包支持生成 Agent 安装和 Token 更新命令。已有 v0.1.0 实例请按[升级步骤](docs/deploy.md#先升级-server再升级-agent)先升级 Server，再升级 Agent。[一键安装说明](docs/deploy.md#一键安装)包含 CLI、指定版本、Hook 备份和重复执行规则。
+```sh
+# 直接指定域名
+curl -fsSL https://raw.githubusercontent.com/GentleKingson/ocserv-pilot/main/install.sh | sudo bash -s -- server --domain pilot.example.com
+
+# 跳过自动配置 Caddy，自行配置 HTTPS 反代
+curl -fsSL https://raw.githubusercontent.com/GentleKingson/ocserv-pilot/main/install.sh | sudo bash -s -- server --skip-caddy
+```
+
+自管代理请按[配置 HTTPS 反向代理](docs/deploy.md#配置-https-反向代理)完成转发。
+
+### 第二步：接入节点（Agent）
+
+1. 等待证书签发后，用浏览器打开中心 HTTPS 地址并登录。
+2. 进入「节点」页面添加节点，复制弹窗中生成的 Agent 安装命令。
+3. 到运行 `ocserv` 的主机上执行该命令；服务启动后，回到「节点」页确认首次心跳上线。
+
+后续轮换 Token 时，同样在「节点」页复制新生成的更新命令并在对应节点执行即可。
+
+> [!WARNING]
+> 弹窗生成的安装与轮换命令包含明文 Token，请仅在可信终端执行，避免留存在剪贴板、工单或日志中。
+
+> [!TIP]
+> 默认跟随最新正式版；真机验收可[指定候选版（RC）](docs/deploy.md#安装候选版)。从 `v0.1.0` 升级时，请先按[升级步骤](docs/deploy.md#先升级-server再升级-agent)升级 Server，再升级 Agent。命令行参数、Hook 备份与重复执行规则见[一键安装说明](docs/deploy.md#一键安装)。
 
 ## 手动安装
 
-### 1. 下载 DEB
+如果不想使用一键脚本，可以直接通过 DEB 包分步部署（以下以 `0.1.1` 为例，手动首装不会自动启动服务）。
 
-在 [GitHub Releases](https://github.com/GentleKingson/ocserv-pilot/releases) 下载对应角色和架构的 DEB 与 `SHA256SUMS`，按[部署手册](docs/deploy.md#准备发布包)核对摘要。以下以 0.1.1 为例。首装不会自动启动或启用服务。
+### 1. 下载并校验安装包
 
-### 2. 部署 Server
+从 [GitHub Releases](https://github.com/GentleKingson/ocserv-pilot/releases) 下载对应角色与架构的 DEB 包和 `SHA256SUMS`，按[准备发布包](docs/deploy.md#准备发布包)核对校验和。
+
+### 2. 安装并启动 Server
 
 ```sh
 sudo apt install ./ocservpilot-server_0.1.1_$(dpkg --print-architecture).deb
@@ -72,30 +109,39 @@ sudo ocpilot doctor server
 sudo systemctl enable --now ocservpilot-server
 ```
 
-按[部署手册](docs/deploy.md#部署中心)配置 HTTPS 反向代理。登录后在「节点」创建节点，记下数字 ID，立即保存只显示一次的 Token。
+接着按[部署中心](docs/deploy.md#部署中心)配置 HTTPS 反向代理。登录控制台后在「节点」页创建节点，记下节点 ID 并立即保存仅显示一次的 Token。
 
-### 3. 接入 Agent
+### 3. 安装并接入 Agent
 
 ```sh
 sudo apt install ./ocservpilot-agent_0.1.1_$(dpkg --print-architecture).deb
 sudoedit /etc/ocservpilot/agent.json
 ```
 
-填入中心 HTTPS 地址、节点 ID 和 Token，按[节点接入步骤](docs/deploy.md#接入节点)配置断线 Hook 并使其生效，然后启动服务。
+在配置中填入中心 HTTPS 地址、节点 ID 和 Token，再按[接入节点](docs/deploy.md#接入节点)配置断线 Hook 并使其生效，随后启动服务：
 
 ```sh
 sudo systemctl enable --now ocservpilot-agent
 ```
 
-「节点」出现首次心跳后，运行 `sudo ocpilot doctor agent` 检查采集和同步。
+「节点」页出现首次心跳后，运行 `sudo ocpilot doctor agent` 检查采集与同步状态。
 
-## 开发、测试与许可
+## 适用范围与支持平台
+
+- 适合场景：单管理员维护少量自托管 `ocserv` 节点，用于集中监控、用量分析与常规处置。
+- 明确边界：不负责 VPN 账号管理、认证、证书或 `ocserv` 服务本身；Agent 一键首装会自动备份原配置并写入断线 Hook；采集异常时可能出现漏记，且断线校正只补不扣，统计面向运维排查，不用于计费。
+- 运行环境：Linux `amd64` / `arm64`，支持 Debian 12/13 与 Ubuntu 22.04/24.04，主机使用 systemd 且节点原生安装 `ocserv`。
+- 兼容验收：`v0.1.0` 已在全部 8 组平台组合上通过 [ocserv-pkg](https://github.com/GentleKingson/ocserv-pkg) 构建的 [ocserv 1.6.0](https://github.com/GentleKingson/ocserv-pilot/actions/runs/49185218938) 与 [ocserv 1.6.1](https://github.com/GentleKingson/ocserv-pilot/actions/runs/49140730748) 验收；其他 ocserv 版本及发行版官方仓库构建尚未验证。日常验收记录见 [GitHub Actions](https://github.com/GentleKingson/ocserv-pilot/actions/workflows/acceptance.yml)。
+
+## 本地构建与文档索引
+
+从源码构建并运行常规单元测试：
 
 ```sh
 CGO_ENABLED=0 go build .
 CGO_ENABLED=0 go test -count=1 -timeout=50s -skip '^TestAcceptance(Commands|Target)$' ./...
 ```
 
-升级、卸载与排错见[部署手册](docs/deploy.md)。开发者可按[验收指南](https://github.com/GentleKingson/ocserv-pilot/blob/main/tests/acceptance/README.md)手动验收并查看各环境日志。
-
-项目采用 [Apache License 2.0](LICENSE)。内嵌 Chart.js 的许可见 [Chart.LICENSE.md](server/static/Chart.LICENSE.md)。
+- [部署手册](docs/deploy.md)：反向代理配置、升级与卸载、常见排错及参数速查表
+- [验收指南](tests/acceptance/README.md)：隔离环境下的真实权限、sudo 日志静默与 Hook 验收流程
+- [Apache License 2.0](LICENSE)：项目开源许可；内嵌 Chart.js 许可见 [Chart.LICENSE.md](server/static/Chart.LICENSE.md)

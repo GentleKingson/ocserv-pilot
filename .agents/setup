@@ -1,16 +1,34 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if ! command -v python3 >/dev/null; then
-    echo '安装一键安装脚本回归所需的 Python 3'
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+
+tmp=''
+cleanup() {
+    if [[ -n $tmp ]]; then
+        rm -rf "$tmp"
+    fi
+}
+trap cleanup EXIT
+
+missing_pkgs=()
+command -v python3 >/dev/null || missing_pkgs+=(python3)
+command -v dpkg-deb >/dev/null || missing_pkgs+=(dpkg)
+if ((${#missing_pkgs[@]} > 0)); then
+    echo "安装缺失的系统依赖: ${missing_pkgs[*]}"
     time sudo -n apt-get update
-    time sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3
+    time sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${missing_pkgs[@]}"
 fi
 
-minimum=$(awk '$1 == "go" {print $2}' go.mod)
+minimum=$(awk '$1 == "go" {print $2; exit}' go.mod)
+[[ -n $minimum ]] || { echo '无法从 go.mod 解析 Go 版本' >&2; exit 1; }
 current=$(GOTOOLCHAIN=local go env GOVERSION 2>/dev/null || true)
 if [[ ! $current =~ ^go[0-9] ]] || ! printf '%s\n' "$minimum" "${current#go}" | sort -V -C; then
     version=1.27.5
+    if ! printf '%s\n' "$minimum" "$version" | sort -V -C; then
+        echo "go.mod 要求 Go >= $minimum，请更新 .agents/setup 中的锁定版本 ($version) 及 SHA256" >&2
+        exit 1
+    fi
     arch=$(dpkg --print-architecture)
     case "$arch" in
         amd64) sha=174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91 ;;
@@ -22,25 +40,41 @@ if [[ ! $current =~ ^go[0-9] ]] || ! printf '%s\n' "$minimum" "${current#go}" | 
     root=/usr/local/go$version
     if [[ ! -x $root/bin/go ]]; then
         tmp=$(mktemp -d)
-        trap 'rm -rf "$tmp"' EXIT
-        curl --compressed -fsSL --max-time 60 "https://go.dev/dl/go$version.linux-$arch.tar.gz" -o "$tmp/go.tar.gz"
+        time curl --compressed -fsSL --connect-timeout 15 --max-time 180 --retry 3 --retry-delay 2 \
+            "https://go.dev/dl/go$version.linux-$arch.tar.gz" -o "$tmp/go.tar.gz"
         echo "$sha  $tmp/go.tar.gz" | sha256sum -c -
         tar -xzf "$tmp/go.tar.gz" -C "$tmp"
         sudo -n mv -T "$tmp/go" "$root"
+        rm -rf "$tmp"
+        tmp=''
     fi
     for tool in go gofmt; do
         if [[ ! /usr/local/bin/$tool -ef $root/bin/$tool ]]; then
             sudo -n ln -sfn "$root/bin/$tool" "/usr/local/bin/$tool"
         fi
     done
+    # 清理过期快照中残留的旧版 Go 目录，控制快照体积。
+    for old in /usr/local/go[0-9]*; do
+        if [[ -d $old && $old != "$root" ]]; then
+            sudo -n rm -rf "$old"
+        fi
+    done
 fi
+
+export CGO_ENABLED=0
+export GOTOOLCHAIN=local
 go version
 echo "工具链就绪 (${SECONDS}s)"
 
 echo '下载 go.mod 和 go.sum 锁定的依赖'
 time go mod download
-echo '预热纯 Go 构建和测试缓存（含 SQLite）'
-# 多包构建只编译，不重复链接无法复用的主程序。
-export CGO_ENABLED=0
-time go build -mod=readonly ./...
-time go test -mod=readonly -c -o /dev/null ./...
+
+echo '预热纯 Go 编译和测试缓存（含 SQLite）'
+# 仅编译非 main 包，避免 go build ./... 反复链接丢弃主程序；
+# 用 -run='^$' 预热测试编译并写入测试缓存，热启动直接命中 (cached)。
+mapfile -t lib_pkgs < <(go list -mod=readonly -f '{{if ne .Name "main"}}{{.ImportPath}}{{end}}' ./...)
+if ((${#lib_pkgs[@]} > 0)); then
+    time go build -mod=readonly "${lib_pkgs[@]}"
+fi
+time go test -mod=readonly -run='^$' ./...
+echo "Orb 环境就绪 (${SECONDS}s)"

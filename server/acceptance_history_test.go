@@ -48,10 +48,18 @@ func TestAcceptanceViews(t *testing.T) {
 	if *p.Today != (volume{"", 2_000_000, 16}) || *p.Month != (volume{"", 102_000_000, 25}) || *p.Trend[22] != (volume{"", 100_000_000, 9}) || *p.Trend[23] != *p.Today {
 		t.Fatal("incorrect day, month or hourly totals after late credit")
 	}
-	for group, want := range map[string][]volume{
-		"hour":  {{"2026-02-02 00:00", 2_000_000, 16}, {"2026-02-01 23:00", 100_000_000, 9}},
-		"day":   {{"2026-02-02", 2_000_000, 16}, {"2026-02-01", 100_000_000, 9}},
-		"month": {{"2026-02", 102_000_000, 25}},
+	for group, want := range map[string][]bucket{
+		"hour": {
+			{volume{"2026-02-02 00:00", 2_000_000, 16}, at.Unix(), at.Unix() + 3600},
+			{volume{"2026-02-01 23:00", 100_000_000, 9}, at.Unix() - 3600, at.Unix()},
+		},
+		"day": {
+			{volume{"2026-02-02", 2_000_000, 16}, at.Unix(), at.AddDate(0, 0, 1).Unix()},
+			{volume{"2026-02-01", 100_000_000, 9}, at.AddDate(0, 0, -1).Unix(), at.Unix()},
+		},
+		"month": {
+			{volume{"2026-02", 102_000_000, 25}, time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC).Unix(), time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC).Unix()},
+		},
 	} {
 		if err = p.history(db, url.Values{"group": {group}}); err != nil {
 			t.Fatal(err)

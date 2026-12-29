@@ -7,6 +7,82 @@ if (currentPage.parentElement.scrollWidth > currentPage.parentElement.clientWidt
 
 const overview = $(".overview") !== null;
 const phone = matchMedia("(max-width: 760px)");
+const tz = (() => {
+  const name = document.documentElement.dataset.tz || "UTC";
+  try {
+    new Intl.DateTimeFormat("en-CA", { timeZone: name });
+    return name;
+  } catch {
+    return "UTC";
+  }
+})();
+const dtf = new Intl.DateTimeFormat("en-CA", {
+  timeZone: tz,
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  hourCycle: "h23",
+});
+const offsetDtf = new Intl.DateTimeFormat("en-US", {
+  timeZone: tz,
+  timeZoneName: "shortOffset",
+});
+function timeParts(ms) {
+  const out = {};
+  for (const { type, value } of dtf.formatToParts(new Date(ms))) {
+    if (type !== "literal") out[type] = value;
+  }
+  return out;
+}
+function zoneOffset(ms) {
+  const raw = offsetDtf.formatToParts(new Date(ms)).find(p => p.type === "timeZoneName")?.value;
+  if (!raw || raw === "GMT" || raw === "UTC") return "UTC";
+  const label = raw.replace(/^GMT/, "UTC").replace(/^UTC([+-])0(\d)/, "UTC$1$2").replace(/:00$/, "");
+  return label === "UTC+0" || label === "UTC-0" ? "UTC" : label;
+}
+function formatPeriod(ms, period) {
+  const p = timeParts(ms);
+  if (period === "month") return `${p.year}-${p.month}`;
+  if (period === "day") return `${p.year}-${p.month}-${p.day}`;
+  return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}`;
+}
+function formatClock(ms) {
+  const p = timeParts(ms);
+  return `${p.hour}:${p.minute}:${p.second}`;
+}
+function formatInput(ms) {
+  const p = timeParts(ms);
+  return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`;
+}
+function snapPeriod(ms, period) {
+  const hour = 3600000;
+  if (period === "hour") return Math.floor(ms / hour) * hour;
+  let t = Math.floor(ms / hour) * hour;
+  let p = timeParts(t);
+  const targetDay = period === "month" ? "01" : p.day;
+  if (period === "month" && p.day !== "01") {
+    t -= (Number(p.day) - 1) * 24 * hour;
+    p = timeParts(t);
+    if (p.day !== "01") {
+      t += (Number(p.day) >= 28 ? 24 : -24) * hour;
+      p = timeParts(t);
+    }
+  }
+  t -= (Number(p.hour) * 60 + Number(p.minute)) * 60000;
+  for (let i = 0; i < 4; i++) {
+    p = timeParts(t);
+    if (p.day === targetDay && p.hour === "00" && p.minute === "00") break;
+    if (p.day !== targetDay) {
+      t += (p.day > targetDay && !(Number(p.day) >= 28 && targetDay === "01") ? -hour : hour);
+    } else {
+      t += (Number(p.hour) >= 12 ? 24 - Number(p.hour) : -Number(p.hour)) * hour;
+    }
+  }
+  return t;
+}
 let chart, scrollingChart = false;
 function draw() {
   const canvas = $("canvas");
@@ -24,34 +100,36 @@ function draw() {
   const group = canvas.dataset.group;
   const hour = 3600000;
   const period = group || "hour";
-  const format = ms => new Date(ms).toISOString().slice(0, { hour: 16, day: 10, month: 7 }[period]).replace("T", " ");
-  const timestamp = label => Date.parse(label.replace(" ", "T") +
-    { hour: ":00Z", day: "T00:00Z", month: "-01T00:00Z" }[period]);
-  const floor = ms => period === "hour" ? Math.floor(ms / hour) * hour : timestamp(format(ms));
+  const format = ms => formatPeriod(ms, period);
   const end = Number($("#time").dataset.now) * 1000;
-  const start = group ? floor(Date.parse(canvas.dataset.from + "Z")) : floor(end) - 23 * hour;
-  const last = group ? floor(Date.parse(canvas.dataset.to + "Z") - 1) : floor(end);
-  const advance = at => {
-    if (period !== "month") return at + (period === "day" ? 24 : 1) * hour;
-    const date = new Date(at);
-    return date.setUTCMonth(date.getUTCMonth() + 1);
-  };
-  const values = [], times = [];
-  // One null breaks a line of any duration. Coordinates retain elapsed UTC time.
-  let next = start;
-  for (const bucket of group ? buckets.reverse() : buckets) {
-    const at = group ? timestamp(bucket.Label) : next;
-    if (at > next) {
-      times.push(next);
-      values.push(null);
+  const start = group ? Number(canvas.dataset.start) * 1000 : Math.floor(end / hour) * hour - 23 * hour;
+  const last = group ? Number(canvas.dataset.last) * 1000 : Math.floor(end / hour) * hour;
+  const values = [], times = [], labels = [];
+  // One null breaks a line of any duration. Coordinates retain elapsed Unix time.
+  if (group) {
+    let next = start;
+    for (const bucket of buckets.slice().reverse()) {
+      const at = bucket.Start * 1000;
+      if (at > next) {
+        times.push(next);
+        values.push(null);
+        labels.push("");
+      }
+      times.push(at);
+      values.push(bucket);
+      labels.push(bucket.Label);
+      next = bucket.End * 1000;
     }
-    times.push(at);
-    values.push(bucket);
-    next = advance(at);
+  } else {
+    for (let i = 0; i < buckets.length; i++) {
+      const at = start + i * hour;
+      times.push(at);
+      values.push(buckets[i]);
+      labels.push(format(at));
+    }
   }
-  const labels = times.map(format);
   const single = start === last;
-  const half = (advance(start) - start) / 2;
+  const half = period === "month" ? 15 * 24 * hour : period === "day" ? 12 * hour : hour / 2;
   const tick = ms => {
     const label = format(ms);
     if (last - start >= 365 * 24 * hour) return label;
@@ -156,8 +234,12 @@ function draw() {
             footer: items => "合计  " + size(items.reduce((sum, item) => sum + item.parsed.y, 0)),
             title: items => {
               const index = items[0].dataIndex;
-              if (!overview || !phone.matches) return labels[index] + " UTC";
-              return tick(times[index]) + " – " + tick(advance(times[index])) + " UTC";
+              const at = times[index];
+              const offset = zoneOffset(at);
+              if (!overview || !phone.matches) {
+                return labels[index].includes("UTC") ? labels[index] : `${labels[index]} ${offset}`;
+              }
+              return `${tick(at)} – ${tick(at + hour)} ${offset}`;
             },
             label: c => c.dataset.label + "  " + size(c.parsed.y),
           },
@@ -174,7 +256,7 @@ function draw() {
             if (!group) return;
             const count = Math.min(7, Math.max(1, Math.floor(scale.width / (period === "hour" ? 132 : 90))));
             const ticks = new Set([start]);
-            for (let i = 1; i < count; i++) ticks.add(floor(start + (last - start) * i / count));
+            for (let i = 1; i < count; i++) ticks.add(snapPeriod(start + (last - start) * i / count, period));
             ticks.add(last);
             scale.ticks = [...ticks].map(value => ({ value }));
           },
@@ -343,12 +425,15 @@ if (search) {
 
 function range(hours) {
   const end = (Math.floor(Number($("#time").dataset.now) / 3600) + 1) * 3600000;
-  const hour = ms => new Date(ms).toISOString().slice(0, 16);
-  // Include the current UTC day without adding an extra partial day.
-  const start = end - hours * 3600000;
-  const day = 86400000;
-  return { from: hour(hours === 24 ? start : Math.ceil(start / day) * day),
-    to: hour(end), group: hours === 24 ? "hour" : "day" };
+  if (hours === 24) {
+    return { from: formatInput(end - 24 * 3600000), to: formatInput(end), group: "hour" };
+  }
+  const days = hours / 24;
+  // 按页面时区的自然日 00:00 截取近 N 天，并向下对齐到 UTC 整点桶。
+  const lastDayStart = snapPeriod(end - 1, "day");
+  let start = snapPeriod(lastDayStart - (days - 1) * 24 * 3600000 + 12 * 3600000, "day");
+  start = Math.floor(start / 3600000) * 3600000;
+  return { from: formatInput(start), to: formatInput(end), group: "day" };
 }
 for (const button of document.querySelectorAll("[data-hours]")) {
   const preset = range(Number(button.dataset.hours));
@@ -429,6 +514,18 @@ function busy(auto) {
 }
 async function refresh(auto = false) {
   if (refreshing || document.hidden || busy(auto)) return;
+  try {
+    const currentTZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (currentTZ && currentTZ.length <= 64 && currentTZ !== tz && !new URLSearchParams(location.search).has("tz")) {
+      const cookie = `__Host-tz=${encodeURIComponent(currentTZ)}`;
+      document.cookie = `${cookie}; Path=/; Max-Age=31536000; SameSite=Lax; Secure`;
+      if (document.cookie.split("; ").includes(cookie) && sessionStorage.getItem("ocpilot.tz.sync") !== currentTZ) {
+        sessionStorage.setItem("ocpilot.tz.sync", currentTZ);
+        location.reload();
+        return;
+      }
+    }
+  } catch {}
   const request = new AbortController();
   refreshing = request;
   const button = $("#refresh");
@@ -499,8 +596,8 @@ async function refresh(auto = false) {
     if (request.signal.aborted) return;
     const time = $("#time");
     time.classList.add("warn");
-    const stamp = new Date(Number(time.dataset.now) * 1000).toISOString().slice(11, 19);
-    time.textContent = `刷新失败 · 上次更新 ${stamp} UTC`;
+    const at = Number(time.dataset.now) * 1000;
+    time.textContent = `刷新失败 · 上次更新 ${formatClock(at)} ${zoneOffset(at)}`;
   } finally {
     if (!auto) {
       button.disabled = false;

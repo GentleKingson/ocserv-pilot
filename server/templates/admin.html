@@ -1,5 +1,5 @@
 {{define "head"}}<!doctype html>
-<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="zh-CN"{{with .TZAttr}} data-tz="{{.}}" data-tz-label="{{$.TZLabel}}"{{end}}><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="icon" type="image/svg+xml" href="{{static}}brand/logo-light.svg" media="(prefers-color-scheme: light)">
 <link rel="icon" type="image/svg+xml" href="{{static}}brand/logo-dark.svg" media="(prefers-color-scheme: dark)">
 <title>{{or .Title "登录"}} · OcservPilot</title><link rel="stylesheet" href="{{static}}admin.css">
@@ -27,6 +27,7 @@
 </button>{{end}}
 {{define "login"}}{{template "head" .}}
 <link id="daylight" rel="stylesheet" href="{{static}}login-light.css" media="(prefers-color-scheme: light), (scripting: enabled)">
+<script src="{{static}}tz.js"></script>
 <script src="{{static}}theme.js"></script>
 <script defer src="{{static}}login.js"></script>
 <body class="login"><div class="login-earth" aria-hidden="true"><div class="login-globe"></div></div>
@@ -44,6 +45,7 @@
 
 {{define "administrator"}}<a class="account-link" href="/password{{if and .ReturnTo (ne .ReturnTo "/")}}?returnTo={{.ReturnTo}}{{end}}" title="修改密码" aria-label="管理员，修改密码"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21q0-7 8-7t8 7"/></svg><span>管理员</span></a>{{end}}
 {{define "layout"}}{{template "head" .}}
+<script src="{{static}}tz.js"></script>
 <script src="{{static}}sidebar.js"></script>
 <script src="{{static}}theme.js"></script>
 {{if or (eq .Path "/") .Group}}<script defer src="{{static}}chart.umd.min.js"></script>{{end}}
@@ -87,7 +89,7 @@
 </main>
 {{else}}
 <main><div class="row title"><h1>{{.Title}}</h1>
-<div class="sync"><small id="time" data-now="{{.Now.Unix}}"><span>{{if not .History}}自动刷新（10s）· {{end}}更新于 </span>{{.Now.Format "15:04:05"}} UTC</small>
+<div class="sync"><small id="time" data-now="{{.Now.Unix}}" title="当前时区：{{.TZName}}"><span>{{if not .History}}自动刷新（10s）· {{end}}更新于 </span>{{.NowClock}}</small>
 {{if not .History}}<button class="secondary" id="refresh"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 10a9 9 0 1 0-1 7 M21 4v6h-6"/></svg><span>刷新</span></button>{{end}}
 {{if eq .Path "/nodes"}}<button id="add-node" aria-haspopup="dialog">添加节点</button>{{end}}</div></div>
 <p role="alert" id="error">{{.Error}}</p>
@@ -142,7 +144,7 @@
 {{$nodeIssue := .NodeIssues}}
 <div class="notice" data-refresh="notice">{{if or $nodeIssue (ne .ValidRates .Connections)}}<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 1 21h22ZM12 10v4m0 3v.5"/></svg><span>{{if $nodeIssue}}部分节点离线或数据不完整（<b>{{$nodeIssue}} 个</b>）。{{end}}{{if ne .ValidRates .Connections}}已获取 {{.ValidRates}} / {{.Connections}} 条连接的实时速率。{{end}}</span><a href="/nodes">查看节点</a>{{end}}</div>
 <section class="totals" data-refresh="totals"><div><h2>今日流量</h2>{{template "total" .Today}}</div><div><h2>本月流量</h2>{{template "total" .Month}}</div></section>
-<section class="summary"><div class="row"><h2>流量趋势 <small>过去 24 小时（UTC）<span> · 空白处无数据</span></small></h2>{{template "legend"}}</div>
+<section class="summary"><div class="row"><h2>流量趋势 <small title="{{.TZName}}">过去 24 小时（{{.TZLabel}}）<span> · 空白处无数据</span></small></h2>{{template "legend"}}</div>
 <div class="plot"><canvas data-values="{{.TrendJSON}}" aria-label="逐小时上传与下载"></canvas></div>
 </section>
 {{end}}
@@ -166,7 +168,7 @@
 {{if and .Clock .Clock.Warning}}<span class="tag partial">时钟偏差过高</span>{{end}}
 {{if .Pending}}<span class="tag partial">数据库待确认 {{len .Pending}}</span>{{end}}</div></td>
 <td class="node-value"><small>活跃连接</small>{{if .Fresh}}<a id="count-{{.ID}}" href="/online?node={{.ID}}" aria-label="{{nodeLabel .Name .ID}} 的活跃连接：{{len .Online}}">{{len .Online}}</a>{{else}}—{{end}}</td>
-<td class="node-heartbeat"><small>最后心跳</small>{{with .Last}}<time title="{{stamp .}} UTC">{{relative $.Now .}}</time>{{else}}—{{end}}</td>
+<td class="node-heartbeat"><small>最后心跳</small>{{with .Last}}<time title="{{$.StampTZ .}}">{{$.Relative .}}</time>{{else}}—{{end}}</td>
 <td class="node-version"><small>Agent 版本</small><code>{{or .Version "—"}}</code></td>
 <td class="node-actions"><button class="plain menu" id="trigger-{{.ID}}" popovertarget="actions-{{.ID}}" aria-label="{{nodeLabel .Name .ID}} 的节点操作">•••</button>
 <form popover id="actions-{{.ID}}" class="action" method="post" data-node-name="{{nodeLabel .Name .ID}}">{{template "csrf" $.CSRF}}<input type="hidden" name="id" value="{{.ID}}">
@@ -177,7 +179,7 @@
 <div class="node-heading"><h2 id="title-{{.ID}}">{{.Name}} <small>#{{.ID}}</small></h2><button id="close-{{.ID}}" class="plain node-close" aria-label="收起节点详情">×</button></div>
 {{template "state" .}}
 <div class="node-facts"><span>节点 ID <code>{{.ID}}</code></span><span>Agent 版本 <code>{{or .Version "—"}}</code></span>
-<span>最后心跳 {{with .Last}}<time>{{stamp .}} UTC</time>{{else}}<code>—</code>{{end}}</span>
+<span>最后心跳 {{with .Last}}<time>{{$.StampTZ .}}</time>{{else}}<code>—</code>{{end}}</span>
 <span>时钟偏差 {{with .Clock}}<code {{if .Warning}}class="warn"{{end}}>{{printf "%+.2f s" .Offset}}</code>{{else}}<code>—</code>{{end}}</span></div>
 <div class="node-db">当前数据库 ID <code>{{or .Epoch "等待首次连接"}}</code></div>
 <div class="node-notes">
@@ -204,7 +206,7 @@
 
 {{define "online"}}
 <section><div class="row"><h2>活跃连接 <small id="count"></small></h2><small data-refresh="online-total">{{.Connections}} 条连接 · {{.Users}} 位用户</small></div>
-<div class="snapshots" data-refresh="snapshots">{{range .Nodes}}{{if or (not .Fresh) .Partial}}<span class="snapshot" data-node="{{.ID}}">{{nodeLabel .Name .ID}} {{template "state" .}} {{if not .OnlineAt.IsZero}}{{stamp .OnlineAt.Unix}} UTC{{end}}</span>{{end}}{{else}}<a href="/nodes">添加节点 →</a>{{end}}</div>
+<div class="snapshots" data-refresh="snapshots">{{range .Nodes}}{{if or (not .Fresh) .Partial}}<span class="snapshot" data-node="{{.ID}}">{{nodeLabel .Name .ID}} {{template "state" .}} {{if not .OnlineAt.IsZero}}{{$.StampTZ .OnlineAt.Unix}}{{end}}</span>{{end}}{{else}}<a href="/nodes">添加节点 →</a>{{end}}</div>
 <div class="scroll"><table id="connections"><thead><tr>
 <th><button class="sort">用户名</button></th><th><button class="sort">客户端 IP</button></th><th><button class="sort">VPN IP</button></th><th><button class="sort">时长</button></th><th><button class="sort">已上传</button></th><th><button class="sort">已下载</button></th><th><button class="sort">上传速率</button></th><th><button class="sort">下载速率</button></th><th><button class="sort">节点</button></th><th>操作</th></tr></thead><tbody data-refresh="connections">
 {{range .Nodes}}{{$node:=.}}{{range .Online}}
@@ -213,7 +215,7 @@
 <td {{if $node.Fresh}}data-value="{{elapsed $node.NodeTime .ConnectedAt}}"{{end}}>{{if $node.Fresh}}{{duration $node.NodeTime .ConnectedAt}}{{else}}—{{end}}</td>
 {{if and $node.Fresh .CountedUp}}<td class="up" title="{{.CountedUp}} B">{{size .CountedUp}}</td><td class="down" title="{{.CountedDown}} B">{{size .CountedDown}}</td>{{else}}<td>—</td><td>—</td>{{end}}
 {{if and $node.Fresh .RateValid}}<td data-value="{{.UpRate}}" class="up">{{rate .UpRate}}/s</td><td data-value="{{.DownRate}}" class="down">{{rate .DownRate}}/s</td>{{else}}<td>—</td><td>—</td>{{end}}
-<td title="{{stamp $node.OnlineAt.Unix}} UTC">{{nodeLabel $node.Name $node.ID}}{{if or (not $node.Fresh) $node.Partial}}<br>{{template "state" $node}}{{end}}</td>
+<td title="{{$.StampTZ $node.OnlineAt.Unix}}">{{nodeLabel $node.Name $node.ID}}{{if or (not $node.Fresh) $node.Partial}}<br>{{template "state" $node}}{{end}}</td>
 <td>{{if $node.Fresh}}<button class="plain menu" id="trigger-{{$node.ID}}-{{.SessionID}}" popovertarget="actions-{{$node.ID}}-{{.SessionID}}" aria-label="连接操作">•••</button><form action="/operations" popover id="actions-{{$node.ID}}-{{.SessionID}}" method="post" data-node-name="{{nodeLabel $node.Name $node.ID}}">{{template "csrf" $.CSRF}}{{template "target" $node}}
 <input type="hidden" name="session" value="{{.SessionID}}"><input type="hidden" name="group" value="{{$node.GroupKey .Username}}">
 <button class="plain warn" name="action" value="disconnect" data-title="断开连接？" data-confirm="断开 {{.Username}} 的连接（PID {{.PID}}）">断开连接</button>
