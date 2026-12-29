@@ -588,3 +588,166 @@ func TestChangePassword(t *testing.T) {
 	}
 	login(next, 303)
 }
+
+func TestTimezoneResolutionAndViews(t *testing.T) {
+	// Reject Local, path traversal, and invalid names; prefer ?tz= over cookie.
+	for _, bad := range []string{"", "Local", "../UTC", "Asia//Shanghai", "Invalid/Zone", strings.Repeat("A", 65)} {
+		if _, ok := loadLocation(bad); ok {
+			t.Fatalf("accepted invalid timezone %q", bad)
+		}
+	}
+	req := httptest.NewRequest("GET", "/?tz=America/New_York", nil)
+	req.AddCookie(&http.Cookie{Name: "__Host-tz", Value: "Asia%2FHong_Kong"})
+	if loc, explicit := resolveLocation(req); !explicit || loc.String() != "America/New_York" {
+		t.Fatalf("expected explicit America/New_York, got %v %t", loc, explicit)
+	}
+	req = httptest.NewRequest("GET", "/", nil)
+	req.AddCookie(&http.Cookie{Name: "__Host-tz", Value: "Asia%2FHong_Kong"})
+	if loc, explicit := resolveLocation(req); explicit || loc.String() != "Asia/Hong_Kong" {
+		t.Fatalf("expected cookie Asia/Hong_Kong, got %v %t", loc, explicit)
+	}
+	req = httptest.NewRequest("GET", "/?tz=Local", nil)
+	req.AddCookie(&http.Cookie{Name: "__Host-tz", Value: "Local"})
+	if loc, explicit := resolveLocation(req); explicit || loc != time.UTC {
+		t.Fatalf("expected UTC fallback for Local, got %v %t", loc, explicit)
+	}
+
+	path := filepath.Join(t.TempDir(), "server.db")
+	db, err := OpenDB(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	_, err = db.Exec(`INSERT INTO nodes(id,name) VALUES(1,'edge');
+ INSERT INTO node_epochs VALUES(1,'e1','current');
+ INSERT INTO traffic_hourly VALUES
+ (1,'e1','A',unixepoch('2026-01-31 15:00'),10,20,1),
+ (1,'e1','A',unixepoch('2026-01-31 16:00'),30,40,1),
+ (1,'e1','A',unixepoch('2026-01-31 18:00'),50,60,1),
+ (1,'e1','A',unixepoch('2026-01-31 19:00'),70,80,1),
+ (1,'e1','A',unixepoch('2026-11-01 05:00'),100,200,1),
+ (1,'e1','A',unixepoch('2026-11-01 06:00'),300,400,1)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Asia/Hong_Kong (UTC+8): at 2026-01-31 16:30 UTC (2026-02-01 00:30 +08),
+	// 15:00 UTC is Jan 31 23:00 +08, while 16:00 UTC is Feb 1 00:00 +08.
+	hk, ok := loadLocation("Asia/Hong_Kong")
+	if !ok {
+		t.Fatal("failed to load Asia/Hong_Kong")
+	}
+	p := page{Now: time.Date(2026, 1, 31, 16, 30, 0, 0, time.UTC), Loc: hk}
+	if err = p.overview(db); err != nil {
+		t.Fatal(err)
+	}
+	if p.Today == nil || p.Month == nil || p.Today.Up != 30 || p.Today.Down != 40 || p.Month.Up != 30 || p.Month.Down != 40 {
+		t.Fatalf("unexpected HK today/month: today=%+v month=%+v", p.Today, p.Month)
+	}
+	p.Path = "/traffic"
+	if err = p.history(db, url.Values{"from": {"2026-01-31T23:00"}, "to": {"2026-02-01T01:00"}, "group": {"month"}}); err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Periods) != 2 || p.Periods[0].Label != "2026-02" || p.Periods[0].Up != 30 || p.Periods[1].Label != "2026-01" || p.Periods[1].Up != 10 {
+		t.Fatalf("unexpected HK month buckets: %+v", p.Periods)
+	}
+
+	// America/New_York DST fall-back on 2026-11-01: two 01:00 hours remain separate and disambiguated.
+	ny, ok := loadLocation("America/New_York")
+	if !ok {
+		t.Fatal("failed to load America/New_York")
+	}
+	dst := page{Path: "/traffic", Now: time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC), Loc: ny}
+	if err = dst.history(db, url.Values{"from": {"2026-11-01T00:00"}, "to": {"2026-11-01T03:00"}, "group": {"hour"}}); err != nil {
+		t.Fatal(err)
+	}
+	if len(dst.Periods) != 2 || dst.Periods[0].Label != "2026-11-01 01:00 UTC-5" || dst.Periods[0].Up != 300 ||
+		dst.Periods[1].Label != "2026-11-01 01:00 UTC-4" || dst.Periods[1].Up != 100 {
+		t.Fatalf("unexpected DST hourly buckets: %+v", dst.Periods)
+	}
+	dstDay := page{Path: "/traffic", Now: time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC), Loc: ny}
+	if err = dstDay.history(db, url.Values{"from": {"2026-11-01T00:00"}, "to": {"2026-11-01T03:00"}, "group": {"day"}}); err != nil {
+		t.Fatal(err)
+	}
+	if len(dstDay.Periods) != 1 || dstDay.Periods[0].Label != "2026-11-01" || dstDay.Periods[0].Up != 400 || dstDay.Periods[0].End-dstDay.Periods[0].Start != 25*3600 {
+		t.Fatalf("unexpected DST day bucket: %+v", dstDay.Periods)
+	}
+
+	// Asia/Kolkata (UTC+5:30): 18:00 UTC is Jan 31 23:30 IST, 19:00 UTC is Feb 1 00:30 IST.
+	ist, ok := loadLocation("Asia/Kolkata")
+	if !ok {
+		t.Fatal("failed to load Asia/Kolkata")
+	}
+	in := page{Now: time.Date(2026, 1, 31, 19, 15, 0, 0, time.UTC), Loc: ist}
+	if err = in.overview(db); err != nil {
+		t.Fatal(err)
+	}
+	if in.Today == nil || in.Today.Up != 70 || in.Today.Down != 80 {
+		t.Fatalf("unexpected IST today: %+v", in.Today)
+	}
+	in.Path = "/traffic"
+	if err = in.history(db, url.Values{"from": {"2026-01-31T23:30"}, "to": {"2026-02-01T01:30"}, "group": {"hour"}}); err != nil {
+		t.Fatal(err)
+	}
+	if len(in.Periods) != 2 || in.Periods[0].Label != "2026-02-01 00:30" || in.Periods[1].Label != "2026-01-31 23:30" {
+		t.Fatalf("unexpected IST hour buckets: %+v", in.Periods)
+	}
+
+	// End-to-end HTTP rendering with cookie and explicit ?tz=.
+	n := NewNodes(db)
+	n.read, err = storage.OpenReader(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer n.read.Close()
+	if err = setPassword(db, []byte("pw")); err != nil {
+		t.Fatal(err)
+	}
+	loginGet := httptest.NewRecorder()
+	n.ServeHTTP(loginGet, httptest.NewRequest("GET", "/login", nil))
+	if strings.Contains(loginGet.Body.String(), "data-tz=") || !strings.Contains(loginGet.Body.String(), `src="`+staticBase+`tz.js"`) {
+		t.Fatal("login page must load tz.js without data-tz")
+	}
+	nonce := loginGet.Result().Cookies()[0]
+	loginPost := httptest.NewRequest("POST", "/login", strings.NewReader(url.Values{"csrf": {nonce.Value}, "password": {"pw"}}.Encode()))
+	loginPost.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	loginPost.AddCookie(nonce)
+	loginResp := httptest.NewRecorder()
+	n.ServeHTTP(loginResp, loginPost)
+	session := loginResp.Result().Cookies()[1]
+
+	get := func(target string, tzCookie string) string {
+		t.Helper()
+		r := httptest.NewRequest("GET", target, nil)
+		r.AddCookie(session)
+		if tzCookie != "" {
+			r.AddCookie(&http.Cookie{Name: "__Host-tz", Value: tzCookie})
+		}
+		w := httptest.NewRecorder()
+		n.ServeHTTP(w, r)
+		if w.Code != 200 {
+			t.Fatalf("%s: status %d", target, w.Code)
+		}
+		return w.Body.String()
+	}
+	overviewBody := get("/", "Asia%2FHong_Kong")
+	if !strings.Contains(overviewBody, `data-tz="Asia/Hong_Kong"`) || !strings.Contains(overviewBody, "过去 24 小时（UTC&#43;8）") {
+		t.Fatalf("overview did not render Asia/Hong_Kong: %.500s", overviewBody)
+	}
+	trafficBody := get("/traffic?from=2026-01-31T23:00&to=2026-02-01T01:00&group=hour&tz=Asia/Hong_Kong", "UTC")
+	if !strings.Contains(trafficBody, `data-tz="Asia/Hong_Kong"`) || !strings.Contains(trafficBody, `name="tz" value="Asia/Hong_Kong"`) || !strings.Contains(trafficBody, "2026-02-01 00:00") {
+		t.Fatal("traffic page did not honor explicit tz")
+	}
+	auditsBody := get("/audits", "Asia%2FHong_Kong")
+	if !strings.Contains(auditsBody, `data-tz="Asia/Hong_Kong"`) || !strings.Contains(auditsBody, "开始 / 结束（UTC&#43;8）") {
+		t.Fatal("audits page did not render Asia/Hong_Kong")
+	}
+	opsBody := get("/operations", "Asia%2FHong_Kong")
+	if !strings.Contains(opsBody, `data-tz="Asia/Hong_Kong"`) || !strings.Contains(opsBody, "创建时间（UTC&#43;8）") {
+		t.Fatal("operations page did not render Asia/Hong_Kong")
+	}
+	fallbackBody := get("/", "Local")
+	if !strings.Contains(fallbackBody, `data-tz="UTC"`) || !strings.Contains(fallbackBody, "过去 24 小时（UTC）") {
+		t.Fatal("Local timezone did not fall back to UTC")
+	}
+}
