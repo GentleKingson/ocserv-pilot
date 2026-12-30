@@ -622,11 +622,13 @@ if (token) {
   });
 }
 
-function showToken(text, action) {
+function showToken(text, action, latestVersion) {
   const [details, command] = token.querySelectorAll("pre");
   details.textContent = text;
   const match = /^node_id: ([1-9]\d*)\ntoken: ([\w-]{43})$/.exec(text);
-  const version = token.dataset.version;
+  const version = latestVersion || token.dataset.version;
+  token.querySelector("strong").textContent = action === "create" && !latestVersion
+    ? "Agent 命令（查询失败，使用中心版本）" : "Agent 命令";
   const origin = location.origin;
   // 参数通过标准输入交给 Bash，避免 sudo 记录 Token。
   if (match && /^\d+\.\d+\.\d+(-rc\.[1-9]\d*)?$/.test(version) && /^https:\/\/[a-zA-Z0-9.\-:\[\]_]+$/.test(origin)) {
@@ -706,7 +708,7 @@ document.addEventListener("submit", async event => {
     if (button.value === "rename") {
       feedback(`已重命名节点 #${data.get("id")}`);
     } else if (text) {
-      showToken(text, button.value);
+      showToken(text, button.value, res.headers.get("X-Agent-Version"));
     } else {
       feedback(button.value === "revoke" ? `已吊销 ${node} 的 Token` : `已为 ${node} 确认新数据库 ID`);
     }
