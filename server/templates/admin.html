@@ -175,10 +175,15 @@
 <td class="node-name"><button class="plain expand node-toggle" id="node-{{.ID}}" aria-controls="epoch-{{.ID}}" aria-expanded="false"><span>{{.Name}} <small>#{{.ID}}</small></span></button></td>
 <td class="node-state"><div class="node-status">{{template "state" .}}
 {{if and .Clock .Clock.Warning}}<span class="tag partial">时钟偏差过高</span>{{end}}
-{{if .Pending}}<span class="tag partial">数据库待确认 {{len .Pending}}</span>{{end}}</div></td>
+{{if .Pending}}<span class="tag partial">数据库待确认 {{len .Pending}}</span>{{end}}
+{{if .UpgradeStatus}}{{if .CanUpgrade}}<a href="/operations">{{.UpgradeStatus}}</a>{{else}}<small>{{.UpgradeStatus}}</small>{{end}}{{end}}</div></td>
 <td class="node-value"><small>活跃连接</small>{{if .Fresh}}<a id="count-{{.ID}}" href="/online?node={{.ID}}" aria-label="{{nodeLabel .Name .ID}} 的活跃连接：{{len .Online}}">{{len .Online}}</a>{{else}}—{{end}}</td>
 <td class="node-heartbeat"><small>最后心跳</small>{{with .Last}}<time title="{{$.StampTZ .}}">{{$.Relative .}}</time>{{else}}—{{end}}</td>
-<td class="node-version"><small>Agent 版本</small><code>{{or .Version "—"}}</code></td>
+<td class="node-version"><small>Agent 版本</small><div class="agent-version"><code>{{or .Version "—"}}</code>
+{{if .UpgradeTarget}}<form action="/operations" method="post" data-node-name="{{nodeLabel .Name .ID}}">{{template "csrf" $.CSRF}}{{template "target" .}}
+<input type="hidden" name="version" value="{{.UpgradeTarget}}">
+<button id="upgrade-{{.ID}}" class="node-upgrade" name="action" value="upgrade" aria-haspopup="dialog" aria-label="{{nodeLabel .Name .ID}} 的 Agent 升级至 v{{.UpgradeTarget}}" data-title="升级 Agent" data-confirm="{{.Version}} → v{{.UpgradeTarget}}">
+<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14"/><path d="m18 13-6-6-6 6"/><path d="M12 7v14"/></svg>升级</button></form>{{end}}</div></td>
 <td class="node-actions"><button class="plain menu" id="trigger-{{.ID}}" popovertarget="actions-{{.ID}}" aria-label="{{nodeLabel .Name .ID}} 的节点操作">•••</button>
 <form popover id="actions-{{.ID}}" class="action" method="post" data-node-name="{{nodeLabel .Name .ID}}">{{template "csrf" $.CSRF}}<input type="hidden" name="id" value="{{.ID}}">
 <button class="plain" type="button" data-rename="{{.Name}}" aria-haspopup="dialog">重命名节点</button>
@@ -187,7 +192,7 @@
 <tr class="node-slot"><td colspan="6"><section class="epoch-detail" id="epoch-{{.ID}}" hidden aria-labelledby="title-{{.ID}}">
 <div class="node-heading"><h2 id="title-{{.ID}}">{{.Name}} <small>#{{.ID}}</small></h2><button id="close-{{.ID}}" class="plain node-close" aria-label="收起节点详情">×</button></div>
 {{template "state" .}}
-<div class="node-facts"><span>节点 ID <code>{{.ID}}</code></span><span>Agent 版本 <code>{{or .Version "—"}}</code></span>
+<div class="node-facts"><span>节点 ID <code>{{.ID}}</code></span><div class="agent-fact">Agent 版本 <div class="agent-version"><code>{{or .Version "—"}}</code></div></div>
 <span>最后心跳 {{with .Last}}<time>{{$.StampTZ .}}</time>{{else}}<code>—</code>{{end}}</span>
 <span>时钟偏差 {{with .Clock}}<code {{if .Warning}}class="warn"{{end}}>{{printf "%+.2f s" .Offset}}</code>{{else}}<code>—</code>{{end}}</span></div>
 <div class="node-db">当前数据库 ID <code>{{or .Epoch "等待首次连接"}}</code></div>

@@ -429,8 +429,12 @@ function expand(button, open) {
     const current = root.querySelector('.node-toggle[aria-expanded="true"]');
     if (open && current && current !== button) expand(current, false);
     // 同一份详情及确认表单在桌面放到右栏，窄屏放回节点下方。
-    const target = open && splitNodes.matches ? button.closest(".node-board") : button.closest("tr").nextElementSibling.cells[0];
+    const split = open && splitNodes.matches;
+    const row = button.closest("tr");
+    const target = split ? button.closest(".node-board") : row.nextElementSibling.cells[0];
     if (detail.parentElement !== target) target.append(detail);
+    const upgrade = (split ? row : detail).querySelector(".agent-version form");
+    if (upgrade) (split ? detail : row).querySelector(".agent-version").append(upgrade);
   }
   button.setAttribute("aria-expanded", String(open));
   detail.hidden = !open;
@@ -643,11 +647,20 @@ async function confirmAction(button, message) {
   const dialog = $("#confirm");
   dialog.querySelector("h2").textContent = button.dataset.title;
   const confirm = dialog.querySelector("[value=ok]");
-  confirm.textContent = button.textContent;
-  confirm.classList.toggle("destructive", !["reload", "unban"].includes(button.value));
+  const upgrade = button.value === "upgrade";
+  confirm.textContent = upgrade ? "确认升级" : button.textContent;
+  confirm.classList.toggle("destructive", !upgrade && !["reload", "unban"].includes(button.value));
   const target = document.createElement("strong");
   target.textContent = button.form.dataset.nodeName;
-  dialog.querySelector("p").replaceChildren("节点 ", target, " · ", message);
+  const impact = dialog.querySelector("p");
+  impact.replaceChildren("节点 ", target, " · ", message);
+  if (upgrade) {
+    const note = document.createElement("span");
+    note.className = "upgrade-note";
+    note.append("Agent 重启期间暂停采集，ocserv 照常运行。", document.createElement("br"),
+      "60 秒内未开始升级，命令自动失效。");
+    impact.append(note);
+  }
   dialog.returnValue = "";
   dialog.showModal();
   await new Promise(resolve => dialog.addEventListener("close", resolve, {once:true}));
@@ -676,9 +689,10 @@ document.addEventListener("submit", async event => {
   refreshing = null;
   try {
     if (operations && !button.dataset.confirm) return;
-    const warning = operations
+    const warning = operations && button.value !== "upgrade"
       ? `将${button.dataset.confirm}。命令 60 秒内有效，提交后可在操作记录中查看结果。`
       : {
+        upgrade: button.dataset.confirm,
         rotate: `将生成新 Token，旧 Token 会立即失效。`,
         revoke: `将立即失去上报权限，需轮换 Token 才能恢复。`,
         confirm: `将绑定到新数据库 ID ${data.get("epoch")}。中心保留历史数据，停止接收旧数据库的上报。`,
