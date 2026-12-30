@@ -3,6 +3,13 @@ const systemDark = matchMedia("(prefers-color-scheme: dark)");
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 const themeKey = "ocpilot.login.theme";
 
+if (daylight) {
+  const connection = navigator.connection;
+  if (connection?.saveData || ["slow-2g", "2g", "3g"].includes(connection?.effectiveType)) {
+    document.documentElement.classList.add("lite-globe");
+  }
+}
+
 function readMode() {
   try {
     const saved = localStorage.getItem(themeKey);
@@ -51,6 +58,8 @@ function applyTheme() {
   if (daylight && daylight.media !== media) daylight.media = media;
   const color = dark ? "dark" : "light";
   if (targetTheme === color) return;
+  // 首次切换后才保留两张底图，以便昼夜交叉淡化。
+  if (daylight && targetTheme) document.documentElement.classList.add("both-globes");
   targetTheme = color;
 
   // 控制台使用整帧交叉淡化，避免背景与分隔线、图表网格线过渡错拍；登录页保留原有昼夜动画。

@@ -1,94 +1,9 @@
-:root {
-  --base: #f1f5fa;
-  --paper: #fff;
-  --rail: #f8fafd;
-  --surface: #fff;
-  --border: #d6e0ec;
-  --control: #a4b5cb;
-  --selected: #e0edff;
-  --hover: #eef4fc;
-  --ink: #152a43;
-  --muted: #526780;
-  --link: #1b5db3;
-  --primary-hover: #134b95;
-  --on-primary: #fff;
-  --focus: #2367bd;
-  --chart-up: #7049ce;
-  --chart-down: #2065be;
-  --fresh: #086b42;
-  --fresh-bg: #e4f6ed;
-  --partial: #715500;
-  --partial-bg: #fff7d8;
-  --partial-line: #e8d69b;
-  --waiting: #37527a;
-  --waiting-bg: #edf3fc;
-  --danger: #a61c12;
-  --danger-bg: #ffeceb;
-  --danger-line: #facac6;
-  --on-confirm: #fff;
-  --confirm: #b32424;
-  --confirm-hover: #931919;
-  --line: 1px solid var(--border);
-  --radius: 6px;
-  --sidebar: 216px;
-  --gutter: clamp(24px, 2.5vw, 52px);
-  --gap: 16px;
-}
-:root[data-theme=dark] {
-  color-scheme: dark;
-  --base: #0b1422;
-  --paper: #121f31;
-  --rail: #0f1a2b;
-  --surface: #192a40;
-  --border: #293b51;
-  --control: #526984;
-  --selected: #1c385a;
-  --hover: #1b3049;
-  --ink: #e2ecfa;
-  --muted: #a1b4ce;
-  --link: #88bcff;
-  --primary-hover: #a8cfff;
-  --on-primary: #0b1422;
-  --focus: #88bcff;
-  --chart-up: #bd98ff;
-  --chart-down: #65b3ff;
-  --fresh: #80dbaf;
-  --fresh-bg: #17372e;
-  --partial: #ffda86;
-  --partial-bg: #392e19;
-  --partial-line: #695328;
-  --waiting: #a3caff;
-  --waiting-bg: #203958;
-  --danger: #ffa49d;
-  --danger-bg: #482629;
-  --danger-line: #803e44;
-}
-* { box-sizing: border-box }
-body {
-  margin: 0 0 0 var(--sidebar);
-  background: var(--base);
-  color: var(--ink);
-  font: 14px/20px system-ui, "Noto Sans CJK SC", sans-serif;
-  font-variant-numeric: tabular-nums;
-}
-h1,h2,p { margin: 0 }
-h1 { font-size: 24px; line-height: 32px; font-weight: 600 }
 h2 { font-size: 16px; font-weight: 600; overflow-wrap: anywhere }
 small { color: var(--muted); font-size: 13px; font-weight: 400 }
 h2 small { margin-left: 10px }
 a,.plain { color: var(--link); text-decoration: none; text-underline-offset: 3px; cursor: pointer }
 td a { text-decoration: underline; text-decoration-color: var(--control); text-underline-offset: 3px }
 a:hover,.plain:hover { text-decoration: underline }
-.icon {
-  width: 16px;
-  height: 16px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.7;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  flex: none;
-}
 .brand { display: flex; align-items: center; width: fit-content }
 .brand img { max-width: 100%; height: auto }
 :root:not([data-theme=dark]) .brand img:last-child,
@@ -102,13 +17,15 @@ aside {
   overflow: hidden auto;
   z-index: 3;
 }
-strong,nav a,header,header span,header form,.row,.sync,button,.notice,.metrics span,.legend,footer {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
 strong { font-size: 18px; font-weight: 600 }
 aside .brand { width: 100%; height: 60px; padding: 0 20px; border-bottom: var(--line) }
+.build-version {
+  display: block;
+  margin: auto 22px 16px;
+  color: var(--muted);
+  font: 12px/18px ui-monospace, "Liberation Mono", monospace;
+  overflow-wrap: anywhere;
+}
 nav { padding: 0 12px }
 nav small {
   display: flex;
@@ -144,6 +61,9 @@ nav [aria-current] { color: var(--link); box-shadow: inset 3px 0 var(--link); ba
 .sidebar-toggle[hidden],.sidebar-toggle[aria-expanded=true] .expand-rail,
 .sidebar-toggle[aria-expanded=false] .collapse { display: none }
 @media (width > 760px) {
+  aside { display: flex; flex-direction: column }
+  aside > * { flex: none }
+  .compact .build-version { display: none }
   /* 图标始终可见，只让字标中图标右侧的文字淡入淡出。 */
   .console .brand { overflow: hidden }
   .console .brand::before {
@@ -209,35 +129,13 @@ main { padding: 24px var(--gutter) 24px }
 main,#live { display: grid; grid-template-columns: minmax(0,1fr); gap: var(--gap) }
 .title { margin-bottom: 4px }
 .sync { gap: 16px }
-section,dialog,input,select,button {
-  border: var(--line);
-  border-radius: var(--radius);
-  background: var(--paper);
-  min-width: 0;
-}
 section,dialog { border-radius: 10px; box-shadow: 0 1px 2px #00000008 }
 section > .row,section > h2 { padding: 12px 20px }
-button,input,select { font: inherit; color: inherit; border-color: var(--control); height: 32px; padding: 0 10px }
-button {
-  padding: 0 16px;
-  justify-content: center;
-  font-weight: 500;
-  cursor: pointer;
-  background: var(--link);
-  border-color: transparent;
-  color: var(--on-primary);
-  white-space: nowrap;
-}
-button:hover { background: var(--primary-hover) }
-button:disabled { cursor: progress; opacity: .6 }
 .secondary,.ranges button { background: var(--paper); border-color: var(--control); color: var(--ink); padding: 0 12px }
 .secondary:hover,.ranges button:hover,.ranges .current { background: var(--selected); border-color: var(--link) }
 .plain,.sort { border: none; height: auto; padding: 0 }
 .plain,.sort,.plain:hover,.sort:hover { background: none }
-:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px }
 .filters { display: flex; align-items: end; flex-wrap: wrap; gap: 12px; padding: 0 0 6px }
-label { display: grid; gap: 6px; font-weight: 500; font-size: 13px; min-width: 0 }
-input:hover,select:hover { border-color: var(--link) }
 .filters label { flex: 1 1 110px }
 .filters label:has([name=node]) { flex-basis: 136px }
 @media (forced-colors: none) {
@@ -282,7 +180,6 @@ input:hover,select:hover { border-color: var(--link) }
 .filters label:has([type=datetime-local]) { flex-basis: 200px }
 .filters label:has([name=group]) { flex: 0 0 82px }
 .filters a { padding: 6px 4px }
-input,select { font-size: 14px; font-weight: 400; width: 100% }
 .ranges { display: flex }
 .ranges button { border-radius: 0; margin-left: -1px }
 .ranges button:first-child { border-radius: var(--radius) 0 0 var(--radius) }
@@ -530,180 +427,6 @@ dialog::backdrop { background: #0006 }
 dialog h2 { font-size: 18px; margin-bottom: 12px }
 dialog p { overflow-wrap: anywhere }
 footer,dialog form[method=dialog]:not(:has(footer)) { margin-top: 22px; display: flex; justify-content: end }
-pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px; background: var(--rail); border-radius: var(--radius) }
-.login {
-  --daylight: 0;
-  --sky: #020d1f;
-  --ocean: #051122;
-  --glow: #103358;
-  --ink: #f6f8fc;
-  --muted: #aebbc9;
-  --control: #526073;
-  --focus: #ffc784;
-  --rail: #ffffff0a;
-  color-scheme: dark;
-  position: relative;
-  margin: 0;
-  min-height: 100dvh;
-  display: grid;
-  grid-template-columns: 54% minmax(0,1fr);
-  background: radial-gradient(ellipse 39% 37% at 46% 30%, var(--glow), transparent 86%), linear-gradient(var(--sky), var(--ocean));
-}
-.login::before,.login-globe::before,.login-globe::after,.login-logo::before,.login-logo::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  opacity: var(--daylight);
-  pointer-events: none;
-}
-.login::before { background: linear-gradient(105deg, #709cca 20%, #c3dcf0 49%, #f5f9fd 67%, #fff) }
-.login-earth {
-  --horizon: 57%;
-  position: relative;
-  margin-right: -15%;
-  mask-image: linear-gradient(to right, black 55%, #000e 65%, #0008 77%, #0002 91%, transparent);
-  container-type: size;
-  overflow: hidden;
-}
-/* 两张底图和线路共用转轴，切换时只淡入淡出日景，不重启旋转。 */
-.login-globe {
-  position: relative;
-  height: 100%;
-  background: url(network.webp) center var(--horizon) / cover;
-}
-.login-globe::before {
-  background-image: url(daylight-routes.svg), url(daylight.webp);
-  background-position: center var(--horizon);
-  background-size: cover;
-}
-/* 桌面地球含旋转余量，宽约 70vw；窄屏横幅沿用小图。 */
-@media (min-width: 1200px), (min-width: 761px) and (min-resolution: 1.25dppx) {
-  .login-globe { background-image: url(network-hd.webp) }
-}
-@media (min-width: 1760px), (min-width: 761px) and (min-resolution: 1.25dppx) {
-  .login-globe::before { background-image: url(daylight-routes.svg), url(daylight-hd.webp) }
-}
-@media (prefers-reduced-motion: no-preference) {
-  .login-globe {
-    height: auto;
-    left: 50%;
-    top: var(--horizon);
-    translate: -50% calc(-1 * var(--horizon));
-    width: max(112%, calc(112cqh * 820 / 1024));
-    aspect-ratio: 820 / 1024;
-    background-position: center;
-    transform-origin: 84% 146%;
-    animation: earth-turn 11s ease-in-out -5.5s infinite alternate;
-  }
-  .login-globe::after {
-    background: url(routes.svg) center / cover;
-    color-scheme: dark;
-    opacity: calc(1 - .35 * var(--daylight));
-    transition: opacity 1150ms ease-in-out;
-  }
-  :root { --theme-fade: 640ms cubic-bezier(.85,0,.15,1) }
-  .login::before { transition: opacity 1000ms cubic-bezier(.28,0,.25,1) }
-  .login-globe::before { transition: opacity 1000ms ease-in-out }
-  .login-logo::before,.login-logo::after { transition: opacity 650ms ease-in-out }
-  .login,.login h1,.login [role=alert],.login .login-field input,.login .login-field input::placeholder,
-  .login .login-field button,.login [type=submit],.theme-switch,.theme-switch::before {
-    transition: color var(--theme-fade), background-color var(--theme-fade), border-color var(--theme-fade), outline-color var(--theme-fade), box-shadow var(--theme-fade);
-  }
-  @keyframes earth-turn {
-    from { transform: rotate(-1.6deg) }
-    to { transform: rotate(1.6deg) }
-  }
-}
-.login section {
-  position: relative;
-  place-self: center;
-  width: min(352px, 82%);
-  padding-block: 36px;
-  text-align: center;
-  background: transparent;
-  border: 0;
-  box-shadow: none;
-}
-.login-logo { position: relative; width: 68px; height: 68px; margin: auto }
-.login-logo::before { background: url(brand/logo-dark.svg) center / contain no-repeat; opacity: calc(1 - var(--daylight)) }
-.login-logo::after { background: url(brand/logo-light.svg) center / contain no-repeat }
-.theme-switch {
-  --segment: 46px;
-  --tray: #fff1;
-  --face: #36465a;
-  --accent: #ffdfa9;
-  --rim: #ffffff17;
-  --lift: inset 0 1px #ffffff21, 0 2px 5px #0003;
-  display: flex;
-  width: fit-content;
-  position: relative;
-  isolation: isolate;
-  margin: 20px auto 0;
-  color: var(--muted);
-}
-.theme-switch[hidden] { display: none }
-.theme-switch::before,.theme-switch::after {
-  content: "";
-  position: absolute;
-  z-index: -1;
-}
-.theme-switch::before {
-  inset: 4px 0;
-  border-radius: 13px;
-  background: var(--tray);
-  box-shadow: inset 0 0 0 .5px var(--rim);
-}
-.theme-switch::after {
-  inset: 7px auto 7px 3px;
-  width: calc(var(--segment) - 6px);
-  border-radius: 10px;
-  background: var(--face);
-  box-shadow: var(--lift);
-}
-.theme-switch:has([value=dark]:checked)::after { transform: translateX(var(--segment)) }
-.theme-switch:has([value=auto]:checked)::after { transform: translateX(calc(2 * var(--segment))) }
-.theme-switch label { position: relative; place-items: center; width: var(--segment); height: 44px; border-radius: 13px }
-.theme-switch input { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; margin: 0; opacity: 0; cursor: pointer }
-.theme-switch .icon { width: 18px; height: 18px; stroke-width: 1.8; pointer-events: none }
-.theme-switch label:hover { color: var(--ink) }
-.theme-switch label:has(:focus-visible) { outline: 2px solid var(--focus); outline-offset: 1px }
-.theme-switch :checked + .icon { color: var(--accent); stroke-width: 2.2 }
-.theme-switch label:active .icon { transform: scale(.93) }
-.theme-switch:active::after { box-shadow: inset 0 0 0 24px var(--rim) }
-@media (prefers-reduced-motion: no-preference) {
-  .theme-switch::after { transition: transform var(--slide-duration, 220ms) cubic-bezier(.22,.84,.24,1), background-color var(--theme-fade), box-shadow var(--theme-fade) }
-  .theme-switch.skip-middle::after { --slide-duration: 0ms }
-  .theme-switch .icon { transition: transform 130ms ease-out, color 160ms }
-}
-.login-name { margin-top: 8px; font-size: 30px; line-height: 1.25; font-weight: 650 }
-.login-name span { font-weight: 350 }
-.login h1 { font-size: 16px; line-height: 1.3; font-weight: 400; color: var(--muted); margin: 12px 0 32px }
-.login form { display: grid; gap: 16px }
-.login-field { position: relative }
-.login-field input,.login [type=submit] { width: 100%; height: 48px; font-size: 16px }
-.login-field input { padding: 0 48px 0 14px; background: var(--rail); caret-color: var(--focus) }
-.login-field input::placeholder { color: var(--muted); font-size: 14px }
-.login-field button { position: absolute; right: 2px; top: 2px; width: 44px; height: 44px; padding: 0; background: none; color: var(--muted) }
-.login-field button:hover { color: var(--ink) }
-.login-field .icon { width: 19px; height: 19px }
-.login-field [hidden],.login-field [aria-pressed=false] svg:last-child,.login-field [aria-pressed=true] svg:first-child { display: none }
-.login [role=alert] { border: 0; background: none; padding: 0; color: #ffb1a6 }
-.login [type=submit] { background: #ffe6c0; color: var(--ocean) }
-.login [type=submit]:hover { background: var(--focus) }
-@media (max-width: 760px) {
-  .login {
-    grid-template-columns: minmax(0,1fr);
-    grid-template-rows: min(32dvh, 260px) 1fr;
-    background: radial-gradient(ellipse 95% 32% at 52% 19%, var(--glow), transparent), var(--ocean);
-  }
-  .login::before { background: linear-gradient(#c3def6, #f5f9fd 46%, #fff) }
-  .login-earth {
-    --horizon: 64%;
-    margin: 0 0 -48px;
-    mask-image: linear-gradient(black 42%, #000e 55%, #0006 74%, #0001 92%, transparent);
-  }
-  .login section { align-self: start; width: min(352px, 86%); padding-top: 26px }
-}
 form:popover-open {
   display: grid;
   width: max-content;
@@ -1052,7 +775,7 @@ progress::-moz-progress-bar { background: var(--link) }
     font-size: 15px;
   }
   .drawer form {
-    margin: auto 12px 0;
+    margin: 0 12px;
     padding: 12px 0 max(12px, env(safe-area-inset-bottom));
     border-top: var(--line);
   }

@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"regexp"
+	"runtime/debug"
 	"strings"
 	"testing"
 	"time"
@@ -117,6 +118,24 @@ func TestLoginDuringPasswordReset(t *testing.T) {
 	}
 }
 
+func TestConsoleBuild(t *testing.T) {
+	const revision = "123abcd456789012345678901234567890123456"
+	info := &debug.BuildInfo{Settings: []debug.BuildSetting{{Key: "vcs.revision", Value: revision}}}
+	if got := consoleBuild("", info); got != (buildInfo{"dev + 123abcd", revision}) {
+		t.Fatal(got)
+	}
+	info.Settings = append(info.Settings, debug.BuildSetting{Key: "vcs.modified", Value: "true"})
+	if got := consoleBuild("", info); got != (buildInfo{"dev + 123abcd*", revision}) {
+		t.Fatal(got)
+	}
+	if got := consoleBuild("1.2.3-rc.4", info); got != (buildInfo{Label: "v1.2.3-rc.4"}) {
+		t.Fatal(got)
+	}
+	if got := consoleBuild("", nil); got != (buildInfo{Label: "dev"}) {
+		t.Fatal(got)
+	}
+}
+
 func TestAdmin(t *testing.T) {
 	previous, previousURL := releaseVersion, releasesURL
 	releases := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -206,7 +225,7 @@ func TestAdmin(t *testing.T) {
 	}
 	request("/favicon.ico", nil, 404)
 	request("/static/theme.js", nil, 200)
-	for _, file := range []string{"theme.js", "admin.css", "brand/logo-light.svg", "brand/wordmark-dark.svg"} {
+	for _, file := range []string{"theme.js", "common.css", "admin.css", "login.css", "brand/logo-light.svg", "brand/wordmark-dark.svg"} {
 		w := httptest.NewRecorder()
 		n.ServeHTTP(w, httptest.NewRequest("GET", staticBase+file, nil))
 		if w.Code != 200 || w.Header().Get("Cache-Control") != "private, max-age=31536000, immutable" {
@@ -221,6 +240,9 @@ func TestAdmin(t *testing.T) {
 		}
 	}
 	checkTheme("/login", login.Body.String())
+	if strings.Contains(login.Body.String(), staticBase+"admin.css") || !strings.Contains(login.Body.String(), staticBase+"login.css") {
+		t.Fatal("login must load its own stylesheet without the console stylesheet")
+	}
 	for _, name := range []string{"logo-light", "logo-dark", "wordmark-light", "wordmark-dark"} {
 		res := request("/static/brand/"+name+".svg", nil, 200)
 		if res.Header().Get("Content-Type") != "image/svg+xml" || !bytes.Contains(res.Body.Bytes(), []byte("<svg")) {
@@ -827,8 +849,8 @@ func TestTimezoneResolutionAndViews(t *testing.T) {
 	}
 	loginGet := httptest.NewRecorder()
 	n.ServeHTTP(loginGet, httptest.NewRequest("GET", "/login", nil))
-	if strings.Contains(loginGet.Body.String(), "data-tz=") || !strings.Contains(loginGet.Body.String(), `src="`+staticBase+`tz.js"`) {
-		t.Fatal("login page must load tz.js without data-tz")
+	if strings.Contains(loginGet.Body.String(), "data-tz=") || !strings.Contains(loginGet.Body.String(), `defer src="`+staticBase+`tz.js"`) {
+		t.Fatal("login page must defer tz.js without data-tz")
 	}
 	nonce := loginGet.Result().Cookies()[0]
 	loginPost := httptest.NewRequest("POST", "/login", strings.NewReader(url.Values{"csrf": {nonce.Value}, "password": {"pw"}}.Encode()))

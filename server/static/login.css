@@ -1,0 +1,129 @@
+.login {
+  --daylight: 0;
+  --sky: #020d1f;
+  --ocean: #051122;
+  --glow: #103358;
+  --ink: #f6f8fc;
+  --muted: #aebbc9;
+  --control: #526073;
+  --focus: #ffc784;
+  --rail: #ffffff0a;
+  color-scheme: dark;
+  position: relative;
+  margin: 0;
+  min-height: 100dvh;
+  display: grid;
+  grid-template-columns: 54% minmax(0,1fr);
+  background: radial-gradient(ellipse 39% 37% at 46% 30%, var(--glow), transparent 86%), linear-gradient(var(--sky), var(--ocean));
+}
+.login::before,.login-globe::before,.login-globe::after,.login-logo::before,.login-logo::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  opacity: var(--daylight);
+  pointer-events: none;
+}
+.login::before { background: linear-gradient(105deg, #709cca 20%, #c3dcf0 49%, #f5f9fd 67%, #fff) }
+.login-earth {
+  --horizon: 57%;
+  position: relative;
+  margin-right: -15%;
+  mask-image: linear-gradient(to right, black 55%, #000e 65%, #0008 77%, #0002 91%, transparent);
+  container-type: size;
+  overflow: hidden;
+}
+/* 两张底图和线路共用转轴，切换时只淡入淡出日景，不重启旋转。 */
+.login-globe {
+  --night: url(network.webp);
+  --day: url(daylight.webp);
+  position: relative;
+  height: 100%;
+  background: var(--night) center var(--horizon) / cover;
+}
+.login-globe::before {
+  background-position: center var(--horizon);
+  background-size: cover;
+}
+.both-globes .login-globe::before { background-image: url(daylight-routes.svg), var(--day) }
+@supports (background-image: image-set(url(daylight.avif) type("image/avif"))) {
+  .login-globe {
+    --night-src: url(network.avif);
+    --day-src: url(daylight.avif);
+    --night: image-set(var(--night-src) type("image/avif"), url(network.webp));
+    --day: image-set(var(--day-src) type("image/avif"), url(daylight.webp));
+  }
+  @media (min-width: 1880px), (min-width: 761px) and (min-resolution: 1.25dppx) {
+    .login-globe { --night-src: url(network-hd.avif); --day-src: url(daylight-hd.avif) }
+  }
+  .lite-globe .login-globe { --night-src: url(network-small.avif); --day-src: url(daylight-small.avif) }
+  @media (max-width: 760px), (prefers-reduced-data: reduce) {
+    .login-globe { --night-src: url(network-small.avif); --day-src: url(daylight-small.avif) }
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .login-globe {
+    height: auto;
+    left: 50%;
+    top: var(--horizon);
+    translate: -50% calc(-1 * var(--horizon));
+    width: max(112%, calc(112cqh * 820 / 1024));
+    aspect-ratio: 820 / 1024;
+    background-position: center;
+    transform-origin: 84% 146%;
+    animation: earth-turn 11s ease-in-out -5.5s infinite alternate;
+  }
+  .login-globe::after {
+    background: url(routes.svg) center / cover;
+    color-scheme: dark;
+    opacity: calc(1 - .35 * var(--daylight));
+    transition: opacity 1150ms ease-in-out;
+  }
+  :root { --theme-fade: 640ms cubic-bezier(.85,0,.15,1) }
+  .login::before { transition: opacity 1000ms cubic-bezier(.28,0,.25,1) }
+  .login-globe::before { transition: opacity 1000ms ease-in-out }
+  .login-logo::before,.login-logo::after { transition: opacity 650ms ease-in-out }
+  .login,.login h1,.login [role=alert],.login .login-field input,.login .login-field input::placeholder,
+  .login .login-field button,.login [type=submit],.theme-switch,.theme-switch::before {
+    transition: color var(--theme-fade), background-color var(--theme-fade), border-color var(--theme-fade), outline-color var(--theme-fade), box-shadow var(--theme-fade);
+  }
+  @keyframes earth-turn {
+    from { transform: rotate(-1.6deg) }
+    to { transform: rotate(1.6deg) }
+  }
+}
+.login section {
+  position: relative;
+  place-self: center;
+  width: min(352px, 82%);
+  padding-block: 36px;
+  text-align: center;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+.login-logo { position: relative; width: 68px; height: 68px; margin: auto }
+.login-logo::before { background: url(brand/logo-dark.svg) center / contain no-repeat; opacity: calc(1 - var(--daylight)) }
+.login-logo::after { background: url(brand/logo-light.svg) center / contain no-repeat }
+.login-name { margin-top: 8px; font-size: 30px; line-height: 1.25; font-weight: 650 }
+.login-name span { font-weight: 350 }
+.login h1 { font-size: 16px; line-height: 1.3; font-weight: 400; color: var(--muted); margin: 12px 0 32px }
+.login form { display: grid; gap: 16px }
+/* 主题脚本已启动，等控件绑定时保留位置，避免密码框上移。 */
+:root[data-theme] .login .theme-switch[hidden] { display: flex; visibility: hidden }
+.login [role=alert] { border: 0; background: none; padding: 0; color: #ffb1a6 }
+.login [type=submit] { background: #ffe6c0; color: var(--ocean) }
+.login [type=submit]:hover { background: var(--focus) }
+@media (max-width: 760px) {
+  .login {
+    grid-template-columns: minmax(0,1fr);
+    grid-template-rows: min(32dvh, 260px) 1fr;
+    background: radial-gradient(ellipse 95% 32% at 52% 19%, var(--glow), transparent), var(--ocean);
+  }
+  .login::before { background: linear-gradient(#c3def6, #f5f9fd 46%, #fff) }
+  .login-earth {
+    --horizon: 64%;
+    margin: 0 0 -48px;
+    mask-image: linear-gradient(black 42%, #000e 55%, #0006 74%, #0001 92%, transparent);
+  }
+  .login section { align-self: start; width: min(352px, 86%); padding-top: 26px }
+}
