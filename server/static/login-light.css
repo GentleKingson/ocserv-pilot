@@ -7,6 +7,8 @@
   --focus: #2367bd;
   color-scheme: light;
 }
+:root:not(.both-globes) .login-globe { background-image: none }
+.login-globe::before { background-image: url(daylight-routes.svg), var(--day) }
 .theme-switch {
   --tray: #172f4a12;
   --face: white;

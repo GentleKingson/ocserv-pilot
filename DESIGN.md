@@ -157,7 +157,7 @@ components:
 
 ## Colors
 
-[控制台样式表](server/static/admin.css)中的 CSS 变量定义基础色。浅色使用 `colors`，深色通过 `:root[data-theme=dark]` 覆盖 `darkColors` 中列出的颜色。
+[共用样式表](server/static/common.css)中的 CSS 变量定义基础色。浅色使用 `colors`，深色通过 `:root[data-theme=dark]` 覆盖 `darkColors` 中列出的颜色。
 
 ### Primary
 
