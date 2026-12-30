@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"regexp"
+	"runtime/debug"
 	"strings"
 	"testing"
 	"time"
@@ -114,6 +115,24 @@ func TestLoginDuringPasswordReset(t *testing.T) {
 	<-done
 	if w.Code != 401 || !strings.Contains(w.Body.String(), "密码不正确，请重试。") || len(w.Result().Cookies()) != 0 {
 		t.Fatalf("unexpected login response: %d", w.Code)
+	}
+}
+
+func TestConsoleBuild(t *testing.T) {
+	const revision = "123abcd456789012345678901234567890123456"
+	info := &debug.BuildInfo{Settings: []debug.BuildSetting{{Key: "vcs.revision", Value: revision}}}
+	if got := consoleBuild("", info); got != (buildInfo{"dev + 123abcd", revision}) {
+		t.Fatal(got)
+	}
+	info.Settings = append(info.Settings, debug.BuildSetting{Key: "vcs.modified", Value: "true"})
+	if got := consoleBuild("", info); got != (buildInfo{"dev + 123abcd*", revision}) {
+		t.Fatal(got)
+	}
+	if got := consoleBuild("1.2.3-rc.4", info); got != (buildInfo{Label: "v1.2.3-rc.4"}) {
+		t.Fatal(got)
+	}
+	if got := consoleBuild("", nil); got != (buildInfo{Label: "dev"}) {
+		t.Fatal(got)
 	}
 }
 

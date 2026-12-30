@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"time"
@@ -47,8 +48,42 @@ var staticBase = func() string {
 	return fmt.Sprintf("/static/%x/", hash.Sum(nil)[:16])
 }()
 
-// DEB 构建时注入，源码构建保留手动配置入口。
+// Box 可单独指定 Agent 安装版本，不能用它标识控制台构建。
 var releaseVersion string
+var buildVersion string
+
+type buildInfo struct{ Label, Revision string }
+
+func consoleBuild(version string, info *debug.BuildInfo) buildInfo {
+	if version != "" {
+		return buildInfo{Label: "v" + version}
+	}
+	build := buildInfo{Label: "dev"}
+	if info == nil {
+		return build
+	}
+	modified := false
+	for _, setting := range info.Settings {
+		switch setting.Key {
+		case "vcs.revision":
+			build.Revision = setting.Value
+		case "vcs.modified":
+			modified = setting.Value == "true"
+		}
+	}
+	if build.Revision != "" {
+		build.Label += fmt.Sprintf(" + %.7s", build.Revision)
+		if modified {
+			build.Label += "*"
+		}
+	}
+	return build
+}
+
+var consoleVersion = func() buildInfo {
+	info, _ := debug.ReadBuildInfo()
+	return consoleBuild(buildVersion, info)
+}()
 
 var releasesURL = "https://api.github.com/repos/GentleKingson/ocserv-pilot/releases"
 var releaseTag = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?$`)
@@ -116,6 +151,7 @@ var pages = template.Must(template.New("").Funcs(template.FuncMap{
 	"static":    func() string { return staticBase },
 	"nodeLabel": func(name string, id int64) string { return fmt.Sprintf("%s #%d", name, id) },
 	"release":   func() string { return releaseVersion },
+	"build":     func() buildInfo { return consoleVersion },
 	"parts":     strings.Fields,
 	"size":      func(v int64) string { return units(float64(v)) }, "rate": units,
 	"percent": func(n, total int64) string { return fmt.Sprintf("%.1f%%", 100*float64(n)/float64(total)) },

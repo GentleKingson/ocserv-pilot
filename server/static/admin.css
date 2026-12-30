@@ -109,6 +109,13 @@ strong,nav a,header,header span,header form,.row,.sync,button,.notice,.metrics s
 }
 strong { font-size: 18px; font-weight: 600 }
 aside .brand { width: 100%; height: 60px; padding: 0 20px; border-bottom: var(--line) }
+.build-version {
+  display: block;
+  margin: auto 22px 16px;
+  color: var(--muted);
+  font: 12px/18px ui-monospace, "Liberation Mono", monospace;
+  overflow-wrap: anywhere;
+}
 nav { padding: 0 12px }
 nav small {
   display: flex;
@@ -144,6 +151,9 @@ nav [aria-current] { color: var(--link); box-shadow: inset 3px 0 var(--link); ba
 .sidebar-toggle[hidden],.sidebar-toggle[aria-expanded=true] .expand-rail,
 .sidebar-toggle[aria-expanded=false] .collapse { display: none }
 @media (width > 760px) {
+  aside { display: flex; flex-direction: column }
+  aside > * { flex: none }
+  .compact .build-version { display: none }
   /* 图标始终可见，只让字标中图标右侧的文字淡入淡出。 */
   .console .brand { overflow: hidden }
   .console .brand::before {
@@ -1052,7 +1062,7 @@ progress::-moz-progress-bar { background: var(--link) }
     font-size: 15px;
   }
   .drawer form {
-    margin: auto 12px 0;
+    margin: 0 12px;
     padding: 12px 0 max(12px, env(safe-area-inset-bottom));
     border-top: var(--line);
   }

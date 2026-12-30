@@ -63,7 +63,9 @@
 <a href="/nodes"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h18v7H3z M3 14h18v7H3z M7 6.5h1M7 17.5h1"/></svg><span>节点</span></a>
 <a href="/audits"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 2h10l5 5v15H5z M14 2v6h6M9 12h7m-7 5h7"/></svg><span>连接日志</span></a>
 <a href="/operations"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 6a6 6 0 0 0-1 6l-10 7 3 3 8-9a6 6 0 0 0 8-7l-4 4-4-4 4-4a6 6 0 0 0-4 4Z"/></svg><span>运维</span></a>
-</nav></aside>
+</nav>
+{{with build}}<code class="build-version"{{if .Revision}} title="{{.Revision}}"{{end}}>{{.Label}}</code>{{end}}
+</aside>
 <header>
 <div class="mobile-brand"><button class="drawer-toggle plain" type="button" aria-haspopup="dialog" aria-controls="drawer" aria-expanded="false" aria-label="打开菜单">
 <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>{{template "brand"}}</div>
