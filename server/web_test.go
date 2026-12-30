@@ -118,9 +118,31 @@ func TestLoginDuringPasswordReset(t *testing.T) {
 }
 
 func TestAdmin(t *testing.T) {
-	previous := releaseVersion
+	previous, previousURL := releaseVersion, releasesURL
+	releases := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/limited/latest" {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		if r.URL.Path == "/latest" {
+			w.Write([]byte(`{"tag_name":"v1.2.4","published_at":"2026-12-01T00:00:00Z"}`))
+			return
+		}
+		w.Write([]byte(`[
+			{"tag_name":"v1.3.0","published_at":"2026-12-04T00:00:00Z"},
+			{"tag_name":"v1.3.0-rc.9","prerelease":true,"published_at":"2026-12-01T00:00:00Z"},
+			{"tag_name":"v1.3.0-rc.10","prerelease":true,"published_at":"2026-12-02T00:00:00Z"},
+			{"tag_name":"v1.3.0-rc.11","prerelease":true,"draft":true,"published_at":"2026-12-03T00:00:00Z"}
+		]`))
+	}))
+	defer releases.Close()
+	releasesURL = releases.URL
+	t.Cleanup(func() { releaseVersion, releasesURL = previous, previousURL })
+	releaseVersion = "1.3.0-rc.8"
+	if got, err := latestAgentVersion(t.Context()); err != nil || got != "1.3.0-rc.10" {
+		t.Fatalf("latest RC: %q, %v", got, err)
+	}
 	releaseVersion = "1.2.3"
-	t.Cleanup(func() { releaseVersion = previous })
 	path := filepath.Join(t.TempDir(), "server.db")
 	db, err := OpenDB(path)
 	if err != nil {
@@ -225,7 +247,11 @@ func TestAdmin(t *testing.T) {
 		t.Fatal("missing csrf")
 	}
 	form.Set("csrf", csrf[1])
-	token := strings.TrimPrefix(request("/nodes", form, 200).Body.String(), "node_id: 1\ntoken: ")
+	created := request("/nodes", form, 200)
+	if got := created.Header().Get("X-Agent-Version"); got != "1.2.4" {
+		t.Fatalf("latest stable: %q", got)
+	}
+	token := strings.TrimPrefix(created.Body.String(), "node_id: 1\ntoken: ")
 	if len(token) != 43 {
 		t.Fatal("invalid token")
 	}
@@ -412,6 +438,16 @@ func TestAdmin(t *testing.T) {
 		if !strings.Contains(body, "无效节点 #999") || !strings.Contains(body, `value="Alice"`) || !strings.Contains(body, "节点不存在") {
 			t.Fatal("invalid node filter lost", path)
 		}
+	}
+	rotate := url.Values{"action": {"rotate"}, "id": {"1"}, "csrf": {csrf[1]}}
+	if request("/nodes", rotate, 200).Header().Get("X-Agent-Version") != "" {
+		t.Fatal("rotation must keep the center version")
+	}
+	releasesURL = releases.URL + "/limited"
+	form.Set("name", "second node")
+	fallback := request("/nodes", form, 200)
+	if fallback.Header().Get("X-Agent-Version") != "" || !strings.HasPrefix(fallback.Body.String(), "node_id: 2\ntoken: ") {
+		t.Fatal("release lookup failure must preserve token issuance and use the center version")
 	}
 	if err = setPassword(db, []byte("new password")); err != nil {
 		t.Fatal(err)

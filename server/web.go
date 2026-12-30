@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"embed"
@@ -8,10 +9,12 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
+	"io"
 	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -46,6 +49,68 @@ var staticBase = func() string {
 
 // DEB 构建时注入，源码构建保留手动配置入口。
 var releaseVersion string
+
+var releasesURL = "https://api.github.com/repos/GentleKingson/ocserv-pilot/releases"
+var releaseTag = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?$`)
+
+func latestAgentVersion(ctx context.Context) (string, error) {
+	rc := strings.Contains(releaseVersion, "-rc.")
+	endpoint := releasesURL + "/latest"
+	if rc {
+		endpoint = releasesURL + "?per_page=100"
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return "", err
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("GitHub Releases: %s", res.Status)
+	}
+	const maxBytes = 4 << 20
+	data, err := io.ReadAll(io.LimitReader(res.Body, maxBytes+1))
+	if err != nil {
+		return "", err
+	}
+	if len(data) > maxBytes {
+		return "", errors.New("GitHub Releases 响应超过 4 MiB")
+	}
+	type release struct {
+		Tag        string    `json:"tag_name"`
+		Published  time.Time `json:"published_at"`
+		Prerelease bool      `json:"prerelease"`
+		Draft      bool      `json:"draft"`
+	}
+	var releases []release
+	if rc {
+		err = json.Unmarshal(data, &releases)
+	} else {
+		releases = make([]release, 1)
+		err = json.Unmarshal(data, &releases[0])
+	}
+	if err != nil {
+		return "", err
+	}
+	var latest release
+	for _, r := range releases {
+		if r.Draft || r.Prerelease != rc || !releaseTag.MatchString(r.Tag) || strings.Contains(r.Tag, "-rc.") != rc {
+			continue
+		}
+		if r.Published.After(latest.Published) {
+			latest = r
+		}
+	}
+	if latest.Tag == "" {
+		return "", errors.New("未找到同渠道的 Agent 发布版本")
+	}
+	return latest.Tag[1:], nil
+}
 
 var pages = template.Must(template.New("").Funcs(template.FuncMap{
 	"static":    func() string { return staticBase },
@@ -221,6 +286,14 @@ func (n *Nodes) admin(w http.ResponseWriter, r *http.Request) error {
 			}
 			if action == "rename" {
 				return n.db.QueryRow(`UPDATE nodes SET name=? WHERE id=? RETURNING id`, name, id).Scan(&id)
+			}
+			if releaseVersion != "" {
+				version, lookupErr := latestAgentVersion(r.Context())
+				if lookupErr != nil {
+					slog.Warn("查询 Agent 版本失败，沿用中心版本", "error", lookupErr)
+				} else {
+					w.Header().Set("X-Agent-Version", version)
+				}
 			}
 			id, token, err = n.Create(name)
 		case "rotate":

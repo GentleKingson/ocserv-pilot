@@ -33,15 +33,15 @@ curl -fsSL https://raw.githubusercontent.com/GentleKingson/ocserv-pilot/main/ins
 curl -fsSL https://raw.githubusercontent.com/GentleKingson/ocserv-pilot/v0.1.2-rc.1/install.sh | sudo bash -s -- server --version 0.1.2-rc.1 --domain pilot.example.com
 ```
 
-`--version` 接受可选的 `v` 前缀。RC 编号从 1 开始，不带前导零。RC 中心生成的 Agent 安装和 Token 更新命令会固定同一个 RC。中断后重跑时保留版本参数。维护者按[候选版发布与真机验收](../tests/acceptance/README.md#候选版发布与真机验收)确认正式发布。
+`--version` 接受可选的 `v` 前缀。RC 编号从 1 开始，不带前导零。验收特定 RC 时，确认 Agent 命令中的脚本标签和 `--version` 都指向该 RC。中断后重跑时保留版本参数。维护者按[候选版发布与真机验收](../tests/acceptance/README.md#候选版发布与真机验收)确认正式发布。
 
 ### 从控制台接入节点
 
 1. 用节点可访问的 HTTPS 地址打开中心。在「节点」添加节点，复制弹窗中的整条命令，到已启用 occtl 的 ocserv 主机执行。交互菜单的 Agent 选项也会指向这里。
-2. 从 v0.1.1 起，中心 DEB 支持生成命令。命令使用浏览器当前 HTTPS 源地址、节点 ID、`--token` 和中心 DEB 的版本，脚本取自同版本 Git 标签。使用 v0.1.0 或无发布版本的开发构建时请[手动接入](#接入节点)。版本仅用于选择安装包，心跳和认证协议保持原样。
+2. 添加节点时，中心查询 GitHub Releases。正式版选最新稳定版，RC 版从最近 100 条发布记录中选发布时间最新的 RC。查询失败或超过 3 秒时，弹窗提示改用中心版本。命令使用当前 HTTPS 源地址、节点 ID 和 `--token`，脚本标签与 `--version` 固定为生成时选中的版本。使用 v0.1.0 或无发布版本的开发构建时请[手动接入](#接入节点)。
 3. Agent 首装检查 occtl，写入 `root:ocservpilot 0640` 的配置，处理断线 Hook，启用并启动服务。脚本检查 systemd 状态。到「节点」查看首次心跳确认上线，按[启动并验证](#启动并验证)检查真实连接和断线入账。
 
-Box 直接从源码构建中心。升级时在部署分支的 `.amp/box.yaml` 中将 `server.releaseVersion` 设为已发布的 Agent 版本（不带 `v`），重新构建后，首装和轮换命令都会使用该版本。
+轮换 Token 仍使用中心版本，不查询最新发布，也不会自动升级已有 Agent。若节点已安装其他版本，请将轮换命令中的脚本标签和 `--version` 一起改为节点已安装的版本。Box 从源码构建时，在部署分支的 `.amp/box.yaml` 中将 `server.releaseVersion` 设为已发布版本（不带 `v`），用于选择首装渠道、查询失败时回退和轮换 Token。
 
 **保护凭据**。Token 和命令只在签发或轮换时显示。复制命令通过标准输入向 sudo Bash 传递参数，避免在 sudo 参数中记录 Token。剪贴板、Shell 历史、终端录屏或输入审计仍可能留存明文。仅在可信终端执行，关闭命令跟踪，避免粘贴到工单、日志或聊天。直接以命令行参数调用脚本还会暴露进程参数，敏感环境建议手动编辑配置。
 
