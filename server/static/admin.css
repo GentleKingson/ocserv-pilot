@@ -576,6 +576,13 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px; background:
   background-position: center var(--horizon);
   background-size: cover;
 }
+/* 桌面地球含旋转余量，宽约 70vw；窄屏横幅沿用小图。 */
+@media (min-width: 1200px), (min-width: 761px) and (min-resolution: 1.25dppx) {
+  .login-globe { background-image: url(network-hd.webp) }
+}
+@media (min-width: 1760px), (min-width: 761px) and (min-resolution: 1.25dppx) {
+  .login-globe::before { background-image: url(daylight-routes.svg), url(daylight-hd.webp) }
+}
 @media (prefers-reduced-motion: no-preference) {
   .login-globe {
     height: auto;
