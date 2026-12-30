@@ -203,7 +203,7 @@ sudo visudo -c
 sudo -l -U ocservpilot
 ```
 
-预期为 `root:ocservpilot 640`（权限 `0640`）。免密授权仅含固定的 `privileged collect` 和 `privileged execute`。保留随包提供的 systemd 和 sudoers 设置，Agent 需要调用 sudo 并读取宿主机 TUN 计数。系统日志由管理员检查。
+预期为 `root:ocservpilot 640`（权限 `0640`）。免密授权仅含固定的 `privileged collect`、`privileged execute` 和 `privileged upgrade`。保留随包提供的 systemd 和 sudoers 设置，Agent 需要调用 sudo 并读取宿主机 TUN 计数。系统日志由管理员检查。
 
 ### 配置断线 Hook
 
@@ -254,6 +254,26 @@ sudo ocpilot doctor agent
 若需验证实际流量，接入测试客户端，在「活跃连接」确认该连接和上下行计数。断开测试客户端后，Hook 将事件写入 Spool，Agent 入库后删除事件文件。等下一轮历史同步，在「连接日志」核对断线时间、最终计数和差额。
 
 ## 升级与卸载
+
+### 从控制台升级 Agent
+
+先按下节升级 Server。控制台会把 Agent 升到与 Server 相同的正式版。升级期间 Agent 暂停采集，ocserv 照常运行。
+
+1. 打开「节点」，点击 Agent 版本号旁的「升级」。桌面端展开节点详情后，按钮在右侧详情栏。核对节点名和新旧版本，点击「确认升级」。节点须在 60 秒内开始升级，无需在 60 秒内完成。
+2. 在「运维 → 操作记录」查看结果。中心收到安装成功的回报和新版 Agent 的心跳后，才会显示成功。
+3. 检查节点世代、流量和补传进度，确认正常后再升级下一台。
+
+**没有升级按钮？** 先检查节点是否在线、Agent 版本是否低于 Server。旧版 Agent 若不支持远程升级，需先手动安装一次新版 DEB。自定义数据库路径、开发构建和 RC 升级请按下节手动操作。
+
+节点需能通过 HTTPS 访问 `api.github.com`、`github.com` 和 `release-assets.githubusercontent.com`。升级程序只接受 `GentleKingson/ocserv-pilot` 对应标签的不可变正式发布，按 `SHA256SUMS` 校验安装包，并核对包名、版本和架构。查询失败、遇到限流或发布仍可修改时，Agent 会继续运行。校验依赖 GitHub 和仓库发布者，不使用独立签名。
+
+校验通过后，systemd 临时服务停止 Agent，备份配置、数据目录和断线 Spool，再用 dpkg 安装新包并启动 Agent。
+
+**维护者**：发布前在仓库启用 [不可变发布](https://docs.github.com/en/code-security/supply-chain-security/understanding-your-software-supply-chain/immutable-releases)，发布后用 `gh api repos/GentleKingson/ocserv-pilot/releases/tags/vX.Y.Z --jq .immutable` 确认返回 `true`。旧的可变发布不能用作远程升级目标。
+
+**失败处理**：已下发任务在创建 15 分钟后仍未确认会显示「状态未知」。不要直接重复操作。用 `sudo journalctl -u ocservpilot-agent-upgrade -u ocservpilot-agent -b`、`sudo dpkg --audit` 和 `sudo ocpilot doctor agent` 核对安装状态。备份或安装失败时，若包仍完整配置，升级程序会尝试恢复服务；包未配置完成时需手动修复。程序不会自动回滚数据库，恢复时注意保留新增的断线事件。
+
+备份位于 `/var/backups/ocservpilot-agent.*/agent.tar`，包含 Token 和连接数据，仅限 root 访问。升级前预留空间，确认运行正常后由管理员清理；卸载和清除软件包不会删除这些备份。
 
 ### 先升级 Server，再升级 Agent
 
@@ -362,6 +382,7 @@ sudo env OCSERV_CONF=/etc/ocserv/custom.conf HOOK_DETACHED=yes apt remove ocserv
 | `doctor server`、`doctor agent` | root 检查本机安装和运行条件 |
 | `hook disconnect` | ocserv 断线脚本调用，只写本地 Spool |
 | `privileged collect`、`privileged execute` | Agent 通过 `sudo -n` 采集或执行受限操作 |
+| `privileged upgrade` | Agent 通过 `sudo -n` 启动固定的临时升级服务，不授权任意 systemd 命令 |
 
 ### 默认安装路径
 

@@ -273,6 +273,13 @@ th.node-actions { border-top-right-radius: 10px }
 .node-toggle span { min-width: 0 }
 .node-toggle small { white-space: nowrap; margin-left: 4px; font: 12px ui-monospace,monospace }
 .node-status { display: flex; flex-direction: column; align-items: start; gap: 2px }
+.agent-version { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 4px 8px; min-width: 0 }
+.agent-version code { overflow-wrap: anywhere; white-space: normal }
+.agent-fact { display: flex; align-items: center; justify-content: space-between; gap: 8px }
+.agent-fact .agent-version { justify-content: end }
+.node-upgrade { height: 28px; padding: 0 9px; gap: 4px; font-size: 13px; background: var(--selected); color: var(--link) }
+.node-upgrade:hover { background-color: var(--link); color: var(--on-primary) }
+#impact .upgrade-note { display: block; margin-top: 12px; color: var(--muted); text-wrap: pretty }
 .nodes .tag { background: none; padding: 0; font-size: 13px }
 .node-status .tag + .tag { font-size: 12px; padding-left: 12px; white-space: normal }
 .node-status .tag + .tag::before { display: none }
@@ -340,6 +347,11 @@ th.node-actions { border-top-right-radius: 10px }
   .node-board .node-actions { position: absolute; right: 8px; top: 10px; width: 44px }
   .node-actions .menu { height: 44px; width: 44px }
   .node-status { flex-flow: row wrap; gap: 6px 12px; margin: 0 0 12px }
+  .node-version .agent-version { justify-content: start }
+  .node-board tr[data-state]:has(.node-upgrade) { grid-template-columns: repeat(2,minmax(0,1fr)) }
+  .node-board tr[data-state] .node-version:has(.node-upgrade) { display: flex; align-items: center; justify-content: space-between; grid-column: 1/-1; margin-top: 12px; padding-top: 6px }
+  .node-version:has(.node-upgrade) .agent-version { justify-content: end }
+  .node-upgrade { height: 44px; border-block: 6px solid transparent; background-clip: padding-box; border-radius: 7px / 12px }
   .node-status .tag + .tag { padding: 0 }
   .node-board tr[data-state] :is(.node-value,.node-heartbeat,.node-version) { border-top: var(--line); padding-top: 10px; text-align: left; font-weight: 500 }
   .node-board td > small { display: block; margin-bottom: 3px }

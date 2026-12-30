@@ -20,6 +20,8 @@ import (
 	"github.com/GentleKingson/ocserv-pilot/protocol"
 )
 
+var releaseVersion string // 由 Agent DEB 构建注入，不从 Git 标签推断升级能力。
+
 type Config struct {
 	Server string `json:"server"`
 	NodeID int64  `json:"node_id"`
@@ -29,6 +31,7 @@ type Config struct {
 type reporter struct {
 	db            *sql.DB
 	id            protocol.Identity
+	canUpgrade    bool
 	server, token string
 	http          http.Client
 }
@@ -54,9 +57,10 @@ func newReporter(db *sql.DB, cfg *Config) (*reporter, error) {
 	c.id.NodeID = cfg.NodeID
 	c.http.Timeout = 8 * time.Second
 	c.http.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	if err = db.QueryRow(`SELECT epoch_id FROM meta`).Scan(&c.id.EpochID); err != nil {
+	if err = db.QueryRow(`SELECT epoch_id, file=? FROM meta,pragma_database_list WHERE name='main'`, defaultAgentDB).Scan(&c.id.EpochID, &c.canUpgrade); err != nil {
 		return nil, err
 	}
+	c.canUpgrade = c.canUpgrade && releaseVersion != ""
 	return c, nil
 }
 
@@ -167,7 +171,9 @@ func collectService(ctx context.Context, extra chan protocol.Heartbeat, refreshB
 
 func (c *reporter) heartbeats(ctx context.Context, beats, extra <-chan protocol.Heartbeat, refreshBans chan<- struct{}) {
 	version := "(devel)"
-	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" {
+	if releaseVersion != "" {
+		version = "v" + releaseVersion
+	} else if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" {
 		version = info.Main.Version
 	}
 	var clock *protocol.Clock
@@ -191,6 +197,7 @@ func (c *reporter) heartbeats(ctx context.Context, beats, extra <-chan protocol.
 			default:
 			}
 			h.Ready = done == nil
+			h.CanUpgrade = c.canUpgrade
 			if err := c.results(&h); err != nil {
 				log.report("读取命令结果失败", err)
 				continue

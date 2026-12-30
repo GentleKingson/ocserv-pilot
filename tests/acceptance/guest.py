@@ -1,5 +1,6 @@
 """Run only inside the disposable container, from /root. Never export raw command output."""
 
+import fcntl
 import hashlib
 import http.cookiejar
 import json
@@ -370,8 +371,20 @@ def sudo_journal():
     run("runuser", "-u", ACCOUNT, "--", "/usr/bin/sudo", "-K")
 
 
+def upgrade_lock():
+    # 与 install.sh 普通卸载相同的目录锁。过期参数保证缺锁时也不会下载或停服。
+    lock = os.open(CONFIG.parent, os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        rejected(["/usr/share/ocservpilot-agent/upgrade-agent", "bc42b574-9bc4-468a-b709-1908b0baca16",
+                  "0.0.0", "1"], "Agent 安装目录已锁定")
+    finally:
+        os.close(lock)
+
+
 def permissions():
     stage("permissions")
+    upgrade_lock()
     for role, account in [("agent", ACCOUNT), ("server", SERVER)]:
         path = dbpath(role)
         for f in [path.parent, path, Path(str(path) + "-wal"), Path(str(path) + "-shm")]:
@@ -390,7 +403,7 @@ def permissions():
         for line in block.split("Commands:")[-1].splitlines()
         if line.strip()
     ]
-    assert sorted(commands) == [AGENT_BIN + " privileged collect", AGENT_BIN + " privileged execute"]
+    assert sorted(commands) == [AGENT_BIN + " privileged " + action for action in ("collect", "execute", "upgrade")]
     denied = sp.run(
         ["sudo", "-l", "-U", SERVER],
         check=False,
@@ -404,7 +417,8 @@ def permissions():
     assert "未验证" not in doctor and "TUN 计数可读" in doctor and "HTTPS 认证通过" in doctor
     assert "[跳过]" not in doctor and "[通过] sudoers 语法及必要授权正常" in doctor
     collect = [AGENT_BIN, "privileged", "collect"]
-    for args in [collect, [*collect, "extra"], ["/usr/bin/occtl", "show", "users"]]:
+    upgrade = [AGENT_BIN, "privileged", "upgrade"]
+    for args in [collect, [*collect, "extra"], upgrade, [*upgrade, "extra"], ["/usr/bin/occtl", "show", "users"]]:
         proc = sp.run(
             ["runuser", "-u", ACCOUNT, "--", "sudo", "-n", *args],
             input="bad\n" if args == collect else "users\n",
@@ -413,6 +427,8 @@ def permissions():
         assert proc.returncode == 1
         if args == collect:
             assert "采集动作无效" in proc.stderr
+        if args == upgrade:
+            assert "升级请求无效" in proc.stderr
 
 
 def occtl(*query):

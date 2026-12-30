@@ -116,7 +116,15 @@ func run(ctx context.Context, args []string) error {
 		}
 		ocserv.Hook()
 		return nil
+	case "upgrade-download":
+		if len(args) != 4 {
+			return errors.New("内部命令参数无效")
+		}
+		return agent.DownloadUpgrade(args[1], args[2], args[3])
 	case "privileged":
+		if len(args) == 2 && args[1] == "upgrade" {
+			return agent.Upgrade()
+		}
 		if len(args) == 2 && args[1] == "execute" {
 			return ocserv.Execute()
 		}

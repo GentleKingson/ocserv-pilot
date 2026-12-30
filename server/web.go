@@ -375,13 +375,14 @@ func (n *Nodes) admin(w http.ResponseWriter, r *http.Request) error {
 }
 
 type nodeView struct {
-	ID                          int64
-	Name, State, Version, Epoch string
-	Authorized, Fresh, Stale    bool
-	Last                        *int64
-	Clock                       *protocol.Clock
-	Pending                     []string
-	BansFresh                   bool
+	ID                           int64
+	Name, State, Version, Epoch  string
+	Authorized, Fresh, Stale     bool
+	Last                         *int64
+	Clock                        *protocol.Clock
+	Pending                      []string
+	BansFresh                    bool
+	UpgradeTarget, UpgradeStatus string
 	Snapshot
 }
 
@@ -495,6 +496,30 @@ func (p *page) PeriodTotal() *volume {
 }
 
 func (p *page) loadNodes(n *Nodes) error {
+	upgrades := make(map[int64]string)
+	if p.Path == "/nodes" {
+		active, err := n.read.Query(`SELECT node_id,sent FROM commands JOIN node_epochs USING(node_id,epoch_id)
+ WHERE state='current' AND result IS NULL AND created_at>unixepoch()-900 AND (sent OR expires_at>unixepoch())
+ AND json_extract(action,'$.Upgrade') IS NOT NULL`)
+		if err != nil {
+			return err
+		}
+		defer active.Close()
+		for active.Next() {
+			var id int64
+			var sent bool
+			if err := active.Scan(&id, &sent); err != nil {
+				return err
+			}
+			upgrades[id] = "等待升级"
+			if sent {
+				upgrades[id] = "升级中"
+			}
+		}
+		if err := active.Err(); err != nil {
+			return err
+		}
+	}
 	rows, err := n.read.Query(`SELECT id,name,token_hash IS NOT NULL,last_heartbeat,coalesce(version,''),clock_offset_seconds,clock_rtt_seconds,
  coalesce((SELECT epoch_id FROM node_epochs WHERE node_id=id AND state='current'),''),
  (SELECT group_concat(epoch_id) FROM node_epochs WHERE node_id=id AND state='pending') FROM nodes ORDER BY id`)
@@ -518,6 +543,13 @@ func (p *page) loadNodes(n *Nodes) error {
 		}
 		if s := n.Latest(v.ID); v.Authorized && s.EpochID == v.Epoch {
 			v.Snapshot = s
+		}
+		v.UpgradeStatus = upgrades[v.ID]
+		if p.Path == "/nodes" && v.UpgradeStatus == "" && !v.Offline(p.Now) {
+			v.UpgradeTarget = upgradeTarget(v.Heartbeat)
+			if !v.CanUpgrade && protocol.NewerStable(releaseVersion, v.Version) {
+				v.UpgradeStatus = "需手动升级"
+			}
 		}
 		switch {
 		case !v.Authorized:

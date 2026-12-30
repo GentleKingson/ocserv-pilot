@@ -14,7 +14,8 @@ if [ "$#" -eq 0 ]; then set -- amd64 arm64; fi
 for arch do
     case $arch in amd64|arm64) ;; *) echo "不支持的架构" >&2; exit 1 ;; esac
     server=github.com/GentleKingson/ocserv-pilot/server
-    CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -ldflags "-X $server.releaseVersion=$version -X $server.buildVersion=$version" -o "$out/ocpilot" .
+    agent=github.com/GentleKingson/ocserv-pilot/agent
+    CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -ldflags "-X $server.releaseVersion=$version -X $server.buildVersion=$version -X $agent.releaseVersion=$version" -o "$out/ocpilot" .
     for role in server agent; do
         pkg=ocservpilot-$role
         root=$out/$pkg-$arch
@@ -34,6 +35,7 @@ CONTROL
         if [ "$role" = agent ]; then
             printf 'Depends: sudo, ca-certificates\nSuggests: ocserv\n' >>"$root/DEBIAN/control"
             install -m644 deploy/sudoers/ocservpilot "$root/usr/share/$pkg/sudoers"
+            install -m755 deploy/upgrade-agent "$root/usr/share/$pkg/upgrade-agent"
             install -Dm755 deploy/disconnect-hook "$root/etc/ocservpilot/disconnect-hook"
         fi
         dpkg-deb --root-owner-group -Zgzip -z6 --build "$root" "dist/${pkg}_${version}_$arch.deb"

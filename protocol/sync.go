@@ -3,11 +3,31 @@ package protocol
 import (
 	"encoding/json"
 	"math"
+	"regexp"
+	"strings"
 
 	"github.com/GentleKingson/ocserv-pilot/ocserv"
 )
 
 const BatchSize = 100
+
+var stable = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
+var candidate = regexp.MustCompile(`^rc\.[1-9][0-9]*$`)
+
+// NewerStable 只允许升级到正式版。同一版本号的正式版高于 RC。
+func NewerStable(target, current string) bool {
+	base, suffix, rc := strings.Cut(strings.TrimPrefix(current, "v"), "-")
+	if !stable.MatchString(target) || !stable.MatchString(base) || rc && !candidate.MatchString(suffix) {
+		return false
+	}
+	parts := strings.Split(base, ".")
+	for i, next := range strings.Split(target, ".") {
+		if prev := parts[i]; next != prev {
+			return len(next) > len(prev) || len(next) == len(prev) && next > prev
+		}
+	}
+	return rc
+}
 
 type Identity struct {
 	NodeID  int64  `json:"node_id"`
@@ -29,11 +49,12 @@ func (c Clock) Warning() bool { return math.Abs(c.Offset)-c.RTT/2 > 30 }
 
 type Heartbeat struct {
 	Identity
-	Ready    bool     `json:",omitempty"`
-	Results  []Result `json:",omitempty"`
-	NodeTime int64
-	Version  string
-	Clock    *Clock
+	CanUpgrade bool     `json:",omitempty"`
+	Ready      bool     `json:",omitempty"`
+	Results    []Result `json:",omitempty"`
+	NodeTime   int64
+	Version    string
+	Clock      *Clock
 	// nil 表示本轮失败，空数组表示采集成功且无人在线。
 	Online       []OnlineUser
 	Partial      bool
@@ -84,9 +105,10 @@ type Receipt struct {
 
 type Command struct {
 	Identity
-	ID     string
-	Action ocserv.Action
-	TTL    int `json:"ttl_seconds"`
+	ID      string
+	Upgrade string `json:",omitempty"`
+	Action  ocserv.Action
+	TTL     int `json:"ttl_seconds"`
 }
 
 type Result struct{ ID, Code string }

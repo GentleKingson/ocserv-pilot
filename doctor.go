@@ -100,13 +100,14 @@ func doctor(ctx context.Context, role string) (err error) {
 		if err := errors.Join(checkPath(ocserv.OcctlPath(), 0, 0, 0755),
 			checkPath(ocserv.Spool, 0, cred.Gid, os.ModeDir|0770),
 			checkPath("/etc/ocservpilot/disconnect-hook", 0, 0, 0755),
+			checkPath("/usr/share/ocservpilot-agent/upgrade-agent", 0, 0, 0755),
 			checkPath("/etc/sudoers.d/ocservpilot", 0, 0, 0440)); err != nil {
 			return err
 		}
 		if err := exec.CommandContext(ctx, "/usr/sbin/visudo", "-c").Run(); err != nil {
 			return fmt.Errorf("visudo -c: %w", err)
 		}
-		for _, action := range []string{"collect", "execute"} {
+		for _, action := range []string{"collect", "execute", "upgrade"} {
 			if err := exec.CommandContext(ctx, "/usr/bin/sudo", "-n", "-l", "-U", name, binaryPath, "privileged", action).Run(); err != nil {
 				return fmt.Errorf("未确认 privileged %s 授权: %w", action, err)
 			}
