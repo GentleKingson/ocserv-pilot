@@ -11,8 +11,19 @@ func TestUpgradeRequest(t *testing.T) {
 	if _, err := decodeUpgrade([]byte(body), "1.2.3-rc.1", 1); err != nil {
 		t.Fatal(err)
 	}
+	versions := []string{"1.2.2", "1.2.3-rc.9", "1.2.3-rc.10", "1.2.3", "1.3.0-rc.1", "2.0.0"}
+	for i, current := range versions {
+		for j, target := range versions {
+			request := strings.Replace(body, "1.2.3", target, 1)
+			if _, err := decodeUpgrade([]byte(request), current, 1); (err == nil) != (j > i) {
+				t.Errorf("升级判断错误 %s → %s: %v", current, target, err)
+			}
+		}
+	}
 	for _, bad := range []string{
 		body + `{}`, strings.Replace(body, `"ID"`, `"id"`, 1),
+		strings.Replace(body, "1.2.3", "1.2.3-rc.0", 1),
+		strings.Replace(body, "1.2.3", "1.2.3-rc.01", 1),
 		strings.Replace(body, "bc42b574-", "bc42b574", 1),
 		strings.Replace(body, "1.2.3", "1.2.3/../install", 1),
 		strings.Replace(body, "1.2.3", "1.2.2", 1),
@@ -31,6 +42,11 @@ func TestUpgradeRelease(t *testing.T) {
 	const release = `{"tag_name":"v1.2.3","immutable":true,"draft":false,"prerelease":false}`
 	if !validUpgradeRelease([]byte(release), "v1.2.3") {
 		t.Fatal("拒绝不可变正式版")
+	}
+	const tag = "v1.2.3-rc.1"
+	rc := strings.Replace(release, "v1.2.3", tag, 1)
+	if validUpgradeRelease([]byte(rc), tag) || !validUpgradeRelease([]byte(strings.Replace(rc, "false}", "true}", 1)), tag) {
+		t.Fatal("RC 标签必须匹配预发布标记")
 	}
 	for _, bad := range []string{
 		strings.Replace(release, "v1.2.3", "v1.2.4", 1),

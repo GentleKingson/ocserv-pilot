@@ -222,7 +222,7 @@ func exchange(tx *sql.Tx, h protocol.Heartbeat, ack *protocol.Receipt, unbanned 
 }
 
 func upgradeTarget(h protocol.Heartbeat) string {
-	if h.CanUpgrade && protocol.NewerStable(releaseVersion, h.Version) {
+	if h.CanUpgrade && protocol.NewerRelease(releaseVersion, h.Version) {
 		return releaseVersion
 	}
 	return ""

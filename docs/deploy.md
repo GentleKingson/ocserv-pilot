@@ -76,7 +76,7 @@ dpkg --print-architecture
 sha256sum --check --ignore-missing SHA256SUMS
 ```
 
-候选版可用 `sh deploy/package.sh 0.1.2-rc.1` 打包。文件名保留发布版本，例如 `ocservpilot-server_0.1.2-rc.1_amd64.deb`。用 `dpkg-deb -f 文件名 Version` 查到的包版本是 `0.1.2~rc.1`，dpkg 排序为 `0.1.1 < 0.1.2~rc.1 < 0.1.2~rc.2 < 0.1.2`。从 RC 升级到后续 RC 或正式版均按[停服升级步骤](#先升级-server再升级-agent)操作。
+候选版可用 `sh deploy/package.sh 0.1.2-rc.1` 打包。文件名保留发布版本，例如 `ocservpilot-server_0.1.2-rc.1_amd64.deb`。用 `dpkg-deb -f 文件名 Version` 查到的包版本是 `0.1.2~rc.1`，dpkg 排序为 `0.1.1 < 0.1.2~rc.1 < 0.1.2~rc.2 < 0.1.2`。[从控制台升级 Agent](#从控制台升级-agent) 也遵循此顺序。
 
 正式版源码打包运行 `sh deploy/package.sh 0.1.1`，在 `dist/` 生成四个 DEB 和摘要。只构建本机架构可在版本后追加 `"$(dpkg --print-architecture)"`。仅支持全新部署或 DEB 升级，不接管旧脚本安装。单独安装 DEB 时创建配置，不自动启用或启动服务。Agent 依赖 sudo 和系统 CA，ocserv 由管理员自行安装。
 
@@ -257,15 +257,17 @@ sudo ocpilot doctor agent
 
 ### 从控制台升级 Agent
 
-先按下节升级 Server。控制台会把 Agent 升到与 Server 相同的正式版。升级期间 Agent 暂停采集，ocserv 照常运行。
+先按下节升级 Server。控制台只把 Agent 升到 Server 当前版本，允许在 RC 和正式版之间跨版本向上升级，不允许同版重装或降级。例如 `0.1.2` 可以升到 `0.1.3-rc.1`，不能回到 `0.1.2-rc.1`。升级期间 Agent 暂停采集，ocserv 照常运行。
 
 1. 打开「节点」，点击 Agent 版本号旁的「升级」。桌面端展开节点详情后，按钮在右侧详情栏。核对节点名和新旧版本，点击「确认升级」。节点须在 60 秒内开始升级，无需在 60 秒内完成。
 2. 在「运维 → 操作记录」查看结果。中心收到安装成功的回报和新版 Agent 的心跳后，才会显示成功。
 3. 检查节点世代、流量和补传进度，确认正常后再升级下一台。
 
-**没有升级按钮？** 先检查节点是否在线、Agent 版本是否低于 Server。旧版 Agent 若不支持远程升级，需先手动安装一次新版 DEB。自定义数据库路径、开发构建和 RC 升级请按下节手动操作。
+**没有升级按钮？** 先检查节点是否在线、Agent 版本是否低于 Server。旧版 Agent 若不支持远程升级，需先手动安装一次新版 DEB。自定义数据库路径和开发构建请按下节手动操作。
 
-节点需能通过 HTTPS 访问 `api.github.com`、`github.com` 和 `release-assets.githubusercontent.com`。升级程序只接受 `GentleKingson/ocserv-pilot` 对应标签的不可变正式发布，按 `SHA256SUMS` 校验安装包，并核对包名、版本和架构。查询失败、遇到限流或发布仍可修改时，Agent 会继续运行。校验依赖 GitHub 和仓库发布者，不使用独立签名。
+**旧 Agent 拒绝 RC 目标？** 只支持升级到正式版的旧 Agent 也可能显示升级按钮。首次升级到 RC 时，请手动安装新版 DEB，或先通过控制台升到支持 RC 目标的正式版。
+
+节点需能通过 HTTPS 访问 `api.github.com`、`github.com` 和 `release-assets.githubusercontent.com`。升级程序只接受 `GentleKingson/ocserv-pilot` 对应标签的不可变发布，RC 必须标记为预发布，正式版必须未标记为预发布。程序按 `SHA256SUMS` 校验安装包，并核对包名、版本和架构。查询失败、遇到限流或发布仍可修改时，Agent 会继续运行。校验依赖 GitHub 和仓库发布者，不使用独立签名。
 
 校验通过后，systemd 临时服务停止 Agent，备份配置、数据目录和断线 Spool，再用 dpkg 安装新包并启动 Agent。
 

@@ -135,7 +135,7 @@ func invoke(parent context.Context, deadline time.Time, task protocol.Command) s
 	until := now + int64(remaining)
 	var request any = ocserv.Execution{Action: task.Action, Deadline: until}
 	if task.Upgrade != "" {
-		if task.Action != (ocserv.Action{}) || !protocol.NewerStable(task.Upgrade, releaseVersion) {
+		if task.Action != (ocserv.Action{}) || !protocol.NewerRelease(task.Upgrade, releaseVersion) {
 			return "rejected"
 		}
 		verb = "upgrade"

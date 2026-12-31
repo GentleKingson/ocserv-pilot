@@ -407,11 +407,12 @@ func TestAdmin(t *testing.T) {
 	}
 	h.Results, h.Version = nil, "v1.1.12"
 	beat()
+	releaseVersion = "1.2.3-rc.1"
 	upgrade := url.Values{"id": {"1"}, "action": {"upgrade"}, "epoch": {h.EpochID}, "version": {releaseVersion}, "csrf": {csrf[1]}}
 	request("/operations", upgrade, 400) // 旧版没有升级入口。
 	h.CanUpgrade = true
 	beat()
-	if !strings.Contains(request("/nodes", nil, 200).Body.String(), "升级至 v1.2.3") {
+	if !strings.Contains(request("/nodes", nil, 200).Body.String(), "升级至 v1.2.3-rc.1") {
 		t.Fatal("missing upgrade action")
 	}
 	upgrade.Set("version", "1.3.0")
@@ -432,11 +433,15 @@ func TestAdmin(t *testing.T) {
 	if len(beat().Confirmed) != 0 || !strings.Contains(request("/nodes", nil, 200).Body.String(), "升级中") {
 		t.Fatal("upgrade confirmed before target version heartbeat")
 	}
-	h.Version = "v1.2.3"
-	if len(beat().Confirmed) != 1 || !strings.Contains(request("/operations", nil, 200).Body.String(), "升级 Agent 至 v1.2.3") {
+	h.Version = "v1.2.3-rc.1"
+	if len(beat().Confirmed) != 1 || !strings.Contains(request("/operations", nil, 200).Body.String(), "升级 Agent 至 v1.2.3-rc.1") {
 		t.Fatal("upgrade result missing")
 	}
 	request("/operations", upgrade, 400)
+	releaseVersion = "1.2.3"
+	if !strings.Contains(request("/nodes", nil, 200).Body.String(), `升级至 v1.2.3"`) {
+		t.Fatal("missing stable upgrade after RC")
+	}
 	h.Results = nil
 	h.Bans = json.RawMessage(`[{"IP":"192.0.2.2"},{"IP":"192.0.2.3"}]`)
 	beat()

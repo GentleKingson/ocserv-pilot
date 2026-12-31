@@ -3,8 +3,9 @@ set -euo pipefail
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C DEBIAN_FRONTEND=noninteractive
 umask 077
 [[ $EUID == 0 && $# == 3 && $1 =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ &&
-   $2 =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && $3 =~ ^[0-9]+$ ]] || exit 1
+   $2 =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?$ && $3 =~ ^[0-9]+$ ]] || exit 1
 id=$1 version=$2 deadline=$3
+deb_version=${version/-rc./\~rc.}
 pkg=ocservpilot-agent
 data=/var/lib/ocservpilot
 work='' backup='' restart=no
@@ -26,7 +27,7 @@ finish() {
         result failed || echo '写入升级结果失败' >&2
         # 只恢复完整配置的包，绝不覆盖可能已经迁移的数据库或期间新增的断线事件。
         if [[ $restart == yes ]]; then
-            if state=$(installed) && [[ $state == "install ok installed $old" || $state == "install ok installed $version" ]]; then
+            if state=$(installed) && [[ $state == "install ok installed $old" || $state == "install ok installed $deb_version" ]]; then
                 timeout 120 systemctl start "$pkg" || echo '启动 Agent 失败' >&2
             else
                 echo 'Agent 包状态异常，需人工修复' >&2
@@ -46,14 +47,14 @@ cd "$work"
 state=$(installed)
 [[ $state == 'install ok installed '* ]]
 old=${state##* }
-dpkg --compare-versions "$version" gt "$old"
+dpkg --compare-versions "$deb_version" gt "$old"
 [[ ! -L /etc/ocservpilot/agent.json && $(stat -c %u:%G:%a /etc/ocservpilot/agent.json) == 0:ocservpilot:640 ]]
 /usr/bin/ocpilot-agent upgrade-download "$version" "$deadline" "$old"
 arch=$(dpkg --print-architecture)
 package=$(timeout 10 dpkg-deb -f agent.deb Package)
 target=$(timeout 10 dpkg-deb -f agent.deb Version)
 platform=$(timeout 10 dpkg-deb -f agent.deb Architecture)
-[[ $package == "$pkg" && $target == "$version" && $platform == "$arch" ]] || { echo '升级包元数据不符' >&2; exit 1; }
+[[ $package == "$pkg" && $target == "$deb_version" && $platform == "$arch" ]] || { echo '升级包元数据不符' >&2; exit 1; }
 [[ $(installed) == "$state" ]]
 timeout 10 systemctl is-active --quiet "$pkg"
 restart=yes
@@ -64,7 +65,7 @@ timeout 300 tar -C / --sparse -cf "$backup/agent.tar.partial" etc/ocservpilot/ag
 mv -T "$backup/agent.tar.partial" "$backup/agent.tar"
 echo "Agent 备份：$backup/agent.tar"
 timeout 180 dpkg --no-triggers --refuse-downgrade -i ./agent.deb
-[[ $(installed) == "install ok installed $version" ]]
+[[ $(installed) == "install ok installed $deb_version" ]]
 result success
 restart=no
 timeout 120 systemctl start "$pkg"

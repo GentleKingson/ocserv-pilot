@@ -547,7 +547,7 @@ func (p *page) loadNodes(n *Nodes) error {
 		v.UpgradeStatus = upgrades[v.ID]
 		if p.Path == "/nodes" && v.UpgradeStatus == "" && !v.Offline(p.Now) {
 			v.UpgradeTarget = upgradeTarget(v.Heartbeat)
-			if !v.CanUpgrade && protocol.NewerStable(releaseVersion, v.Version) {
+			if !v.CanUpgrade && protocol.NewerRelease(releaseVersion, v.Version) {
 				v.UpgradeStatus = "需手动升级"
 			}
 		}

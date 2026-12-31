@@ -48,7 +48,7 @@ func decodeUpgrade(data []byte, current string, now int64) (upgradeRequest, erro
 	tok, err := d.Token()
 	id, parseErr := uuid.Parse(req.ID)
 	if err != nil || tok != json.Delim('}') || d.Decode(new(any)) != io.EOF ||
-		parseErr != nil || id == uuid.Nil || id.String() != req.ID || !protocol.NewerStable(req.Version, current) ||
+		parseErr != nil || id == uuid.Nil || id.String() != req.ID || !protocol.NewerRelease(req.Version, current) ||
 		req.Deadline <= now || req.Deadline-now > int64(time.Minute) {
 		return req, invalid
 	}
@@ -126,7 +126,7 @@ func validUpgradeRelease(data []byte, tag string) bool {
 		Draft, Prerelease *bool
 	}
 	return json.Unmarshal(data, &r) == nil && r.Tag == tag && r.Immutable &&
-		r.Draft != nil && !*r.Draft && r.Prerelease != nil && !*r.Prerelease
+		r.Draft != nil && !*r.Draft && r.Prerelease != nil && *r.Prerelease == strings.Contains(tag, "-rc.")
 }
 
 // DownloadUpgrade 仅由 root 单元在私有临时目录调用。截止时间限制启动，下载另设总时限。
@@ -134,7 +134,7 @@ func DownloadUpgrade(version, deadline, installed string) error {
 	until, err := strconv.ParseInt(deadline, 10, 64)
 	now, clockErr := ocserv.Monotonic()
 	if os.Geteuid() != 0 || err != nil || clockErr != nil || until <= now || until-now > int64(time.Minute) ||
-		!protocol.NewerStable(version, releaseVersion) || installed != strings.Replace(releaseVersion, "-rc.", "~rc.", 1) {
+		!protocol.NewerRelease(version, releaseVersion) || installed != strings.Replace(releaseVersion, "-rc.", "~rc.", 1) {
 		return errors.New("升级已过期或本机版本不匹配")
 	}
 	var cfg struct{ Database string }
@@ -151,7 +151,7 @@ func DownloadUpgrade(version, deadline, installed string) error {
 		return err
 	}
 	if !validUpgradeRelease(buf.Bytes(), tag) {
-		return errors.New("要求指定标签的不可变正式发布")
+		return errors.New("要求标签和预发布标记匹配的不可变发布")
 	}
 	base := "https://github.com/" + repo + "/releases/download/" + tag + "/"
 	buf.Reset()
