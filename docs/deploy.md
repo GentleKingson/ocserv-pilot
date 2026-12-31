@@ -410,6 +410,14 @@ sudo env OCSERV_CONF=/etc/ocserv/custom.conf HOOK_DETACHED=yes apt remove ocserv
 | `/etc/sudoers.d/ocservpilot` | `root:root` | `0440` |
 | `/usr/lib/systemd/system/ocservpilot-{server,agent}.service` | `root:root` | `0644` |
 
+### 节点和连接诊断
+
+控制台只展示 IPv4 连接地址。节点封禁数来自 `occtl --json show ip bans` 的 IPv4 列表，解封仅接受该列表中的 IPv4 地址。列表缺失、过期或含无效记录时，封禁数显示为 `—`；有效列表没有 IPv4 地址时显示为 0。
+
+在「节点」选择节点，查看 ocserv 启动时间、运行时长、本次启动以来的认证失败次数和封禁 IP 数。中心仅在同一次启动的连续有效样本间计算失败增量。离线、采样间隔满 90 秒或计数回退时不显示增量。心跳正常但服务状态满 90 秒未更新时，页面标记旧数据；检测到重启后提示 10 分钟。
+
+在「活跃连接」点击「详情」查看该次采样的客户端、隧道、加密、压缩和限速信息。打开时暂停列表刷新，关闭后重新获取。旧 Agent 或心跳超过 4 MiB 时可能只显示基础信息。缺失字段显示为 `—`，不表示零或未启用。诊断信息只保存在中心内存中，不参与流量入账。
+
 ### 默认周期与阈值
 
 | 项目 | 周期或触发条件 |

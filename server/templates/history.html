@@ -28,7 +28,7 @@
 </tr>{{else}}<tr><td colspan="5" class="empty">所选时段暂无流量数据</td></tr>{{end}}</tbody></table></div></section></div>
 {{else}}<section><div class="row"><h2>历史连接 <small>差值 = 断开上报 − 基线 − 采样累计</small></h2>{{template "legend"}}</div>
 <div class="scroll"><table class="audits"><thead><tr><th>节点 / 用户</th><th title="{{.TZName}}">开始 / 结束（{{.TZLabel}}）</th><th>客户端 IP / VPN IP</th><th>采样累计</th><th>断开上报</th><th>差值</th><th>结束方式</th></tr></thead><tbody>
-{{range $i, $audit := .Audits}}<tr><td>{{nodeLabel .Name .NodeID}}<br><small>{{.Username}}</small></td><td>{{with .StartedAt}}{{$.Stamp .}}{{else}}—{{end}}<br>{{$.Stamp .EndedAt}}</td><td>{{or .RemoteIP "—"}}<br>{{if or .IPv4 .IPv6}}{{.IPv4}} {{.IPv6}}{{else}}—{{end}}</td>
+{{range $i, $audit := .Audits}}<tr><td>{{nodeLabel .Name .NodeID}}<br><small>{{.Username}}</small></td><td>{{with .StartedAt}}{{$.Stamp .}}{{else}}—{{end}}<br>{{$.Stamp .EndedAt}}</td><td>{{or (ipv4 .RemoteIP) "—"}}<br>{{or (ipv4 .IPv4) "—"}}</td>
 <td><span class="up" title="{{.CountedUp}} B">{{size .CountedUp}}</span><br><span class="down" title="{{.CountedDown}} B">{{size .CountedDown}}</span></td>
 <td>{{with .FinalUp}}<span class="up" title="{{.}} B">{{size .}}</span>{{else}}—{{end}}<br>{{with .FinalDown}}<span class="down" title="{{.}} B">{{size .}}</span>{{else}}—{{end}}</td>
 <td{{if .Mismatch}} class="mismatch"{{end}}>{{with .DiffUp}}<span class="up" title="{{.}} B">{{size .}}</span>{{else}}—{{end}}<br>{{with .DiffDown}}<span class="down" title="{{.}} B">{{size .}}</span>{{else}}—{{end}}</td>

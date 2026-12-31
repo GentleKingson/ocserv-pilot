@@ -77,8 +77,8 @@ func (l *ledger) recordSample(now time.Time, users []Sample, complete bool) erro
 			id = uuid.NewString()
 			// 起点只有秒精度。完整快照已登记当时的旧连接，之后才出现的同秒连接从零计。
 			incomplete = s.ConnectedAt < l.since || s.ConnectedAt == l.since && l.firstSnapshot == nil
-			_, err = tx.Exec(`INSERT INTO sessions(session_id,pid,username,started_at,device,remote_ip,ipv4,ipv6,incomplete)
-                VALUES(?,?,?,?,?,?,?,?,?)`, id, s.PID, s.Username, s.ConnectedAt, s.Device, s.RemoteIP, s.IPv4, s.IPv6, incomplete)
+			_, err = tx.Exec(`INSERT INTO sessions(session_id,pid,username,started_at,device,remote_ip,ipv4,incomplete)
+                VALUES(?,?,?,?,?,?,?,?)`, id, s.PID, s.Username, s.ConnectedAt, s.Device, s.RemoteIP, s.IPv4, incomplete)
 		}
 		if err != nil {
 			return err

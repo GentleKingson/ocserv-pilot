@@ -21,6 +21,7 @@ import (
 	"time"
 	_ "time/tzdata"
 
+	"github.com/GentleKingson/ocserv-pilot/ocserv"
 	"github.com/GentleKingson/ocserv-pilot/protocol"
 )
 
@@ -153,6 +154,7 @@ var pages = template.Must(template.New("").Funcs(template.FuncMap{
 	"release":   func() string { return releaseVersion },
 	"build":     func() buildInfo { return consoleVersion },
 	"parts":     strings.Fields,
+	"ipv4":      ocserv.IPv4Address,
 	"size":      func(v int64) string { return units(float64(v)) }, "rate": units,
 	"percent": func(n, total int64) string { return fmt.Sprintf("%.1f%%", 100*float64(n)/float64(total)) },
 	"reason": func(code string) string {
@@ -170,8 +172,24 @@ var pages = template.Must(template.New("").Funcs(template.FuncMap{
 		}
 		return code
 	},
-	"elapsed":  func(now, start int64) int64 { return max(0, now-start) },
-	"duration": func(now, start int64) string { return (time.Duration(max(0, now-start)) * time.Second).String() },
+	"elapsed": func(now, start int64) int64 { return max(0, now-start) },
+	"duration": func(now, start int64) string {
+		seconds := max(0, now-start)
+		return fmt.Sprintf("%02d:%02d:%02d", seconds/3600, seconds/60%60, seconds%60)
+	},
+	"compact": func(value string) string {
+		number, unit, _ := strings.Cut(value, " ")
+		if strings.Contains(number, ".") {
+			number = strings.TrimRight(strings.TrimRight(number, "0"), ".")
+		}
+		return number + " " + unit
+	},
+	"uptime": func(seconds int64) string {
+		if seconds < 3600 {
+			return fmt.Sprintf("%d 分 %d 秒", seconds/60, seconds%60)
+		}
+		return fmt.Sprintf("%d 天 %02d:%02d", seconds/86400, seconds/3600%24, seconds/60%60)
+	},
 }).ParseFS(assets, "templates/*"))
 
 func loadLocation(name string) (*time.Location, bool) {
@@ -381,7 +399,7 @@ type nodeView struct {
 	Last                         *int64
 	Clock                        *protocol.Clock
 	Pending                      []string
-	BansFresh                    bool
+	ServiceStale, RecentRestart  bool
 	UpgradeTarget, UpgradeStatus string
 	Snapshot
 }
@@ -436,6 +454,18 @@ func (p page) NowClock() string {
 
 func (p page) Stamp(v int64) string {
 	return time.Unix(v, 0).In(p.location()).Format("2006-01-02 15:04:05")
+}
+
+func (p page) ShortStamp(v int64) string {
+	t := time.Unix(v, 0).In(p.location())
+	now := p.Now.In(t.Location())
+	if t.Year() != now.Year() {
+		return p.Stamp(v)
+	}
+	if t.YearDay() != now.YearDay() {
+		return t.Format("01-02 15:04:05")
+	}
+	return t.Format("15:04:05")
 }
 
 func (p page) StampTZ(v int64) string {
@@ -562,6 +592,12 @@ func (p *page) loadNodes(n *Nodes) error {
 			v.State, v.Stale = "离线", true
 		default:
 			p.Online++
+			if v.StatusAt.IsZero() {
+				v.ServiceStale = p.Now.Sub(v.WaitingSince) >= statusAfter
+			} else {
+				v.ServiceStale = p.Now.Sub(v.StatusAt) >= statusAfter || v.StatusAt.Before(v.WaitingSince)
+				v.RecentRestart = !v.ServiceStale && !v.Service.ClockIssue && p.Now.Sub(v.RestartedAt) < 10*time.Minute
+			}
 			if v.CollectionFailed || p.Now.Sub(v.OnlineAt) >= 30*time.Second {
 				v.State, v.Stale = "采集异常", true
 				p.Incomplete = true

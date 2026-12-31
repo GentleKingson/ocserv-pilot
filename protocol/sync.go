@@ -10,6 +10,7 @@ import (
 )
 
 const BatchSize = 100
+const MaxHeartbeatBytes = 4 << 20
 
 var release = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-rc\.([1-9][0-9]*))?$`)
 
@@ -58,9 +59,10 @@ type Heartbeat struct {
 	Version    string
 	Clock      *Clock
 	// nil 表示本轮失败，空数组表示采集成功且无人在线。
-	Online       []OnlineUser
-	Partial      bool
-	Status, Bans json.RawMessage `json:",omitempty"`
+	Online         []OnlineUser
+	Partial        bool
+	DetailsOmitted bool            `json:",omitempty"`
+	Status, Bans   json.RawMessage `json:",omitempty"`
 }
 
 type HourKey struct {

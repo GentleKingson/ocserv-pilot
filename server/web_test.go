@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -315,11 +316,12 @@ func TestAdmin(t *testing.T) {
 	for i, user := range []string{"A", "a", "A"} {
 		h.Online = append(h.Online, protocol.OnlineUser{SessionID: uuid.NewString(), User: ocserv.User{PID: 10 + i, Username: user, State: "connected", Device: "tun0", ConnectedAt: 10}})
 	}
-	h.Bans = json.RawMessage(`[{"IP":"invalid"},{"IP":"2001:0DB8::1"},{"IP":7}]`)
+	h.Bans = json.RawMessage(`[{"IP":"invalid"},{"IP":"2001:0DB8::1"},{"IP":7},{"IP":"192.0.2.1"}]`)
 	if !strings.Contains(request("/online", nil, 200).Body.String(), "当前无活跃连接") {
 		t.Fatal("missing empty state before first heartbeat")
 	}
-	h.Status = json.RawMessage(`{"status":"ok"}`)
+	h.Status = json.RawMessage(`{"raw_up_since":1,"uptime":0,"Total authentication failures":326,"IPs in ban list":0}`)
+	h.Online[0].Detail = &ocserv.ConnectionDetail{UserAgent: "client <script>", DTLS: "AES-256-GCM", LimitTX: "2.0 MB/s"}
 	beat()
 	firstTick := n.Latest(1).Received.Add(6 * time.Second)
 	n.sampleRates(firstTick)
@@ -335,7 +337,16 @@ func TestAdmin(t *testing.T) {
 	}
 	statusAt := n.Latest(1).StatusAt
 	if statusAt.IsZero() || n.Latest(1).Status != nil {
-		t.Fatal("expected only status timestamp")
+		t.Fatal("missing status timestamp or retained raw payload")
+	}
+	if !strings.Contains(body, "326 次") || !strings.Contains(body, "封禁 IP<b>—</b>") || !strings.Contains(body, "0 分 0 秒") {
+		t.Fatal("missing service metrics or zero values")
+	}
+	connections := request("/online", nil, 200).Body.String()
+	for _, want := range []string{"client &lt;script&gt;", "AES-256-GCM", "2.0 MB/s", "Agent 未上报扩展信息"} {
+		if !strings.Contains(connections, want) {
+			t.Fatalf("missing connection detail: %s", want)
+		}
 	}
 	for _, want := range []string{`aria-controls="epoch-1"`, `id="epoch-1" hidden`, `当前数据库 ID <code>` + h.EpochID + `</code>`, `href="/traffic?node=1"`, `href="/audits?node=1"`} {
 		if !strings.Contains(body, want) {
@@ -343,13 +354,13 @@ func TestAdmin(t *testing.T) {
 		}
 	}
 	h.Status = nil
-	if body := request("/online", nil, 200).Body.String(); strings.Count(body, `data-value="0">0s</td>`) != 3 {
+	if body := request("/online", nil, 200).Body.String(); strings.Count(body, `data-value="0">00:00:00</td>`) != 3 {
 		t.Fatal("negative connection duration or sort key")
 	}
 	if body := request("/", nil, 200).Body.String(); strings.Contains(body, "部分节点离线") || !strings.Contains(body, "0 / 3 条连接") {
 		t.Fatal("first rate sample reported as a node issue")
 	}
-	if s := n.Latest(1); s.InvalidBans != 2 || len(s.BanList) != 1 || s.BanList[0].IP != "2001:db8::1" {
+	if s := n.Latest(1); s.InvalidBans != 2 || len(s.BanList) != 1 || s.BanList[0].IP != "192.0.2.1" {
 		t.Fatal(s.BanList, s.InvalidBans)
 	}
 	if body := request("/operations", nil, 200).Body.String(); !strings.Contains(body, "已跳过 2 条") || !strings.Contains(body, `data-node-name="test node #1"`) {
@@ -374,8 +385,11 @@ func TestAdmin(t *testing.T) {
 	if body := request("/operations", nil, 200).Body.String(); !strings.Contains(body, "无可用封禁记录") || strings.Contains(body, "暂无封禁 IP") || strings.Contains(body, `value="unban"`) {
 		t.Fatal("malformed ban list treated as valid or old target retained")
 	}
-	h.Bans = json.RawMessage(`[]`)
+	h.Bans = json.RawMessage(`[{"IP":"2001:db8::1"},{"IP":"::ffff:192.0.2.1"}]`)
 	beat()
+	if !strings.Contains(request("/nodes", nil, 200).Body.String(), "封禁 IP<b>0 个</b>") {
+		t.Fatal("IPv6-only list should report zero IPv4 bans")
+	}
 	if body := request("/operations", nil, 200).Body.String(); !strings.Contains(body, "暂无封禁 IP") || strings.Contains(body, "封禁数据异常") {
 		t.Fatal("valid empty list did not clear warning")
 	}
@@ -443,8 +457,14 @@ func TestAdmin(t *testing.T) {
 		t.Fatal("missing stable upgrade after RC")
 	}
 	h.Results = nil
-	h.Bans = json.RawMessage(`[{"IP":"192.0.2.2"},{"IP":"192.0.2.3"}]`)
+	h.Bans = json.RawMessage(`[{"IP":"192.0.2.2"},{"IP":"192.0.2.3"},{"IP":"2001:db8::1"}]`)
 	beat()
+	if !strings.Contains(request("/nodes", nil, 200).Body.String(), "封禁 IP<b>2 个</b>") {
+		t.Fatal("node count must follow the IPv4 list, not the status total")
+	}
+	if _, err := db.Exec(`INSERT INTO commands(id,node_id,epoch_id,action,created_at,expires_at) VALUES(?,1,?,?,unixepoch(),unixepoch()+60)`, uuid.NewString(), h.EpochID, `{"Kind":"unban","IP":"2001:db8::1"}`); err != nil {
+		t.Fatal(err)
+	}
 	unban := url.Values{"id": {"1"}, "epoch": {h.EpochID}, "action": {"unban"}, "csrf": {csrf[1]}, "ip": {"192.0.2.2"}}
 	snapshot := func() string {
 		body := request("/operations", nil, 200).Body.String()
@@ -455,6 +475,9 @@ func TestAdmin(t *testing.T) {
 		return match[1]
 	}
 	unban.Set("snapshot", snapshot())
+	unban.Set("ip", "2001:db8::1")
+	request("/operations", unban, 400)
+	unban.Set("ip", "192.0.2.2")
 	request("/operations", unban, 303)
 	request("/operations", unban, 400)
 	h.Bans = nil
@@ -514,6 +537,42 @@ func TestAdmin(t *testing.T) {
 	request("/nodes", form, 303)
 }
 
+func TestServiceSnapshots(t *testing.T) {
+	var s Snapshot
+	now := time.Unix(10000, 0)
+	sample := func(after, started, failures int64) {
+		t.Helper()
+		now = now.Add(time.Duration(after) * time.Second)
+		s.Received = now.Add(-10 * time.Second)
+		status, err := parseService(protocol.Heartbeat{NodeTime: now.Unix(), Status: json.RawMessage(fmt.Sprintf(
+			`{"raw_up_since":%d,"uptime":%d,"Total authentication failures":%d}`, started, now.Unix()-started, failures))})
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.updateService(now, status)
+		s.Received = now
+	}
+	sample(0, 9000, 326)
+	s.updateService(now.Add(10*time.Second), nil)
+	s.updateService(now.Add(20*time.Second), &serviceStatus{})
+	sample(61, 9000, 329)
+	if s.FailureDelta == nil || *s.FailureDelta != 3 || s.Interval != 61 {
+		t.Fatal("ordinary heartbeat changed the comparison baseline")
+	}
+	sample(60, 9000, 1)
+	if s.FailureDelta != nil || !s.RestartedAt.IsZero() {
+		t.Fatal("counter rollback alone is not a restart")
+	}
+	sample(60, 10145, 2)
+	if s.FailureDelta != nil || !s.RestartedAt.Equal(now) {
+		t.Fatal("failed to isolate new service lifetime")
+	}
+	sample(90, 10200, 4)
+	if !s.RestartedAt.IsZero() || s.FailureDelta != nil {
+		t.Fatal("compared stale service snapshots")
+	}
+}
+
 func TestNodeIssues(t *testing.T) {
 	p := page{Nodes: []nodeView{
 		{State: "已吊销"}, {Authorized: true, State: "等待心跳"}, {Fresh: true},
@@ -521,6 +580,25 @@ func TestNodeIssues(t *testing.T) {
 	}}
 	if got := p.NodeIssues(); got != 2 {
 		t.Fatalf("expected stale and partial nodes only, got %d", got)
+	}
+}
+
+func TestConnectionDisplay(t *testing.T) {
+	p := page{Now: time.Date(2026, 1, 2, 0, 5, 0, 0, time.UTC), Loc: time.FixedZone("UTC+8", 8*3600)}
+	p.Nodes = []nodeView{{Fresh: true, Snapshot: Snapshot{Received: p.Now, OnlineAt: p.Now, Heartbeat: protocol.Heartbeat{
+		NodeTime: p.Now.Unix(), Online: []protocol.OnlineUser{{
+			User:      ocserv.User{PID: 421, ConnectedAt: p.Now.Add(-25*time.Hour - 2*time.Second).Unix()},
+			RateValid: true, UpRate: 100, DownRate: 12500,
+		}},
+	}}}}
+	var html bytes.Buffer
+	if err := pages.ExecuteTemplate(&html, "online", &p); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"PID 421", "08:05:00", "01-01 07:04:58", "25:00:02", "100 B/s", "12.5 KB/s"} {
+		if !strings.Contains(html.String(), want) {
+			t.Errorf("missing %q in connection view", want)
+		}
 	}
 }
 

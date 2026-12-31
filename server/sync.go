@@ -49,7 +49,7 @@ func (n *Nodes) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, unauthorized.Error(), http.StatusUnauthorized)
 		return
 	}
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<20))
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, protocol.MaxHeartbeatBytes))
 	if body == &b {
 		dec.DisallowUnknownFields()
 	}
@@ -87,13 +87,45 @@ func (n *Nodes) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func parseService(h protocol.Heartbeat) (*serviceStatus, error) {
+	if h.Status == nil {
+		return nil, nil
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(h.Status, &fields) != nil || fields == nil {
+		return nil, invalid
+	}
+	// occtl 各版的附加字段不同。某一项损坏不应导致整批在线连接失效。
+	read := func(key string) *int64 {
+		raw := fields[key]
+		if raw == nil {
+			return nil
+		}
+		var value *int64
+		if json.Unmarshal(raw, &value) != nil || value == nil || *value < 0 ||
+			(key != "Total authentication failures" && *value > 1<<32-1) || (key == "raw_up_since" && *value == 0) {
+			return nil
+		}
+		return value
+	}
+	s := &serviceStatus{Started: read("raw_up_since"), Uptime: read("uptime"), Failures: read("Total authentication failures")}
+	if s.Started != nil && s.Uptime != nil {
+		// 两项都来自节点，不能用中心的墙钟判断服务是否重启。
+		age := h.NodeTime - *s.Started - *s.Uptime
+		s.ClockIssue = age < -1 || age >= int64(offlineAfter.Seconds())
+	}
+	return s, nil
+}
+
 func (n *Nodes) heartbeat(ctx context.Context, auth string, h protocol.Heartbeat, ack *protocol.Receipt) error {
 	if h.NodeID <= 0 || !validID(h.EpochID) || h.NodeTime <= 0 || h.Version == "" || h.Clock != nil && h.Clock.RTT < 0 {
 		return invalid
 	}
-	if h.Status != nil && (!json.Valid(h.Status) || h.Status[0] != '{') {
-		return invalid
+	status, err := parseService(h)
+	if err != nil {
+		return err
 	}
+	h.Status = nil
 	if len(h.Results) > protocol.BatchSize {
 		return invalid
 	}
@@ -108,7 +140,10 @@ func (n *Nodes) heartbeat(ctx context.Context, auth string, h protocol.Heartbeat
 	}
 	seen := make(map[int]bool)
 	sessions := make(map[string]bool)
-	for _, u := range h.Online {
+	for i, u := range h.Online {
+		if !u.Detail.Valid() {
+			h.Online[i].Detail = nil
+		}
 		if (u.CountedUp == nil) != (u.CountedDown == nil) || u.CountedUp != nil && (*u.CountedUp < 0 || *u.CountedDown < 0) {
 			return invalid
 		}
@@ -156,6 +191,9 @@ func (n *Nodes) heartbeat(ctx context.Context, auth string, h protocol.Heartbeat
 	if skipped > 0 {
 		slog.Warn("跳过无效封禁记录", "node_id", h.NodeID, "count", skipped)
 	}
+	if status != nil && (status.Started == nil || status.Uptime == nil || status.Failures == nil) {
+		slog.Warn("服务指标缺失或无效", "node_id", h.NodeID)
+	}
 	up, down, valid := sumRates(h.Online)
 	sample := rateSample{received: now, up: up, down: down,
 		valid:   valid > 0 || h.Online != nil && len(h.Online) == 0 && !h.Partial,
@@ -167,15 +205,13 @@ func (n *Nodes) heartbeat(ctx context.Context, auth string, h protocol.Heartbeat
 	n.pendingRates[h.NodeID] = q
 	h.Results = nil
 	s := n.latest[h.NodeID]
+	s.updateService(now, status)
 	s.CollectionFailed = h.Online == nil
 	if h.Online == nil {
 		h.Online = s.Online
+		h.DetailsOmitted = s.DetailsOmitted
 	} else {
 		s.OnlineAt = now
-	}
-	if h.Status != nil {
-		s.StatusAt = now
-		h.Status = nil
 	}
 	if h.Bans != nil {
 		s.BanList, s.InvalidBans, s.BansAt = bans, skipped, now

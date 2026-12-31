@@ -33,12 +33,60 @@ type Snapshot struct {
 	protocol.Heartbeat
 	Received                   time.Time
 	OnlineAt, StatusAt, BansAt time.Time
+	Service                    serviceStatus
+	WaitingSince, RestartedAt  time.Time
+	FailureDelta               *int64
+	Interval                   int64
 	BanList                    []ban
 	InvalidBans                int
 	CollectionFailed           bool
 }
 
 const offlineAfter = 30 * time.Second
+const statusAfter = 90 * time.Second
+
+type serviceStatus struct {
+	Started, Uptime, Failures *int64
+	ClockIssue                bool
+}
+
+// 只有连续收到的同一世代样本才能比较。普通心跳和解封后的补采不推进基线。
+func (s *Snapshot) updateService(now time.Time, status *serviceStatus) {
+	if s.Offline(now) {
+		s.WaitingSince = now
+		s.FailureDelta, s.RestartedAt = nil, time.Time{}
+	}
+	if status == nil || *status == (serviceStatus{}) {
+		return
+	}
+	prev, previousAt := s.Service, s.StatusAt
+	gap := now.Sub(previousAt)
+	s.Service, s.StatusAt, s.FailureDelta = *status, now, nil
+	if gap >= statusAfter || s.WaitingSince.After(previousAt) {
+		s.RestartedAt = time.Time{}
+		return
+	}
+	if prev.Started == nil || status.Started == nil || prev.ClockIssue || status.ClockIssue {
+		return
+	}
+	switch {
+	case *status.Started < *prev.Started:
+		s.Service.ClockIssue = true
+	case *status.Started > *prev.Started:
+		if status.Uptime != nil && prev.Uptime != nil && *status.Started >= *prev.Started+*prev.Uptime {
+			s.RestartedAt = now
+		} else {
+			s.Service.ClockIssue = true
+		}
+	case prev.Failures != nil && status.Failures != nil && *status.Failures >= *prev.Failures:
+		delta := *status.Failures - *prev.Failures
+		s.FailureDelta, s.Interval = &delta, int64(gap.Round(time.Second).Seconds())
+	}
+}
+
+func (s Snapshot) BansFresh(now time.Time) bool {
+	return !s.Offline(now) && !s.BansAt.Before(s.WaitingSince) && now.Sub(s.BansAt) < statusAfter
+}
 
 func (s Snapshot) Offline(now time.Time) bool {
 	return s.Received.IsZero() || now.Sub(s.Received) >= offlineAfter

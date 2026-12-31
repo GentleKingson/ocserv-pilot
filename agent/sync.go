@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -99,6 +100,20 @@ func retryAfter(value string) time.Time {
 func (c *reporter) post(ctx context.Context, path string, body any) (protocol.Receipt, error) {
 	var ack protocol.Receipt
 	data, err := json.Marshal(body)
+	if h, ok := body.(protocol.Heartbeat); ok && len(data) > protocol.MaxHeartbeatBytes {
+		// Online 与采样快照共享底层数组，只在超限时复制并省略扩展字段。
+		h.Online = slices.Clone(h.Online)
+		for i := range h.Online {
+			if h.Online[i].Detail != nil {
+				h.Online[i].Detail = nil
+				h.DetailsOmitted = true
+			}
+		}
+		data, err = json.Marshal(h)
+		if len(data) > protocol.MaxHeartbeatBytes {
+			return ack, errors.New("心跳基础数据超过 4 MiB")
+		}
+	}
 	if err != nil {
 		return ack, err
 	}
