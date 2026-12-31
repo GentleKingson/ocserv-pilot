@@ -21,8 +21,6 @@ type Nodes struct {
 	mu           sync.RWMutex
 	latest       map[int64]Snapshot
 	pendingRates map[int64]rateQueue
-	rates        [rateWindow / rateInterval]ratePoint
-	rateIndex    int
 }
 
 func NewNodes(db *sql.DB) *Nodes {

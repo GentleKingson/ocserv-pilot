@@ -40,7 +40,26 @@ func sumRates(users []protocol.OnlineUser) (up, down float64, valid int) {
 	return
 }
 
-func (n *Nodes) sampleRates(now time.Time) {
+func (n *Nodes) sampleRates(now time.Time) error {
+	point := n.takeRatePoint(now)
+	tx, err := n.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	// 缺测时也清理旧点，但不把缺测写成零速率。
+	if _, err = tx.Exec(`DELETE FROM rate_samples WHERE sampled_at<=? OR sampled_at>?`, now.Add(-rateWindow).Unix(), now.Unix()); err != nil {
+		return err
+	}
+	if point.At != 0 {
+		if _, err = tx.Exec(`INSERT OR REPLACE INTO rate_samples(sampled_at,up_rate,down_rate,partial) VALUES(?,?,?,?)`, point.At, point.Up, point.Down, point.Partial); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func (n *Nodes) takeRatePoint(now time.Time) ratePoint {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	var point ratePoint
@@ -65,20 +84,23 @@ func (n *Nodes) sampleRates(now time.Time) {
 		point.Down += sample.down
 		point.Partial = point.Partial || sample.partial
 	}
-	n.rates[n.rateIndex] = point
-	n.rateIndex = (n.rateIndex + 1) % len(n.rates)
+	return point
 }
 
-func (n *Nodes) recentRates(now time.Time) []ratePoint {
-	n.mu.RLock()
-	defer n.mu.RUnlock()
-	points := make([]ratePoint, 0, len(n.rates))
-	cutoff := now.Add(-rateWindow).Unix()
-	for i := range n.rates {
-		p := n.rates[(n.rateIndex+i)%len(n.rates)]
-		if p.At != 0 && p.At > cutoff && p.At <= now.Unix() {
-			points = append(points, p)
-		}
+func (n *Nodes) recentRates(now time.Time) ([]ratePoint, error) {
+	rows, err := n.read.Query(`SELECT sampled_at,up_rate,down_rate,partial FROM rate_samples
+		WHERE sampled_at>? AND sampled_at<=? ORDER BY sampled_at`, now.Add(-rateWindow).Unix(), now.Unix())
+	if err != nil {
+		return nil, err
 	}
-	return points
+	defer rows.Close()
+	var points []ratePoint
+	for rows.Next() {
+		var p ratePoint
+		if err := rows.Scan(&p.At, &p.Up, &p.Down, &p.Partial); err != nil {
+			return nil, err
+		}
+		points = append(points, p)
+	}
+	return points, rows.Err()
 }

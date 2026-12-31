@@ -373,7 +373,9 @@ func (n *Nodes) admin(w http.ResponseWriter, r *http.Request) error {
 	}
 	switch path {
 	case "/":
-		p.Rates = n.recentRates(p.Now)
+		if p.Rates, err = n.recentRates(p.Now); err != nil {
+			return err
+		}
 		err = p.overview(n.read)
 	case "/operations":
 		err = p.operations(n.read, r.URL.Query())

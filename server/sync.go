@@ -378,7 +378,9 @@ func Run(ctx context.Context, db *sql.DB, path, addr string) error {
 	for {
 		select {
 		case <-rates.C:
-			n.sampleRates(time.Now())
+			if err := n.sampleRates(time.Now()); err != nil {
+				slog.Error("保存实时速率失败", "error", err)
+			}
 		case err := <-done:
 			return err
 		case <-ctx.Done():
