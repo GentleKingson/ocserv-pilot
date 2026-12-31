@@ -1,11 +1,12 @@
 # OcservPilot 协作与实现规则
 
-先读当前仓库相关源码和 `docs/deploy.md`。项目面向个人及小团队的小规模自托管 ocserv 节点。以下规则适用于整个仓库。
+先读当前仓库相关源码和 `docs/deploy.md` 索引指向的相关章节。项目面向个人及小团队的小规模自托管 ocserv 节点。以下规则适用于整个仓库。
 
 ## 1. 沟通和推进
 
 - 中文直接说根因、结果或阻塞点。省略需求复述、客套开场、重复总结、防御性免责声明和收尾追问。平实肯定陈述，避免立靶和套话。
 - 引用代码用行内代码标注路径和行号，如 `server/auth.go:42`。命令输出、原始报错和专有名词照录。
+- README 带读者从安装走到核对一条断线记录。部署步骤写在 `docs/` 对应章节，`docs/deploy.md` 保留导航和共用步骤，发布流程写在 `tests/acceptance/README.md`。按任务写标题，命令前说明在哪台主机执行，命令后写可观察的结果。互斥操作分开给命令，删除数据前先写清影响。区分主分支和已发布版本，示例参数以对应标签的脚本为准。
 - 将用户观察和方案作为排查前提，先查源码、类型、调用链和已有测试，再下结论。能查证的事实自行核实。涉及 ocserv 原生行为时核对对应版本源码、真实输出或系统手册。
 - 规格明确时一次完成授权范围内的实现和靶向验证。非核心细节沿用仓库惯例或最简默认值，简短交代选择。核心路径遇契约冲突或技术硬阻断时立即说明具体阻塞与备选解，禁止静默降级、伪实现或绕开既定架构。
 - 无规格空仓从零立项、修改公共接口契约或核心架构、引入未经确认的新第三方依赖、执行破坏性操作前，用不超过 5 行说明 MVP 边界、选型、目录或变更影响，等用户确认。已确认的技术方案与依赖直接执行，不重复索要授权。
@@ -44,9 +45,9 @@
 
 - 单管理员。首次以服务账户交互运行 `ocpilot admin reset-password` 创建账号，后续重置撤销旧会话。bcrypt、随机 Session、HttpOnly、Secure、SameSite、CSRF。禁止默认密码。
 - Node Token 用 crypto/rand 生成 32 字节，中心 nodes 仅存 SHA-256 哈希，恒定时间比较。明文只在创建或轮换时展示一次。Agent 配置限制权限，凭据禁止写入 URL、日志和错误响应。验证 HTTPS 证书，管理员和节点凭据隔离。
-- Agent 用普通用户 ocservpilot。sudo -n 仅允许 root 所有的 `/usr/bin/ocpilot-agent` 的两个固定入口 privileged collect 和 privileged execute。禁止 sudoers 参数通配符。动态字段走受限标准输入，特权侧独立校验白名单、参数和目标，固定环境、绝对路径、参数数组、执行超时。禁止读取 Agent 可写的特权配置。
+- Agent 用普通用户 ocservpilot。`sudo -n` 只放行 root 所有的 `/usr/bin/ocpilot-agent` 的三个固定入口：`privileged collect`、`privileged execute`、`privileged upgrade`，见 [sudoers 模板](deploy/sudoers/ocservpilot)。禁止 sudoers 参数通配符。动态字段走受限标准输入，特权侧独立校验白名单、参数和目标，固定环境、绝对路径、参数数组、执行超时。禁止读取 Agent 可写的特权配置。
 - 只读采集使用精确命令别名和 `Defaults!OCP_COLLECT !log_allowed, !pam_session`。禁止对整个账户关闭 syslog。保留运维和拒绝日志。保留 visudo -cf 校验。doctor 在 20 秒内完成只读诊断，检查 sudoers 语法和必要授权，只采集一次 users。隔离验收比对 sudoers 和 Hook 模板，实测三项采集与拒绝对照，按 PID 核对 journal 无采集成功日志及 pam_unix(sudo:session) 记录。日志不可读、格式异常或对照缺失均导致验收失败。成功采集和心跳不逐条写日志，重复错误汇总。
-- 运行时特权动作严格限定 occtl。配置重载只用 `occtl reload`，不调用 systemctl。按用户踢出需冻结目标集合，逐条复核 PID、用户名、开始时间后按 ID 执行。允许解除指定 IP 封禁，禁止任意命令。
+- ocserv 运维只用 occtl。配置重载只用 `occtl reload`，不调用 systemctl。按用户断开连接时固定所选节点的目标集合，逐条复核 PID、用户名、开始时间后按 ID 执行。只允许解除最新列表中的指定 IPv4 封禁。Agent 升级只启动固定的临时升级服务，禁止任意命令。
 - 命令绑定 UUID、节点和 epoch_id。中心自创建计 60 秒，每次下发先查有效期并返回向下取整的剩余 ttl_seconds。Agent 用请求发起时的本地单调时间计时，扣除在途和排队耗时，执行前再次检查。禁止依靠双端墙钟一致或跨重启复用单调时间。心跳估算偏差并在 UI 和 doctor 告警。
 - 先持久化唯一执行标记，再产生副作用。重复投递只回传状态。崩溃导致结果未知时禁止自动重执行。过期、世代错误或会话目标变化直接拒绝。
 

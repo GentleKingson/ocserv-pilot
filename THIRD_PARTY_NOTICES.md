@@ -1,6 +1,6 @@
 # OcservPilot 第三方许可
 
-第三方代码和资源保留原作者的版权与许可。以下路径相对于源码根目录；两个 DEB 在 `/usr/share/doc/ocservpilot-角色/` 提供许可全文。
+第三方代码和资源保留原作者的版权与许可。表内链接指向源码树。按当前[打包脚本](deploy/package.sh)构建的 DEB 将下列文件平铺在 `/usr/share/doc/ocservpilot-server/` 或 `/usr/share/doc/ocservpilot-agent/`。
 
 | 组件 | 许可 | 随包文件 |
 | --- | --- | --- |
@@ -11,4 +11,6 @@
 | Chart.js 内嵌的 @kurkle/color 0.3.2 | MIT | [Color.LICENSE.md](server/static/Color.LICENSE.md) |
 | Lucide 图标及源自 Feather 的图标 | ISC、MIT | [Lucide.LICENSE.md](server/static/Lucide.LICENSE.md) |
 
-Go 模块的实际版本以 [go.mod](go.mod) 和构建目标为准。驱动的上游清单也列出测试和可选组件，详见其第 1 节与附录。发布源码包的 `vendor/` 包含 Go 模块源码和原始许可。ocserv、occtl 和反向代理由部署者另行安装。
+Go 模块版本见 [go.mod](go.mod)。SQLite 驱动的上游清单也列出测试和可选组件，详见其第 1 节与附录。[对应源码包](docs/source.md#许可证与对应源码)的 `vendor/` 包含 Go 模块源码和原始许可。ocserv、occtl 和反向代理由部署者另行安装。
+
+登录页日景图使用 NASA Earth Observatory 的 Blue Marble 地形图和云层纹理。作者、原图和处理说明见[登录页素材来源](DESIGN.md#components)。
