@@ -144,4 +144,11 @@ CGO_ENABLED=0 go test -count=1 -timeout=50s -skip '^TestAcceptance(Commands|Targ
 
 - [部署手册](docs/deploy.md)：反向代理配置、升级与卸载、常见排错及参数速查表
 - [验收指南](tests/acceptance/README.md)：隔离环境下的真实权限、sudo 日志静默与 Hook 验收流程
-- [Apache License 2.0](LICENSE)：项目开源许可；内嵌 Chart.js 许可见 [Chart.LICENSE.md](server/static/Chart.LICENSE.md)
+
+## 许可证
+
+Copyright © 2026 GentleKingson。OcservPilot 原创代码（Server、Agent、Web 前端和脚本）按 [GNU Affero General Public License 第 3 版](LICENSE)（`AGPL-3.0-only`，仅第 3 版）授权。你可以按该许可证使用、修改和再分发本软件。本软件不提供任何担保。
+
+2026-12-31 起本源码树采用上述许可。此前已按 Apache-2.0 发布的版本（包括 [v0.1.2](https://github.com/GentleKingson/ocserv-pilot/blob/v0.1.2/LICENSE)）保留原授权。第三方组件沿用[各自的许可](THIRD_PARTY_NOTICES.md)。
+
+发布包的对应源码见同一 [Release](https://github.com/GentleKingson/ocserv-pilot/releases) 下的 `ocservpilot-版本-source.tar.gz`。分发二进制或通过网络提供修改版时，请阅读[源码提供说明](docs/deploy.md#许可证与对应源码)。

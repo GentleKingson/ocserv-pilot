@@ -56,7 +56,19 @@ jobs:
         run: |
           go test -count=1 -timeout=50s -skip '^TestAcceptance(Commands|Target)$' ./...
           go test -count=1 -timeout=50s -exec 'sudo -n' -run '^TestAcceptance(Commands|Target)$' ./agent ./ocserv
-      - run: sh deploy/package.sh "${{ steps.versions.outputs.version }}"
+      - name: 构建 DEB 与对应源码，核对随包许可
+        env:
+          VERSION: ${{ steps.versions.outputs.version }}
+        run: |
+          root="ocservpilot-$VERSION"
+          git archive --prefix="$root/" HEAD | tar -x -C "$RUNNER_TEMP"
+          go mod vendor -o "$RUNNER_TEMP/$root/vendor"
+          mkdir -p dist
+          tar -C "$RUNNER_TEMP" -czf "dist/$root-source.tar.gz" "$root"
+          (cd dist && sha256sum "$root-source.tar.gz" > "$root-source.tar.gz.sha256")
+          export SOURCE_URL="https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION/$root-source.tar.gz"
+          sh deploy/package.sh "$VERSION"
+          bash tests/licenses.sh "$VERSION"
       - uses: actions/upload-artifact@v4
         id: packages
         with:
@@ -113,10 +125,13 @@ jobs:
           version=${GITHUB_REF_NAME#v}
           packages=(ocservpilot-{agent,server}_"$version"_{amd64,arm64}.deb)
           sha256sum "${packages[@]}" | diff - SHA256SUMS
+          source="ocservpilot-$version-source.tar.gz"
+          sha256sum "$source" | diff - "$source.sha256"
           if [[ $version == *-rc.* ]]; then
             flags=(--prerelease --latest=false)
           else
             flags=(--latest)
           fi
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --generate-notes --notes-start-tag "v${{ needs.build.outputs.baseline }}" "${flags[@]}" "${packages[@]}" SHA256SUMS
+            --notes "AGPL-3.0-only · [对应源码（含 Go 依赖）](https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/$source)" \
+            --generate-notes --notes-start-tag "v${{ needs.build.outputs.baseline }}" "${flags[@]}" "${packages[@]}" SHA256SUMS "$source" "$source.sha256"

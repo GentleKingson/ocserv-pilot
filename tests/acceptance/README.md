@@ -15,9 +15,9 @@
 
 ## 三阶段
 
-1. **build** 运行 [一键安装脚本回归](../install.sh) 和 Go 回归，确定上一正式 Release 和 ocserv 版本。首次无正式版时只接受 `0.1.0`，后续版本必须递增，草稿与预发布不作基线。[打包脚本](../../deploy/package.sh) 生成双架构 Server、Agent 四个 DEB 和 `SHA256SUMS`，作为同一份 Artifact 保留 30 天。
+1. **build** 运行 [一键安装脚本回归](../install.sh) 和 Go 回归，确定上一正式 Release 和 ocserv 版本。首次无正式版时只接受 `0.1.0`，后续版本必须递增，草稿与预发布不作基线。[打包脚本](../../deploy/package.sh) 生成双架构 Server、Agent 四个 DEB 和 `SHA256SUMS`。工作流从同一提交归档源码与 Go 依赖，单独生成源码摘要。[许可验收](../licenses.sh) 核对离线依赖、四个 DEB 的许可文件和源码地址。全部产物作为同一份 Artifact 保留 30 天。
 2. **acceptance** 按构建输出的 Artifact ID 下载并核对四个包的摘要。Debian 12/13、Ubuntu 22.04/24.04 分别使用原生 amd64 和 arm64 GitHub Hosted Runner，八项并行。每项用 rootful Podman 从[固定多架构索引摘要](images)构建本地镜像，校验 ocserv 和所需旧版 DEB，在一次性容器内依次验收手动部署和一键安装。
-3. **release** 仅 RC 或正式标签推送且八项全部成功时执行。只有此任务有仓库写权限。复核标签提交和同一 Artifact 的摘要后，发布四个 DEB 和摘要文件。
+3. **release** 仅 RC 或正式标签推送且八项全部成功时执行。只有此任务有仓库写权限。复核标签提交和同一 Artifact 的摘要后，发布四个 DEB、对应源码包和各自的摘要文件。
 
 失败时在对应矩阵任务查看阶段、异常类型和行号。其余环境继续执行。修复临时环境问题后使用 **Re-run failed jobs**。变更代码或需要重新构建时发起新的验收。禁止上传容器镜像、原始日志、密码或 Token。
 

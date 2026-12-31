@@ -80,6 +80,16 @@ sha256sum --check --ignore-missing SHA256SUMS
 
 正式版源码打包运行 `sh deploy/package.sh 0.1.1`，在 `dist/` 生成四个 DEB 和摘要。只构建本机架构可在版本后追加 `"$(dpkg --print-architecture)"`。仅支持全新部署或 DEB 升级，不接管旧脚本安装。单独安装 DEB 时创建配置，不自动启用或启动服务。Agent 依赖 sudo 和系统 CA，ocserv 由管理员自行安装。
 
+## 许可证与对应源码
+
+本源码树采用 [AGPL-3.0-only](../LICENSE)。此前按 Apache-2.0 发布的版本（含 v0.1.2）仍适用原许可。两个 DEB 的 `/usr/share/doc/ocservpilot-角色/copyright` 列出源码地址，同目录附带[第三方声明](../THIRD_PARTY_NOTICES.md)和许可全文。
+
+在同一 Release 下载 `ocservpilot-版本-source.tar.gz` 和同名 `.sha256`，用 `sha256sum -c 文件名.sha256` 校验后解压。该包包含构建和安装脚本、前端资源及 `vendor/` 下的 Go 依赖。进入解压目录，用对应版本运行 `sh deploy/package.sh 版本` 即可重新打包。`SHA256SUMS` 仍只覆盖 DEB。
+
+分发修改版时保留许可与版权声明，显著标明修改及日期。通过网络分发二进制时，在下载处一并提供对应源码，不另收费。通过网络运行修改版时，向所有远程交互用户显著提供免费获取该版本对应源码的入口。源码应包含实际修改、依赖和必要脚本，不要包含线上数据库、密码或 Token。
+
+自建发行版请在打包时设置 `SOURCE_URL` 为用户可访问的完整源码下载地址，否则脚本按官方 Release 地址生成链接。该地址只写入 DEB 的 `copyright` 文件。修改版运营者需另行向远程交互用户显著提供源码下载入口，不能只在安装包内注明地址。
+
 ## 部署中心
 
 ### 安装和初始化管理员
