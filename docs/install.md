@@ -45,7 +45,7 @@ curl -fsSL https://raw.githubusercontent.com/GentleKingson/ocserv-pilot/main/ins
 
 1. 用节点能访问的 HTTPS 地址登录中心，打开「节点」，点击「添加节点」。
 2. 复制完整命令。先核对中心地址、节点 ID 和[断线 Hook 的配置路径](#一键安装时的断线-hook)，再到对应的 ocserv 主机执行。若弹窗没有命令，请[手动接入](node.md)。
-3. 脚本检查 occtl，写入配置（`root:ocservpilot 0640`），处理 Hook 并启动服务。回到「节点」查看首次心跳，再[验证一条真实连接](node.md#启动并验证)。
+3. 脚本会检查 `occtl`，写入配置（`root:ocservpilot 0640`），处理断线 Hook 并启动 Agent。回到「节点」，看到「最后心跳」更新，就说明节点已接入。
 
 **命令会安装哪个版本？** 添加节点时，正式版中心查询最新正式版，候选版中心从最近 100 条 GitHub 发布记录中选发布时间最新的 RC。查询失败或超过 3 秒时，弹窗提示改用中心版本。命令中的脚本标签和 `--version` 固定为选中的版本。
 

@@ -100,5 +100,3 @@ sudo systemctl is-active ocservpilot-agent
 ```sh
 sudo ocpilot doctor agent
 ```
-
-接入测试客户端，在「活跃连接」确认上传、下载计数。断开后等下一轮历史同步，在「连接日志」核对断线时间、最终计数和差值。若没有记录，先[检查断线队列](troubleshooting.md#断线后没有记录怎么办)。
