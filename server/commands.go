@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"net/netip"
 	"net/url"
 	"slices"
 	"strconv"
@@ -26,21 +25,16 @@ func parseBans(data json.RawMessage) ([]ban, int, error) {
 	if data == nil {
 		return nil, 0, nil
 	}
-	var rows []json.RawMessage
-	if json.Unmarshal(data, &rows) != nil || rows == nil {
+	rows, err := ocserv.BanRows(data)
+	if err != nil {
 		return nil, 0, invalid
 	}
 	var list []ban
 	for _, row := range rows {
 		var b ban
-		if json.Unmarshal(row, &b) != nil {
+		if json.Unmarshal(row, &b) != nil || ocserv.IPv4Address(b.IP) == "" {
 			continue
 		}
-		ip, err := netip.ParseAddr(b.IP)
-		if err != nil || ip.Zone() != "" {
-			continue
-		}
-		b.IP = ip.String()
 		list = append(list, b)
 	}
 	return list, len(rows) - len(list), nil
@@ -69,7 +63,7 @@ func (s Snapshot) targets(f url.Values, now time.Time) ([]ocserv.Action, error) 
 	case "reload":
 		return []ocserv.Action{{Kind: "reload"}}, nil
 	case "unban":
-		if now.Sub(s.BansAt) >= 90*time.Second || f.Get("snapshot") != strconv.FormatInt(s.BansAt.UnixNano(), 10) {
+		if !s.BansFresh(now) || f.Get("snapshot") != strconv.FormatInt(s.BansAt.UnixNano(), 10) {
 			return nil, badInput
 		}
 		for _, b := range s.BanList {
@@ -200,6 +194,7 @@ func exchange(tx *sql.Tx, h protocol.Heartbeat, ack *protocol.Receipt, unbanned 
 	}
 	rows, err := tx.Query(`UPDATE commands SET sent=1 WHERE id IN (
  SELECT id FROM commands WHERE node_id=? AND epoch_id=? AND result IS NULL
+ AND instr(coalesce(json_extract(action,'$.IP'),''),':')=0
  AND (json_extract(action,'$.Upgrade') IS NULL OR json_extract(action,'$.Upgrade')=?)
  AND expires_at BETWEEN ? AND ? ORDER BY expires_at,rowid LIMIT ?)
  RETURNING id,action,expires_at-?,coalesce(json_extract(action,'$.Upgrade'),'')`, h.NodeID, h.EpochID, upgradeTarget(h), base+1, base+60, protocol.BatchSize, base)
@@ -222,7 +217,7 @@ func exchange(tx *sql.Tx, h protocol.Heartbeat, ack *protocol.Receipt, unbanned 
 }
 
 func upgradeTarget(h protocol.Heartbeat) string {
-	if h.CanUpgrade && protocol.NewerStable(releaseVersion, h.Version) {
+	if h.CanUpgrade && protocol.NewerRelease(releaseVersion, h.Version) {
 		return releaseVersion
 	}
 	return ""
@@ -252,10 +247,6 @@ var outcomes = map[string]commandOutcome{
 }
 
 func (p *page) operations(db *sql.DB, query url.Values) error {
-	for i := range p.Nodes {
-		v := &p.Nodes[i]
-		v.BansFresh = !v.Offline(p.Now) && p.Now.Sub(v.BansAt) < 90*time.Second
-	}
 	offset := 0
 	if query.Has("offset") {
 		var err error

@@ -10,6 +10,17 @@ deb_version=$(printf '%s' "$version" | sed 's/-rc\./~rc./')
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 mkdir -p dist
+source_url=${SOURCE_URL:-https://github.com/GentleKingson/ocserv-pilot/releases/download/v$version/ocservpilot-$version-source.tar.gz}
+case $source_url in
+    *[[:space:]]*) echo 'SOURCE_URL 不能包含空白字符' >&2; exit 1 ;;
+    https://?*|http://?*) ;;
+    *) echo 'SOURCE_URL 必须是 HTTP 或 HTTPS 地址' >&2; exit 1 ;;
+esac
+sqlite=$(go list -f '{{.Dir}}' modernc.org/sqlite)
+install -m644 "$(go env GOROOT)/LICENSE" "$out/Go.LICENSE"
+install -m644 "$sqlite/LICENSE" "$out/SQLite.LICENSE"
+install -m644 "$sqlite/LICENSE-3RD-PARTY.md" "$out/SQLite.THIRD-PARTY.md"
+printf 'OcservPilot %s © 2026 GentleKingson\nAGPL-3.0-only (see LICENSE). No warranty.\nCorresponding source: %s\nSee THIRD_PARTY_NOTICES.md for third-party licenses.\n' "$version" "$source_url" >"$out/copyright"
 if [ "$#" -eq 0 ]; then set -- amd64 arm64; fi
 for arch do
     case $arch in amd64|arm64) ;; *) echo "不支持的架构" >&2; exit 1 ;; esac
@@ -31,7 +42,8 @@ CONTROL
         install -Dm755 "$out/ocpilot" "$root/usr/bin/ocpilot-$role"
         install -Dm644 "deploy/systemd/$pkg.service" "$root/usr/lib/systemd/system/$pkg.service"
         install -Dm644 "deploy/config/$role.json" "$root/usr/share/$pkg/$role.json"
-        install -m644 LICENSE server/static/Chart.LICENSE.md "$root/usr/share/doc/$pkg/"
+        install -m644 LICENSE THIRD_PARTY_NOTICES.md server/static/*.LICENSE.md \
+            "$out/copyright" "$out/Go.LICENSE" "$out/SQLite.LICENSE" "$out/SQLite.THIRD-PARTY.md" "$root/usr/share/doc/$pkg/"
         if [ "$role" = agent ]; then
             printf 'Depends: sudo, ca-certificates\nSuggests: ocserv\n' >>"$root/DEBIAN/control"
             install -m644 deploy/sudoers/ocservpilot "$root/usr/share/$pkg/sudoers"

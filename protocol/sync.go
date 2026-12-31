@@ -10,23 +10,26 @@ import (
 )
 
 const BatchSize = 100
+const MaxHeartbeatBytes = 4 << 20
 
-var stable = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
-var candidate = regexp.MustCompile(`^rc\.[1-9][0-9]*$`)
+var release = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-rc\.([1-9][0-9]*))?$`)
 
-// NewerStable 只允许升级到正式版。同一版本号的正式版高于 RC。
-func NewerStable(target, current string) bool {
-	base, suffix, rc := strings.Cut(strings.TrimPrefix(current, "v"), "-")
-	if !stable.MatchString(target) || !stable.MatchString(base) || rc && !candidate.MatchString(suffix) {
+// NewerRelease 按 DEB 版本顺序比较，同一版本号的正式版高于所有 RC。
+func NewerRelease(target, current string) bool {
+	next := release.FindStringSubmatch(target)
+	prev := release.FindStringSubmatch(strings.TrimPrefix(current, "v"))
+	if next == nil || prev == nil {
 		return false
 	}
-	parts := strings.Split(base, ".")
-	for i, next := range strings.Split(target, ".") {
-		if prev := parts[i]; next != prev {
-			return len(next) > len(prev) || len(next) == len(prev) && next > prev
+	for i := 1; i <= 4; i++ {
+		if i == 4 && (next[i] == "" || prev[i] == "") {
+			return prev[i] != ""
+		}
+		if next[i] != prev[i] {
+			return len(next[i]) > len(prev[i]) || len(next[i]) == len(prev[i]) && next[i] > prev[i]
 		}
 	}
-	return rc
+	return false
 }
 
 type Identity struct {
@@ -56,9 +59,10 @@ type Heartbeat struct {
 	Version    string
 	Clock      *Clock
 	// nil 表示本轮失败，空数组表示采集成功且无人在线。
-	Online       []OnlineUser
-	Partial      bool
-	Status, Bans json.RawMessage `json:",omitempty"`
+	Online         []OnlineUser
+	Partial        bool
+	DetailsOmitted bool            `json:",omitempty"`
+	Status, Bans   json.RawMessage `json:",omitempty"`
 }
 
 type HourKey struct {

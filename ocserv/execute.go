@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"net/netip"
 	"os"
 	"os/exec"
 	"strconv"
@@ -31,8 +30,7 @@ func (a Action) Valid() bool {
 	case "reload":
 		return a == (Action{Kind: "reload"})
 	case "unban":
-		ip, err := netip.ParseAddr(a.IP)
-		return err == nil && ip.Zone() == "" && ip.String() == a.IP && a == (Action{Kind: "unban", IP: a.IP})
+		return IPv4Address(a.IP) != "" && a == (Action{Kind: "unban", IP: a.IP})
 	case "disconnect":
 		return a.PID > 0 && a.PID <= math.MaxInt32 && a.Username != "" && len(a.Username) <= 1024 && a.Username != "(none)" && a.ConnectedAt > 0 && a.IP == ""
 	}

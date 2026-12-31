@@ -3,6 +3,11 @@ package ocserv
 import "testing"
 
 func TestExecutionTarget(t *testing.T) {
+	for ip, want := range map[string]bool{"192.0.2.1": true, "2001:db8::1": false, "::ffff:192.0.2.1": false} {
+		if decodeExecution([]byte(`{"Kind":"unban","Deadline":1,"IP":"`+ip+`"}`), new(Execution)) != want {
+			t.Fatalf("unexpected unban validation for %s", ip)
+		}
+	}
 	if !decodeExecution([]byte(`{ "Deadline": 1, "Kind": "reload" }`), new(Execution)) {
 		t.Fatal("合法字段顺序被拒绝")
 	}

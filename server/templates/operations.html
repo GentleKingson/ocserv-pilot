@@ -3,9 +3,9 @@
 <div class="row"><h2>节点操作与封禁</h2><small>仅可解除在线节点最新列表中的封禁</small></div>
 <div class="node-grid" data-refresh="bans">
 {{range .Nodes}}
-{{$node:=.}}
+{{$node:=.}}{{$fresh := .BansFresh $.Now}}
 <section>
-<div class="row"><div><h2>{{nodeLabel .Name .ID}}</h2><small>{{if .BansAt.IsZero}}等待上报{{else}}{{$.StampTZ .BansAt.Unix}}{{if not .BansFresh}} <span class="tag partial">未更新</span>{{end}}{{end}}</small></div>{{template "state" .}}</div>
+<div class="row"><div><h2>{{nodeLabel .Name .ID}}</h2><small>{{if .BansAt.IsZero}}等待上报{{else}}{{$.StampTZ .BansAt.Unix}}{{if not $fresh}} <span class="tag partial">未更新</span>{{end}}{{end}}</small></div>{{template "state" .}}</div>
 <div class="row">{{if not (.Offline $.Now)}}
 <form action="/operations" method="post" data-node-name="{{nodeLabel .Name .ID}}">{{template "csrf" $.CSRF}}{{template "target" .}}
 <button id="reload-{{.ID}}" name="action" class="secondary" value="reload" data-title="重载 ocserv 配置？" data-confirm="重载 ocserv 配置">重载配置</button></form>
@@ -15,8 +15,8 @@
 <thead><tr><th>封禁 IP</th><th class="num">封禁分值</th><th>操作</th></tr></thead>
 <tbody>
 {{range .BanList}}
-<tr><td class="address {{if not $node.BansFresh}}stale{{end}}">{{.IP}}</td><td class="num">{{.Score}}</td>
-<td>{{if $node.BansFresh}}
+<tr><td class="address {{if not $fresh}}stale{{end}}">{{.IP}}</td><td class="num">{{.Score}}</td>
+<td>{{if $fresh}}
 <form action="/operations" method="post" data-node-name="{{nodeLabel $node.Name $node.ID}}">{{template "csrf" $.CSRF}}{{template "target" $node}}
 <input type="hidden" name="snapshot" value="{{$node.BansAt.UnixNano}}">
 <input type="hidden" name="ip" value="{{.IP}}">
@@ -25,14 +25,14 @@
 {{end}}
 </tbody></table></div>
 {{if not .BanList}}
-<div class="ban-empty"><small>{{if .InvalidBans}}无可用封禁记录{{else if .BansFresh}}暂无封禁 IP{{else}}封禁列表暂不可用{{end}}</small></div>
+<div class="ban-empty"><small>{{if .InvalidBans}}无可用封禁记录{{else if $fresh}}暂无封禁 IP{{else}}封禁列表暂不可用{{end}}</small></div>
 {{end}}
 </section>
 {{else}}<p class="empty">尚未添加任何节点。<a href="/nodes">添加节点 →</a></p>{{end}}
 </div>
 <section><div class="row"><h2>操作记录</h2><small>命令 60 秒内有效 · 保留 90 天</small></div>
 <div class="scroll"><table><thead><tr><th title="{{.TZName}}">创建时间（{{.TZLabel}}）</th><th>节点</th><th>动作与目标</th><th>状态</th><th>命令 ID</th></tr></thead><tbody data-refresh="commands">
-{{range .Commands}}<tr><td>{{$.Stamp .Created}}</td><td>{{nodeLabel .Name .NodeID}}</td><td>{{if .Upgrade}}升级 Agent 至 v{{.Upgrade}}{{else if eq .Kind "disconnect"}}断开 {{.Username}}（PID {{.PID}}）<br><small>连接于 {{$.Stamp .ConnectedAt}}</small>{{else if eq .Kind "unban"}}解除封禁 {{.IP}}{{else}}重载配置{{end}}</td><td><span class="tag {{.Tone}}">{{.Status}}</span>{{with .Detail}}<br><small>{{.}}</small>{{end}}</td>
+{{range .Commands}}<tr><td>{{$.Stamp .Created}}</td><td>{{nodeLabel .Name .NodeID}}</td><td>{{if .Upgrade}}升级 Agent 至 v{{.Upgrade}}{{else if eq .Kind "disconnect"}}断开 {{.Username}}（PID {{.PID}}）<br><small>连接于 {{$.Stamp .ConnectedAt}}</small>{{else if eq .Kind "unban"}}解除封禁 {{or (ipv4 .IP) "—"}}{{else}}重载配置{{end}}</td><td><span class="tag {{.Tone}}">{{.Status}}</span>{{with .Detail}}<br><small>{{.}}</small>{{end}}</td>
 <td><button id="copy-{{.ID}}" class="plain copy" type="button" title="{{.ID}}" data-id="{{.ID}}" aria-label="复制完整命令 ID">
 <code>{{printf "%.8s" .ID}}…</code><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 5V3H3v13h2"/></svg></button></td></tr>
 {{else}}<tr><td class="empty" colspan="5">暂无操作记录</td></tr>{{end}}</tbody></table></div>

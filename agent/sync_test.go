@@ -3,9 +3,11 @@ package agent
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -15,6 +17,38 @@ import (
 
 	"github.com/google/uuid"
 )
+
+func TestHeartbeatDetailsOmitted(t *testing.T) {
+	const count = 3000
+	d := &ocserv.ConnectionDetail{UserAgent: strings.Repeat("&", 256)} // JSON 转义后才超限。
+	h := protocol.Heartbeat{Online: make([]protocol.OnlineUser, count)}
+	for i := range h.Online {
+		h.Online[i].PID, h.Online[i].Detail = i+1, d
+	}
+	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var got protocol.Heartbeat
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, protocol.MaxHeartbeatBytes)).Decode(&got); err != nil {
+			t.Error(err)
+			return
+		}
+		if !got.DetailsOmitted || got.Partial || len(got.Online) != count {
+			t.Error("省略标志或基础会话数量异常")
+			return
+		}
+		for i, u := range got.Online {
+			if u.PID != i+1 || u.Detail != nil {
+				t.Errorf("会话 %d 异常", i)
+				return
+			}
+		}
+		json.NewEncoder(w).Encode(protocol.Receipt{ServerTime: 1})
+	}))
+	defer ts.Close()
+	c := reporter{server: ts.URL, http: *ts.Client()}
+	if _, err := c.post(t.Context(), "/agent/heartbeat", h); err != nil || h.Online[0].Detail != d {
+		t.Fatal("心跳失败或改写了采样快照", err)
+	}
+}
 
 func setupSync(t *testing.T) (*ledger, *reporter, *server.Nodes) {
 	dir := t.TempDir()

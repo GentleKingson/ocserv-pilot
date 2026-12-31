@@ -1,4 +1,8 @@
 #!/bin/bash
+# Copyright (C) 2026 GentleKingson
+# SPDX-License-Identifier: AGPL-3.0-only
+# You may modify and redistribute this script under GNU AGPL version 3 only.
+# No warranty. License: https://www.gnu.org/licenses/agpl-3.0.txt
 set +x
 set -euo pipefail
 umask 077

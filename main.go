@@ -36,6 +36,9 @@ const usage = `用法: ocpilot <命令> [选项]
   doctor agent          检查节点安装和运行条件
 
 使用 ocpilot <命令> -h 或 --help 查看详细用法。
+
+© 2026 GentleKingson。可按 AGPL-3.0-only 再分发，本软件不提供任何担保。
+许可和对应源码地址见 /usr/share/doc/ocservpilot-{server,agent}/copyright。
 `
 
 type usageError string

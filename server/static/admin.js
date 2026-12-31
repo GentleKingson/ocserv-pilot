@@ -287,7 +287,9 @@ function filterNodes(root, selectFirst) {
   for (const row of rows) {
     const state = row.dataset.state;
     counts.set(state, (counts.get(state) ?? 0) + 1);
-    row.hidden = selected !== "全部" && state !== selected;
+    const serviceIssue = row.hasAttribute("data-service-stale");
+    if (serviceIssue && state !== "异常") counts.set("异常", (counts.get("异常") ?? 0) + 1);
+    row.hidden = selected !== "全部" && state !== selected && !(serviceIssue && selected === "异常");
     const open = row.querySelector('.node-toggle[aria-expanded="true"]');
     if (row.hidden && open) expand(open, false);
   }
@@ -305,6 +307,7 @@ if (nodeFilters) {
     const button = e.target.closest("button");
     if (!button) return;
     for (const item of nodeFilters.children) item.ariaPressed = String(item === button);
+    button.scrollIntoView({ block: "nearest", inline: "nearest" });
     filterNodes(document, true);
   });
   filterNodes(document, true);
@@ -315,6 +318,7 @@ if (nodeFilters) {
 }
 
 const search = $("#search");
+const order = $("#connection-order");
 let { column = -1, direction = 1 } = history.state ?? {};
 const collator = new Intl.Collator("zh-CN", { numeric: true });
 function connections(root = document) {
@@ -322,22 +326,34 @@ function connections(root = document) {
   const table = root.querySelector("#connections");
   const rows = [...table.querySelectorAll("tr[data-node]")];
   const { node, user, ip } = search.elements;
-  const address = ip.value.toLowerCase();
+  const address = ip.value;
+  const states = new Map();
   for (const item of root.querySelectorAll(".snapshot")) {
     item.hidden = node.value && item.dataset.node !== node.value;
+    const state = item.dataset.state;
+    if (!item.hidden) states.set(state, (states.get(state) ?? 0) + 1);
   }
-  let count = 0;
+  const snapshots = $(".snapshots");
+  snapshots.hidden = !states.size;
+  snapshots.querySelector("summary").textContent = [...states].map(([state, count]) => `${count} 个节点${state}`).join(" · ");
+  const users = new Set();
+  let count = 0, stale = 0;
   for (const row of rows) {
     row.hidden = (node.value && row.dataset.node !== node.value) ||
       !row.dataset.user.toLowerCase().includes(user.value.toLowerCase()) ||
-      (address && ![row.cells[1], ...row.cells[2].childNodes].some(part =>
-        part.textContent.toLowerCase().includes(address)));
-    if (!row.hidden) count++;
+      (address && !row.cells[1].textContent.includes(address) && !row.cells[2].textContent.includes(address));
+    if (row.hidden) continue;
+    if (row.matches(".stale")) stale++;
+    else {
+      count++;
+      users.add(row.dataset.user);
+    }
   }
-  $("#count").textContent = `共 ${count} 条` + (rows.some(r => !r.hidden && r.matches(".stale")) ? "（含未更新的连接）" : "");
-  root.querySelector("#noMatch").hidden = count > 0;
-  if (column < 0) return;
+  $("#connection-list-title").textContent = `${count} 条连接 · ${users.size} 位用户` + (stale ? ` · 另有 ${stale} 条未更新` : "");
+  root.querySelector("#noMatch").hidden = count + stale > 0;
+  order.value = column < 0 ? "-1" : `${column}:${direction}`;
   table.querySelector("[aria-sort]")?.removeAttribute("aria-sort");
+  if (column < 0) return;
   table.rows[0].cells[column].ariaSort = direction === 1 ? "ascending" : "descending";
   function value(row) {
     const cell = row.cells[column];
@@ -363,6 +379,31 @@ function updateSearch() {
 }
 const filters = $(".filters");
 if (search) {
+  for (const button of document.querySelectorAll("#connections .sort")) {
+    const index = button.parentElement.cellIndex;
+    order.add(new Option(`${button.textContent} ↓`, `${index}:-1`));
+    order.add(new Option(`${button.textContent} ↑`, `${index}:1`));
+  }
+  order.addEventListener("change", () => {
+    [column, direction = 1] = order.value.split(":").map(Number);
+    updateSearch();
+    if (column < 0) refresh();
+  });
+  const dialog = $("#connection");
+  $("#connections").addEventListener("click", event => {
+    const button = event.target.closest(".inspect");
+    if (!button) return;
+    const row = button.closest("tr");
+    $("#connection-title").textContent = `${row.dataset.user} · ${row.cells[8].firstChild.textContent}`;
+    $(".connection-body").replaceChildren(button.nextElementSibling.content.cloneNode(true));
+    dialog.showModal();
+    dialog.scrollTop = 0;
+  });
+  dialog.querySelector("button").addEventListener("click", () => dialog.close());
+  dialog.addEventListener("close", () => {
+    $(".connection-body").replaceChildren();
+    refresh();
+  });
   function restoreSearch() {
     const node = new URLSearchParams(location.search).get("node") ?? "";
     for (const [key, value] of Object.entries(history.state?.filters ?? { node })) {
@@ -375,7 +416,9 @@ if (search) {
   window.addEventListener("pageshow", e => {
     if (e.persisted) restoreSearch();
   });
-  search.addEventListener("input", updateSearch);
+  search.elements.node.addEventListener("change", updateSearch);
+  search.elements.user.addEventListener("input", updateSearch);
+  search.elements.ip.addEventListener("input", updateSearch);
   search.addEventListener("reset", () => requestAnimationFrame(updateSearch));
   search.addEventListener("submit", e => e.preventDefault());
 } else if (filters) {
@@ -532,6 +575,9 @@ async function refresh(auto = false) {
       const toggle = doc.getElementById(open.id);
       if (toggle) expand(toggle, true);
     }
+    for (const db of document.querySelectorAll("details.node-db[open]")) {
+      doc.getElementById(db.id)?.setAttribute("open", "");
+    }
     if (search) {
       const select = search.elements.node;
       const options = doc.querySelector("#search select");
@@ -547,7 +593,8 @@ async function refresh(auto = false) {
     const focused = document.activeElement;
     const panelScroll = nodeFilters && $(".node-board > .epoch-detail")?.scrollTop;
     for (const [current, next] of blocks) {
-      if (current.isEqualNode(next)) continue;
+      // isEqualNode 不比较 template.content，详情可能在基础字段未变时更新。
+      if (current.dataset.refresh !== "connections" && current.isEqualNode(next)) continue;
       current.replaceWith(next);
       if (next.matches(".rates")) draw();
       if (panelScroll && next.matches(".node-board")) next.querySelector(":scope > .epoch-detail")?.scrollTo(0, panelScroll);
@@ -562,7 +609,9 @@ async function refresh(auto = false) {
       }
     }
     if (focused && !focused.isConnected && focused.id) {
-      document.getElementById(focused.id)?.focus({ preventScroll: true });
+      const replacement = document.getElementById(focused.id);
+      if (!replacement && focused.matches(".inspect")) $("#connection-list-title").focus();
+      else replacement?.focus({ preventScroll: true });
     }
     $("#time").replaceWith(time);
     if (!auto) $("#error").textContent = "";

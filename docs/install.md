@@ -1,0 +1,115 @@
+[部署手册](deploy.md) / 一键安装
+
+# 一键安装
+
+开始前先核对[主机环境要求](../README.md#1-准备主机)。
+
+> [!TIP]
+> 中心已在运行时，直接跳至[从控制台接入节点](#从控制台接入节点)。
+
+## 安装中心
+
+按中心主机的反向代理方案选择以下其中一种命令。脚本默认拉取最新正式版，核对 SHA-256 摘要及包元数据后交由 APT 安装；如需安装指定版本，在 `server` 后追加 `--version X.Y.Z`。
+
+### 自动配置 Caddy
+
+确认域名已指向本机且 TCP 80、443 端口空闲。在中心主机的交互终端执行，将 `pilot.example.com` 换成你的域名（不带协议或端口）：
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/GentleKingson/ocserv-pilot/main/install.sh | sudo bash -s -- server --domain pilot.example.com
+```
+
+按提示回车，出现密码提示后输入两次管理员密码（需要 `runuser` 与 `/dev/tty`，输入不回显）。终端输出 `Server 已启动` 与 `Caddy 已配置` 后，等待证书签发，再打开 `https://pilot.example.com` 登录。
+
+### 使用已有反向代理
+
+在中心主机的交互终端执行：
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/GentleKingson/ocserv-pilot/main/install.sh | sudo bash -s -- server --skip-caddy
+```
+
+完成管理员密码设置后，终端输出 `Server 已启动`。随后按[配置 HTTPS 反向代理](server.md#配置-https-反向代理)将外部 HTTPS 请求转发至中心回环地址（默认 `127.0.0.1:8080`）。
+
+### 使用交互菜单
+
+在中心主机的交互终端执行：
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/GentleKingson/ocserv-pilot/main/install.sh | sudo bash
+```
+
+选择 `1) 安装 Server`，按交互提示决定是否配置 Caddy 并设置管理员密码，看到 `Server 已启动` 后即可访问控制台。
+
+## 从控制台接入节点
+
+> [!WARNING]
+> 安装命令含仅展示一次的节点 Token。参数虽经标准输入传给 `sudo bash`（不进入进程参数列表），但剪贴板、Shell 历史和录屏仍可能留存明文。只在可信终端执行并关闭命令跟踪；高敏感环境请改用[手动接入节点](node.md)。
+
+1. 用节点可访问的 HTTPS 地址登录控制台，打开「节点」并点击「添加节点」，输入名称后复制完整命令。若弹窗未生成命令（如未注入发布版本号的开发构建），改走[手动接入节点](node.md)。
+2. 核对中心地址、节点 ID 及[主配置路径](#配置断线-hook)，在节点主机粘贴执行。
+3. 脚本检查 `occtl`、写入 `/etc/ocservpilot/agent.json`（`root:ocservpilot 0640`）、配置断线 Hook 并启动 `ocservpilot-agent`。回到控制台「节点」页，看到「最后心跳」更新即表示接入成功。
+
+### 版本选择与 Token 轮换
+
+添加节点时，正式版中心查询 GitHub 最新正式版，候选版（RC）中心从最近 100 条发布中选取发布时间最新的 RC；查询超过 3 秒或失败时，弹窗会标明回退为中心当前版本。命令中的脚本标签与 `--version` 均锁定为所选版本。
+
+在控制台轮换 Token 后旧值立即失效。新命令改用 `--update-token` 与中心版本，只更新凭据并重启 Agent，不会升级软件包或改变数据库 ID。双端版本不一致时，可将命令中的脚本标签与 `--version` 一并改为节点已装版本，或[手动修改配置文件更新 Token](troubleshooting.md#token-丢失或认证失败)。
+
+## 配置断线 Hook
+
+脚本默认读取 `/etc/ocserv/ocserv.conf`，不会检索 `ocserv` 的进程启动参数。主配置位于其他路径时，将安装命令末尾的 `sudo bash` 替换为：
+
+```sh
+sudo OCSERV_CONF=/etc/ocserv/custom.conf bash
+```
+
+配置文件及各级父目录须由 `root` 控制。脚本按配置现状执行不同动作，全程不重启 `ocserv`：
+
+| 主配置现状 | 脚本处理方式 |
+| --- | --- |
+| 无 `disconnect-script`、`include` 或分段配置 | 同目录生成 `.bak.随机后缀` 备份，追加 Hook 并经 `ocserv --test-config` 通过后原子替换，执行 `occtl reload` |
+| 仅含与项目模板一致的 Hook 行 | 直接跳过，不重复添加 |
+| 含第三方脚本、`include` 附加配置，或路径与权限不合规 | 保留原文件并继续启动 Agent，终端输出提示，需按[手动配置断线 Hook](node.md#配置断线-hook)串联 |
+
+语法检查未通过时原配置不变。`occtl reload` 失败时脚本自动还原备份；若期间有人并发编辑了配置，脚本会停止还原以防覆盖改动。
+
+## 重复执行与中断恢复
+
+首次安装期间，脚本创建 `/etc/ocservpilot/.<角色>-installing` 记录进度，服务成功启动后删除该目录。重复执行同一命令的处理规则如下：
+
+| 情形 | 脚本行为 |
+| --- | --- |
+| 首次安装中断，重跑同版本 | 中心未设密码则继续初始化密码；Agent 配置仍为初始模板则继续写入配置并启动 |
+| 同版本已装妥，未轮换 Token | 保留配置、密码、Token、Hook 与服务进程；中心按本次选项核对或补配 Caddy |
+| 执行 `--update-token` 命令 | 核对中心地址与 `node_id` 一致后更新 Token 并重启 Agent；尚未安装时按首次安装处理 |
+| 中心地址或 `node_id` 不一致 | 报错并拒绝覆盖 |
+| 已装其他版本或存在残留数据 | 中止执行，按[升级服务](upgrade.md)或[卸载与清除数据](uninstall.md)手动处理 |
+
+## Caddy 自动配置范围
+
+`--domain` 读取 `server.json` 的监听地址（默认 `127.0.0.1:8080`），向 Caddy 添加反向代理站点。主机未装 Caddy 时从 APT 安装；已有 `caddy.service` 时直接复用，不升级 Caddy 也不改动既有站点与证书。
+
+`caddy.service` 启动与重载的 `--config` 必须指向同一普通 Caddyfile。使用 `caddy-api`、JSON 配置或符号链接时，请改用 `--skip-caddy`，两者不能同时指定。
+
+脚本先通过 `caddy adapt` 展开 `import` 排查同名或通配符站点冲突，在原目录备份为 `.ocservpilot-backup.*`，经 `caddy validate` 校验通过后再替换并启动或重载；失败时自动还原（并发修改时保留现场）。备份可能含其他站点凭据。
+
+此前以 `--skip-caddy` 安装的中心，可重跑带 `--domain` 的命令补配站点。更换域名或中心端口需手动修改 Caddyfile。在中心主机运行 `sudo journalctl -u caddy -b` 可查看证书签发进展。
+
+## 安装日志
+
+运行进度输出到标准错误，执行结果输出到标准输出。非终端环境或设置 `NO_COLOR=1` 后输出纯文本，Agent 可在无终端环境非交互安装。
+
+安装失败时，在目标主机查看终端提示的 `/var/log/ocservpilot-<角色>-install.*`（含摘要校验、APT、dpkg 与 needrestart 输出，权限 `0600` 仅 root 可读，不含密码和 Token）或 `/var/log/caddy-install.*`。对外贴出日志前仍需剔除私有软件源凭据。
+
+## 安装候选版
+
+未指定 `--version` 时脚本只安装最新正式版。真机验证候选版（RC）时，脚本标签与 `--version` 须指向同一 RC（`--version` 允许可选 `v` 前缀，RC 序号从 `1` 起且无前导零）。
+
+在中心主机的交互终端执行：
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/GentleKingson/ocserv-pilot/v0.1.2-rc.8/install.sh | sudo bash -s -- server --version 0.1.2-rc.8 --domain pilot.example.com
+```
+
+中心启动后，控制台生成的节点安装命令也会默认匹配同渠道最新 RC（执行前确认脚本标签与 `--version` 一致）。安装中断重跑时需保留版本参数。发版规范见[发布候选版与真机验收](../tests/acceptance/README.md#发布候选版与真机验收)。

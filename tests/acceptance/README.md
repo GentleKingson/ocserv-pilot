@@ -1,53 +1,103 @@
-# OcservPilot DEB 验收
+# OcservPilot 隔离验收与发布流程
 
-在 [Actions](https://github.com/GentleKingson/ocserv-pilot/actions/workflows/acceptance.yml) 选择 **Run workflow**，填写 `X.Y.Z` 或 `X.Y.Z-rc.N`。手动运行只验收，即使选择 Tag 也不会发布。
+> [!TIP]
+> 只验证代码改动而不发版时，在 GitHub [Actions](https://github.com/GentleKingson/ocserv-pilot/actions/workflows/acceptance.yml) 选择 **Run workflow**，填入高于上一正式版的版本号（不带 `v`，如 `0.1.3-rc.1`）。手动触发即使选了标签也不会创建 Release；开发机日常自测见[本地回归](#本地回归)。
 
-## 候选版发布与真机验收
+| 触发方式 | 版本输入或标签示例 | 8 组环境全部通过后 |
+| --- | --- | --- |
+| 手动触发 `workflow_dispatch` | `0.1.3-rc.1` | 保留构建产物 30 天，不创建 Release |
+| 推送候选版标签 | `v0.1.3-rc.1` | 创建预发布（Prerelease），`Latest` 不变 |
+| 推送正式版标签 | `v0.1.3` | 创建正式发布并设为 `Latest` |
 
-1. 在待验收提交上打标签，例如 `git tag v0.1.2-rc.1 <提交SHA>`，然后 `git push origin refs/tags/v0.1.2-rc.1`。编号 N 为无前导零的正整数。八项验收通过后自动创建 GitHub Pre-release，Latest 仍指向正式版。
-2. 用[指定 RC 的安装命令](../../docs/deploy.md#安装候选版)在目标真机验收。检查管理员密码隐藏、输错确认后同版本重跑、登录、节点接入和心跳。修复后递增 RC 编号重新验收，保留原标签。
-3. **推送正式标签即确认真机验收通过。** 核对通过验收的 RC，在其原提交上打正式标签。即使 main 已前进，也使用 RC 对应的提交。
+上表假设上一正式版为 `0.1.2`。工作流按 `dpkg` 版本顺序比较，忽略草稿与预发布；首次发布只接受 `0.1.0`。
 
-   ```sh
-   git fetch origin tag v0.1.2-rc.1
-   git tag v0.1.2 'v0.1.2-rc.1^{commit}'
-   git push origin refs/tags/v0.1.2
-   ```
+## 发布候选版与真机验收
 
-正式标签重新构建正式版本号的 DEB 并执行完整验收。发布前校验同一 `X.Y.Z` 下至少有一个已发布的 Pre-release，其 RC 标签解析到同一提交。草稿、仅有标签或提交不同都会阻止发布。正式 Release 成为 Latest。两类发布均使用 GitHub 自动生成的更新日志，比较起点为上一正式版。
+正式版可在验收通过后直接发布，无需先发 RC；涉及数据库迁移、特权操作或安装升级变更时，建议先发布 RC 做真机验证。
 
-## 三阶段
+1. 在开发机核对待发布提交，打 RC 标签并推送（序号从 `1` 起，不带前导零）：
 
-1. **build** 运行 [一键安装脚本回归](../install.sh) 和 Go 回归，确定上一正式 Release 和 ocserv 版本。首次无正式版时只接受 `0.1.0`，后续版本必须递增，草稿与预发布不作基线。[打包脚本](../../deploy/package.sh) 生成双架构 Server、Agent 四个 DEB 和 `SHA256SUMS`，作为同一份 Artifact 保留 30 天。
-2. **acceptance** 按构建输出的 Artifact ID 下载并核对四个包的摘要。Debian 12/13、Ubuntu 22.04/24.04 分别使用原生 amd64 和 arm64 GitHub Hosted Runner，八项并行。每项用 rootful Podman 从[固定多架构索引摘要](images)构建本地镜像，校验 ocserv 和所需旧版 DEB，在一次性容器内依次验收手动部署和一键安装。
-3. **release** 仅 RC 或正式标签推送且八项全部成功时执行。只有此任务有仓库写权限。复核标签提交和同一 Artifact 的摘要后，发布四个 DEB 和摘要文件。
+```sh
+git tag v0.1.3-rc.1 <提交SHA>
+git push origin refs/tags/v0.1.3-rc.1
+```
 
-失败时在对应矩阵任务查看阶段、异常类型和行号。其余环境继续执行。修复临时环境问题后使用 **Re-run failed jobs**。变更代码或需要重新构建时发起新的验收。禁止上传容器镜像、原始日志、密码或 Token。
+2. 等待 Actions 完成 8 组验收并生成预发布页面。
+3. 在隔离真机按[安装候选版](../../docs/install.md#安装候选版)执行命令（脚本标签与 `--version` 均设为 `0.1.3-rc.1`），确认密码输入不回显、两次输入不一致后可重跑恢复、控制台可登录、节点接入后心跳与断线记录正常。
+4. 如需修复，保留已推送标签，提交修复后递增 RC 序号重新验收。
+
+## 发布正式版
+
+在开发机核对待发布提交，打正式版标签并推送：
+
+```sh
+git tag v0.1.3 <提交SHA>
+git push origin refs/tags/v0.1.3
+```
+
+工作流按正式版本号重新编译、打包并执行完整验收（不复用 RC 包），全部通过后创建正式 Release 并更新 `Latest`；两类发布的变更日志均从上一正式版开始对比。
+
+## 流水线阶段
+
+1. `build` 解析上一正式版和 `GentleKingson/ocserv-pkg` 的 `ocserv` 版本，运行[安装脚本回归](../install.sh)、常规 Go 测试与 `sudo -n` 特权单测；归档包含 `vendor/` 的对应源码包与 `.sha256`，运行[打包脚本](../../deploy/package.sh)生成四个 DEB 与 `SHA256SUMS`，再由[许可核验脚本](../licenses.sh)离线核对依赖、随包许可和 `copyright` 源码地址。
+2. `acceptance` 按构建产物 ID 下载并核对 SHA-256。Debian 12/13、Ubuntu 22.04/24.04 各使用原生 `amd64` 与 `arm64` 运行器，8 组并行运行 root Podman（基础镜像固定在 [images](images) 清单），校验 `ocserv` 和上一正式版基线包，依次执行手动部署与一键脚本验收。
+3. `release` 仅在推送 `v*` 标签且前两阶段通过后运行，是唯一具备 `contents: write` 权限的任务。复核标签提交 SHA 与产物摘要后，发布四个 DEB、`SHA256SUMS`、对应源码包及其 `.sha256`。
+
+单组失败不会中断其余环境，可在失败任务中查看阶段耗时、异常类型和 `guest.py` 行号。临时运行器抖动可用 **Re-run failed jobs** 重试；改动代码后须发起新的工作流。严禁导出容器镜像、原始业务日志、密码或 Token。
 
 ## 隔离验收范围
 
-- 检查首装默认停用、管理员初始化、HTTPS 登录建节点、服务启动与心跳。真实 OpenConnect 连接上传下载，核对 TUN、断线 Hook、流量入账及两端同步。
-- 保留已同步历史和离线待传数据，验证运行中拒绝覆盖。首版停服同版重装，后续从上一正式版先升级 Server 再升级 Agent。核对包版本、配置、开机状态、数据库、节点世代及补传。
-- 解除 Hook 后卸载并重装，验证保留数据。用候选包检查双向传输、账户与 sudo 边界、按会话踢线和结果回传。检查凭据保护、Hook 卸载保护和两角色独立清除。
-- 运行 `doctor server` 检查中心。无连接时确认 `doctor agent` 通过 HTTPS 认证并跳过 TUN 检查，有连接时要求身份字段与 TUN 计数可读。
-- 独立比对已安装的 sudoers、Hook 与当前提交的模板指令。以节点账户实测 users、status、bans 采集，检查 `privileged upgrade` 拒绝非法输入和额外参数。按 sudo PID 核对三次采集均无成功或 PAM 会话日志，并要求同账户拒绝对照可见。journal 不可读、格式异常或缺少对照均阻断验收。
+### DEB 生命周期与权限边界
 
-清除两端后运行当前提交的 [install.sh](../../install.sh)。正式版经 `releases/latest` 安装，RC 验收时该地址仍指向上一正式版，Server 显式指定 RC。在伪终端用 `curl | sudo -n bash` 验证密码隐藏、终端恢复、确认不一致、无终端拒绝、断点重跑、登录和控制台内嵌版本。Agent 按指定版本安装，检查断线 Hook、服务启用、首次心跳、普通重跑和 Token 轮换后的新心跳。
+- 首次安装 DEB 后确认服务未自动启动；以服务账户初始化密码、启动中心、经 HTTPS 登录并创建节点；启动 Agent 绑定世代后，在独立 `client` 网络命名空间用 OpenConnect 建立隧道并双向传输 ≥512 KiB 数据，核对 TUN 计数、断线 Hook 环境变量、Spool 权限、正负差额结算和双端同步结果。
+- 校验运行中覆盖安装被 `preinst` 拒绝且原进程 PID 不变。首版验证停服同版本重装；后续版本从上一正式版制造离线积压数据后，按先 Server、后 Agent 顺序升级到候选包，核对配置、自启状态、数据库文件、节点世代与离线补传结果。
+- 校验未传 `HOOK_DETACHED=yes` 或未解除 Hook 时拒绝卸载，以及保留数据卸载重装后的历史连续性；从控制台提交按会话断开命令，核对连接断开、`privileged execute` 审计日志与状态回传；扫描 `journald`、中心数据库和 Nginx 日志确认无密码与明文 Token 泄漏，并测试两角色独立 `apt purge`。
+- 校验升级目录锁、文件属主与权限、已安装 `sudoers` 和 Hook 与当前提交模板指令一致。分别在无连接（确认跳过 TUN 检查）与有连接（确认身份字段和 TUN 计数可读）下运行 `doctor`。以 `ocservpilot` 实测 `users`、`status`、`bans` 三项采集及非法输入拒绝分支，按 `sudo` PID 核对 `journald` 中三次采集均无 `COMMAND=` 成功记录及 `pam_unix(sudo:session)` 日志，且同账户拒绝对照可见（日志不可读、格式异常或缺少对照直接失败）。
 
-**发布后另做远程升级实测**：发布前的容器验收不安装尚未发布的远程包。用已支持升级的上一版或同版 RC Agent 连接新版正式中心，记录数据库世代、流量、待传数据和 ocserv 主进程 PID。按[控制台升级步骤](../../docs/deploy.md#从控制台升级-agent)操作，核对临时服务日志、备份、目标版本心跳、世代和补传，确认 ocserv PID 未变。另在隔离机阻断 GitHub API，确认任务失败且 Agent PID 不变。
+### 安装与卸载脚本
 
-一键卸载验收覆盖无终端和取消确认、重复卸载、保留用户编辑、已在线连接断开时不再调用原 Hook、待传事件阻止清除、先卸载后清除与直接清除。核对复用账户保留、新建专属账户和安装记录清除、同机 Server 进程及原世代不变。
+清除双端后，容器运行当前提交的 [install.sh](../../install.sh)（正式版经 `releases/latest` 解析，RC 显式指定 `--version`）：
 
-仅在一次性容器内将 `github.com` 解析到 `127.0.0.1`，由容器 CA 签发域名证书。Nginx 在回环地址提供候选包和同一 Artifact 的摘要。验收先用 curl 核对 HTTPS 连接地址和摘要文件，保留脚本自身的 TLS、摘要和包元数据校验。
+- 中心在开启回显的伪终端中运行 `curl | sudo -n bash` 与 `--skip-caddy`，校验密码隐藏、退出后终端属性恢复、确认密码不一致报错、无终端拦截、中断重跑恢复与幂等重跑。
+- 节点按指定版本接入，核对断线 Hook 追加、服务自启、首次心跳、普通重跑幂等性，以及 `--update-token` 轮换后的新心跳和世代保持。
+- 一键卸载依次覆盖无终端、取消确认、重复卸载、先卸载后清除与直接 `--purge`；确认手写配置保留、卸载前已在线连接断开时不再调用旧 Hook、存在待传文件时拒绝清除、手工遗留账户不被误删而新建专属账户与安装清单被清理，且同机 Server 进程与世代不变。
 
-`setup.sh` 和 `guest.py` 会修改网络、证书、服务和系统包，仅在一次性容器运行。[入口](container.sh) 使用 Podman systemd mode、私有 cgroup v2 命名空间和独立桥接网络，映射 /dev/net/tun。容器内的 OpenConnect 在独立网络命名空间运行，通过 veth 连接 ocserv。退出时清理容器、本地构建镜像和临时包。部署约定见[部署手册](../../docs/deploy.md)。
+### 容器隔离机制
+
+> [!WARNING]
+> `setup.sh` 和 `guest.py` 会修改系统包、证书信任根、Nginx 和网络命名空间，只允许在一次性容器内运行，切勿在真实主机执行。
+
+[容器编排脚本](container.sh)使用 Podman `--systemd=always`、私有 cgroup v2 命名空间和独立桥接网络，映射 `/dev/net/tun`，退出时清理容器、临时镜像和工作目录。容器内将 `github.com` 解析到 `127.0.0.1`，由容器自签 CA 与回环 Nginx 分发候选包和 `SHA256SUMS`，完整保留脚本自身的 TLS、摘要和 DEB 元数据校验。
+
+## 发布后验证远程升级
+
+发版前须在仓库启用[不可变发布](../../docs/upgrade.md#校验与本地备份)。发布后在开发机将 `vX.Y.Z` 换成目标标签，检查不可变标记：
+
+```sh
+gh api repos/GentleKingson/ocserv-pilot/releases/tags/vX.Y.Z --jq .immutable
+```
+
+确认输出 `true` 后，在隔离测试机补测真实 GitHub 链路下的[控制台升级](../../docs/upgrade.md#从控制台升级-agent)：
+
+1. 用支持远程升级的旧版 Agent 接入新版中心，记录数据库 ID、小时流量、待传进度和 `ocserv` 主进程 PID。
+2. 阻断节点到 `api.github.com` 的访问并提交升级，确认操作失败且原 Agent PID 未变。
+3. 恢复网络，等上次操作终态确认后重新提交升级，核对 `ocservpilot-agent-upgrade` 日志、`/var/backups/` 备份、新版心跳与补传进度；数据库 ID 和 `ocserv` PID 应保持不变。
 
 ## 本地回归
 
-使用 [go.mod](../../go.mod) 指定的工具链，在仓库根目录运行。最后一条仅在允许免密 sudo 的隔离 Linux 环境执行，两个 chroot 用例需要 root。
+在开发机仓库根目录使用 [go.mod](../../go.mod) 指定的工具链运行安装脚本回归与常规 Go 测试：
 
 ```sh
 CI=true timeout 30s bash tests/install.sh
 CI=true CGO_ENABLED=0 timeout 60s go test -count=1 -timeout=50s -skip '^TestAcceptance(Commands|Target)$' ./...
+```
+
+两条命令退出码均为 `0` 且各包输出 `ok` 表示常规回归通过。
+
+另有两个 `chroot` 用例需要 `root`，只在配置了免密 `sudo` 的隔离 Linux 环境运行：
+
+```sh
 CI=true CGO_ENABLED=0 timeout 60s go test -count=1 -timeout=50s -exec 'sudo -n' -run '^TestAcceptance(Commands|Target)$' ./agent ./ocserv
 ```
+
+输出 `agent` 与 `ocserv` 两包 `ok` 表示特权用例通过。
