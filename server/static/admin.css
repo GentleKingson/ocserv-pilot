@@ -435,17 +435,26 @@ main:has(.audit-filters) { gap: 16px }
 .audit-detail { position: sticky; left: 16px; max-width: calc(100cqi - 32px) }
 .audit-detail { display: grid; grid-template-columns: 1.4fr 1fr; gap: 16px; line-height: 24px }
 .audit-detail span { display: block; color: var(--muted); font: 500 13px/20px system-ui; margin-bottom: 6px }
+.bans { table-layout: fixed; flex: none }
+.bans .ban-operation { width: 100px }
 .bans td { padding-block: 7px }
+.bans td.num { white-space: normal }
 .node-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit,minmax(min(420px,100%),1fr));
   gap: 20px;
 }
-.node-grid > section { display: flex; flex-direction: column; height: 280px; overflow: auto }
-.node-grid .row { flex: none; padding: 10px 16px; flex-wrap: wrap }
-.node-grid .row + .row { padding-block: 0 14px }
-.node-grid .scroll { min-height: 84px; border-radius: 0 }
-.node-grid .scroll:has(+ .ban-empty) { flex: none; min-height: auto }
+.node-grid > section {
+  display: grid;
+  grid-row: span 3;
+  grid-template-rows: subgrid;
+  row-gap: 0;
+}
+.node-grid .row { padding: 12px 16px; flex-wrap: nowrap; align-items: start }
+.node-grid .ban-actions { padding-top: 0; gap: 16px; align-items: center; min-height: 44px }
+.node-grid button { font-size: 13px }
+.ban-actions .secondary { height: 28px; padding-inline: 9px }
+.node-grid .scroll { display: flex; flex-direction: column; height: 188px; max-height: none }
 .ban-empty { flex: 1; display: grid; place-items: center; padding: 12px }
 .node-grid .empty { grid-column: 1 / -1 }
 .node-grid .tag { flex: none }
@@ -754,12 +763,19 @@ progress::-moz-progress-bar { background: var(--link) }
   .ranges { width: 100% }
   .ranges button { flex: 1 }
   .node-grid { gap: var(--gap) }
-  .node-grid button { min-height: 44px }
+  .ban-actions .secondary { position: relative; height: 32px }
+  .ban-actions .secondary::after { content: ""; position: absolute; inset: -7px -6px }
+  .node-grid .ban-actions { min-height: 56px }
+  .node-grid .scroll { height: 176px }
   .node-grid .tag { max-width: 100%; white-space: normal }
   .bans td,.bans th { padding-inline: 8px }
-  .bans td:last-child { min-width: 80px }
+  .bans th.num { width: 76px }
+  .bans .ban-operation { width: 80px }
   .console dialog { padding: 18px }
   .console footer { flex-wrap: wrap }
+}
+@media (width < 375px) {
+  .node-grid h2 { min-height: 2lh }
 }
 @media (max-width: 360px) {
   .metrics .icon { display: none }
