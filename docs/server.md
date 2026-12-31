@@ -1,16 +1,23 @@
+[部署手册](deploy.md) / 手动部署中心
+
 # 手动部署中心
 
-[返回部署手册](deploy.md)
+开始前先在中心主机[下载并校验 Server 包](deploy.md#准备发布包)。
 
-在中心主机[下载并校验 Server 包](deploy.md#准备发布包)。如果已用 `--skip-caddy` 安装，直接[配置 HTTPS](#配置-https-反向代理)。
+> [!TIP]
+> 已通过一键脚本 `--skip-caddy` 装妥中心时，直接跳至[配置 HTTPS 反向代理](#配置-https-反向代理)。
 
-## 安装和初始化管理员
+## 安装与初始化管理员
+
+在中心主机安装 DEB（将 `0.1.2` 换成实际版本）：
 
 ```sh
 sudo apt install ./ocservpilot-server_0.1.2_$(dpkg --print-architecture).deb
 ```
 
-安装程序会创建服务账户 `ocservpilot-server`。你可以直接使用默认配置。下面的示例在 `/etc/ocservpilot/server.json` 中显式写出了默认监听地址：
+安装包创建服务账户 `ocservpilot-server`、数据目录 `/var/lib/ocservpilot/server/`（`0700`）和配置文件 `/etc/ocservpilot/server.json`（`root:ocservpilot-server 0640`），不会自动启动服务。
+
+默认配置可直接使用。如需修改回环端口，编辑 `/etc/ocservpilot/server.json`：
 
 ```json
 {
@@ -19,27 +26,25 @@ sudo apt install ./ocservpilot-server_0.1.2_$(dpkg --print-architecture).deb
 }
 ```
 
-`database` 使用绝对路径。`listen` 只接受回环 IP 和非零端口。修改监听地址后，同步修改下方代理目标并重启中心。
+`database` 必须为绝对路径；`listen` 省略时默认 `127.0.0.1:8080`，只接受回环 IP 与非零端口，修改后需同步调整反向代理目标。配置解析拒绝未知字段。
 
-用中心服务账户在终端初始化管理员密码。程序拒绝以 root 运行此命令。
+在中心主机的前台交互终端，以中心服务账户初始化管理员密码（程序拒绝以 `root` 直接执行）：
 
 ```sh
 sudo -u ocservpilot-server ocpilot admin reset-password
 ```
 
-按提示输入两次管理员密码，终端会隐藏输入。登录只需密码，会话有效期为 12 小时。
-
-要修改密码，打开「管理员 → 修改密码」，输入当前密码和两次新密码（最多 72 字节）。忘记密码时可再次执行上面的命令。两种方式都会让所有设备退出登录。
+按提示输入两次密码，终端不回显字符，命令无报错退出表示密码已写入。登录会话有效期为 12 小时。后续可在控制台「管理员 → 修改密码」更新密码（最长 72 字节，不能与原密码相同），也可重跑上述命令重置；两种方式都会使全部已登录会话失效。
 
 ## 配置 HTTPS 反向代理
 
-如果安装脚本已配置 Caddy，请直接[检查并启动](#检查并启动)。否则，在中心主机上选择以下一种配置，将 `pilot.example.com` 换成你的域名。
+浏览器与 Agent 共用同一 HTTPS 域名。反向代理须保留原始路径，允许至少 `4 MiB` 请求体，并关闭缓存；若前置还有网关或 CDN，同样需放开 `4 MiB` 请求体，并在日志中排除 `Authorization`、`Cookie` 和 `Set-Cookie`。
 
-浏览器和 Agent 共用这个域名。两份示例都保留原始请求路径，允许最大 4 MiB 的请求体。如果代理前还有网关，请确保网关也允许至少 4 MiB 的请求体，关闭缓存，并从日志中排除 `Authorization`、`Cookie` 和 `Set-Cookie`。
+在中心主机选择以下一种代理方案，将 `pilot.example.com` 换成你的域名。
 
 ### Caddy
 
-将站点块加入 `/etc/caddy/Caddyfile`。Caddy 默认透传 Authorization 和 Cookie，标准反代默认不缓存响应。使用自动 HTTPS 时，确保域名解析和证书验证所需端口可用。
+将站点块写入 `/etc/caddy/Caddyfile`（Caddy 默认透传 `Authorization` 与 `Cookie` 且不缓存响应；启用自动 HTTPS 时确保域名解析与验证端口可达）：
 
 ```caddyfile
 pilot.example.com {
@@ -50,13 +55,17 @@ pilot.example.com {
 }
 ```
 
+在中心主机校验并重载 Caddy：
+
 ```sh
 sudo caddy validate --config /etc/caddy/Caddyfile && sudo systemctl reload caddy
 ```
 
+输出 `Valid configuration` 且无错误返回后，Caddy 开始转发请求。
+
 ### Nginx
 
-先准备证书链和私钥。将以下站点块放入 `http` 下加载的文件（如 `/etc/nginx/conf.d/ocservpilot.conf`），替换证书路径。
+准备好证书链与私钥后，在 `http` 加载的目录（如 `/etc/nginx/conf.d/ocservpilot.conf`）写入站点配置：
 
 ```nginx
 server {
@@ -77,11 +86,17 @@ server {
 }
 ```
 
+在中心主机校验并重载 Nginx：
+
 ```sh
 sudo nginx -t && sudo systemctl reload nginx
 ```
 
-## 检查并启动
+输出 `syntax is ok` 与 `test is successful` 表示代理已加载生效。
+
+## 诊断并启动服务
+
+在中心主机运行本机诊断并启用服务：
 
 ```sh
 sudo ocpilot doctor server
@@ -89,4 +104,4 @@ sudo systemctl enable --now ocservpilot-server
 sudo systemctl is-active ocservpilot-server
 ```
 
-看到 `active` 后，用浏览器打开中心的 HTTPS 地址，确认证书有效并登录。接下来可以[复制安装命令](install.md#从控制台接入节点)或[手动接入节点](node.md)。
+确认诊断全部输出 `[通过]` 且服务状态为 `active`，再用浏览器访问中心 HTTPS 地址登录。接下来可[从控制台复制安装命令](install.md#从控制台接入节点)或[手动接入节点](node.md)。

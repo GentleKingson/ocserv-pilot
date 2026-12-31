@@ -1,19 +1,27 @@
+[部署手册](deploy.md) / 手动接入节点
+
 # 手动接入节点
 
-[返回部署手册](deploy.md)
+先在中心控制台「节点」页添加节点，记下分配的数字 ID，并保存仅展示一次的节点 Token（每台节点使用独立凭据）；再在节点主机[下载并校验 Agent 包](deploy.md#准备发布包)。
 
-在中心的「节点」页添加节点，记下数字 ID，妥善保存**只显示一次的 Token**。每台节点使用独立凭据。在 ocserv 主机[下载并校验 Agent 包](deploy.md#准备发布包)。
+## 安装与填写凭据
 
-## 安装和填写配置
+Agent 须与 `ocserv` 位于同一网络命名空间，`ocserv` 已启用 `use-occtl = true` 与默认控制套接字，且 `/usr/bin/occtl` 或 `/usr/sbin/occtl` 可执行。
 
-Agent 和 ocserv 必须在同一网络命名空间。启用 `use-occtl` 和默认控制套接字，确认 `/usr/bin/occtl` 或 `/usr/sbin/occtl` 可执行。先运行 `sudo occtl --json show users`，能读到列表后再安装：
+先在节点主机测试查询用户列表：
+
+```sh
+sudo occtl --json show users
+```
+
+确认输出合法 JSON 数组（无人在线时为 `[]`）后，在节点主机安装 DEB 并编辑配置（将 `0.1.2` 换成实际版本）：
 
 ```sh
 sudo apt install ./ocservpilot-agent_0.1.2_$(dpkg --print-architecture).deb
 sudoedit /etc/ocservpilot/agent.json
 ```
 
-在 `/etc/ocservpilot/agent.json` 中填入中心地址和节点凭据：
+在 `/etc/ocservpilot/agent.json` 中填入中心地址和凭据（拒绝未知字段）：
 
 ```json
 {
@@ -24,14 +32,14 @@ sudoedit /etc/ocservpilot/agent.json
 }
 ```
 
-| 字段 | 填写方式 |
+| 字段 | 填写要求 |
 | --- | --- |
-| `database` | 节点本地 SQLite 文件的绝对路径，保留安装默认值 |
-| `server` | 中心 HTTPS 源地址，可带端口，去掉子路径、查询参数和片段 |
-| `node_id` | 「节点」中的正整数 ID，JSON 中直接写数字 |
-| `token` | 用该节点的完整 Token 替换占位符。明文仅写入配置文件，避开 URL、命令行和日志 |
+| `database` | 本地 SQLite 文件绝对路径；保持默认值才能支持[从控制台升级 Agent](upgrade.md#从控制台升级-agent) |
+| `server` | 中心 HTTPS 源地址，可带 `1–65535` 端口，不带子路径、查询参数或片段 |
+| `node_id` | 控制台「节点」页的正整数 ID，JSON 中直接写数字 |
+| `token` | 该节点的完整 Token；明文只写入此文件，避开 URL、命令行和日志 |
 
-检查配置权限和 sudo 授权。
+在节点主机核对配置文件权限与 `sudo` 授权：
 
 ```sh
 sudo stat -c '%U:%G %a' /etc/ocservpilot/agent.json
@@ -39,25 +47,25 @@ sudo visudo -c
 sudo -l -U ocservpilot
 ```
 
-预期为 `root:ocservpilot 640`（权限 `0640`）。免密授权仅含固定的 `privileged collect`、`privileged execute` 和 `privileged upgrade`。保留随包提供的 systemd 和 sudoers 设置，Agent 需要调用 sudo 并读取宿主机 TUN 计数。系统日志由管理员检查。
+`stat` 应输出 `root:ocservpilot 640`，`visudo -c` 校验通过，`sudo -l` 中 `ocservpilot` 的免密入口仅限 `/usr/bin/ocpilot-agent` 的 `privileged collect`、`privileged execute` 和 `privileged upgrade`。请保留随包安装的 `systemd` 和 `sudoers` 配置，以便 Agent 调用受限采集并读取宿主机 TUN 接口计数。
 
 ## 配置断线 Hook
 
-手动安装 DEB 保留现有 ocserv 配置。先检查主配置及附加配置中的 `disconnect-script`，按实际情况选择一种接法。
+手动安装 DEB 不会修改现有 `ocserv` 配置。先检查主配置及附加配置是否已有 `disconnect-script`，在节点主机按实际情况二选一配置。
 
-### 尚未配置断线脚本
+### 新增断线脚本
 
-在生效的 ocserv 配置中加入一行：
+尚未配置断线脚本时，在生效的 `ocserv` 配置中加入：
 
 ```ini
 disconnect-script = /etc/ocservpilot/disconnect-hook
 ```
 
-### 已有断线脚本
+### 串联已有断线脚本
 
-保留原脚本，另建一个脚本依次调用原脚本和 OcservPilot 的 Hook。两者收到相同的环境变量，ocserv 仍会收到原脚本的退出码。
+已有自定义断线脚本时，新建包装脚本依次运行原脚本与 OcservPilot Hook，两者共享相同的环境变量，并把原脚本退出码原样返回给 `ocserv`。
 
-将以下内容保存为 `/usr/local/sbin/ocserv-disconnect-chain`，把第二行的路径换成原脚本的实际路径：
+在节点主机创建 `/usr/local/sbin/ocserv-disconnect-chain`，将第二行换成原脚本路径：
 
 ```sh
 #!/bin/sh
@@ -65,38 +73,42 @@ disconnect-script = /etc/ocservpilot/disconnect-hook
 /etc/ocservpilot/disconnect-hook; exit "$rc"
 ```
 
-确保父目录由 root 控制，再设置新脚本的所有者和执行权限：
+确认父目录归 `root` 控制后，在节点主机设置属主和执行权限：
 
 ```sh
 sudo chown root:root /usr/local/sbin/ocserv-disconnect-chain
 sudo chmod 0755 /usr/local/sbin/ocserv-disconnect-chain
 ```
 
-将 ocserv 配置中原有的 `disconnect-script` 改为：
+再将 `ocserv` 配置中的 `disconnect-script` 改为：
 
 ```ini
 disconnect-script = /usr/local/sbin/ocserv-disconnect-chain
 ```
 
-### 检查并重载配置
+### 校验并重载 ocserv
 
-无论采用哪种接法，都要在节点上执行以下命令。若主配置不在默认位置，请先替换路径：
+完成配置后，在节点主机校验语法并重载 `ocserv`（非默认路径请替换 `--config` 参数）：
 
 ```sh
 sudo ocserv --test-config --config /etc/ocserv/ocserv.conf && sudo occtl reload
 ```
 
-若检查失败，按报错修正配置后再试。安装程序不会重启 VPN 服务。
+无报错返回即表示新配置已加载，在线 VPN 会话不会断开。
 
-## 启动并验证
+## 启动并运行诊断
+
+在节点主机启用并启动 Agent：
 
 ```sh
 sudo systemctl enable --now ocservpilot-agent
 sudo systemctl is-active ocservpilot-agent
 ```
 
-确认服务为 `active`。在「节点」等到首次心跳，中心会把该节点与本地数据库的标识（世代）绑定。此时即可运行诊断，无需在线客户端。
+确认输出 `active`，在控制台「节点」页等到首次心跳（中心会自动绑定该节点当前数据库的世代 ID），随后在节点主机运行诊断：
 
 ```sh
 sudo ocpilot doctor agent
 ```
+
+输出 `[通过] HTTPS 认证通过` 等检查项且退出码为 `0`（无在线用户时跳过 TUN 检查属正常现象），节点即可正常采集。

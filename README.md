@@ -6,7 +6,7 @@
 </h1>
 
 <p align="center">
-  ocserv 多节点管理控制台
+  自托管 ocserv 多节点运维控制台
 </p>
 
 <p align="center">
@@ -17,66 +17,65 @@
   <a href="https://github.com/GentleKingson/ocserv-pilot/releases">下载</a>
 </p>
 
-用 OcservPilot，你可以在同一个控制台查看多个 ocserv 节点的在线连接和实时速率，按用户查询流量，也可以单独断开某条连接。
+OcservPilot 集中展示多台 `ocserv` 节点的在线连接、实时速率与服务状态，支持按用户和时段核对流量，并在控制台直接断开连接、解除 IPv4 封禁或重载配置。
 
-每个节点上的 Agent 主动通过 HTTPS 连接中心（Server），无需额外开放入站端口。连不上中心时，Agent 继续在本地采集，恢复连接后自动补传流量和连接日志。
+节点上的 Agent 主动通过 HTTPS 连接中心（Server）上报数据并领取命令，无需开放入站端口。中心暂不可达时，Agent 继续在本地采集，恢复连接后自动补传小时流量和连接日志。
 
 ## 快速开始
 
-下面用 Caddy 为中心配置 HTTPS，再接入第一台节点。如果中心已经在运行，可以直接[接入节点](#接入第一台节点)。
+> [!TIP]
+> 中心已在运行可跳至[接入第一台节点](#3-接入第一台节点)。中心主机已有 Nginx 或 Caddy 时，改用[跳过 Caddy 的安装命令](docs/install.md#使用已有反向代理)。
 
-### 准备主机
+### 1. 准备主机
 
-两端支持 Debian 12/13 和 Ubuntu 22.04/24.04（`amd64`、`arm64`）。一键安装需要 systemd、Bash、sudo、curl、Python 3 和系统 CA 证书。
+双端支持 Debian 12/13 与 Ubuntu 22.04/24.04（`amd64`、`arm64`）。一键安装需要 `systemd`、`bash`、`sudo`、`curl`、`python3` 和系统 CA 证书。
 
-- 中心：将域名解析到这台主机，确保 Caddy 能使用 TCP 80 和 443。[同机部署](docs/deploy.md#同机部署)时，先检查 ocserv 是否占用了这些端口。
-- 节点：在宿主机上安装并启动 ocserv，启用 `use-occtl`。节点须能通过 HTTPS 访问中心。VPN 账号、认证和证书仍由你管理。
+- 中心主机已将域名解析到本机，TCP 80 和 443 端口可供 Caddy 签发证书。[同机部署](docs/deploy.md#同机部署)时，先确认 `ocserv` 未占用这两个端口。
+- 节点主机已在宿主机启动 `ocserv` 并启用 `use-occtl = true`，能够通过 HTTPS 访问中心域名。VPN 账号、认证与证书仍由原节点自行管理。
 
-### 安装中心
+### 2. 安装中心
 
-如果你已经有反向代理，请改用[跳过 Caddy 的安装命令](docs/install.md#使用已有的反向代理)。
-
-在中心主机的交互终端运行以下命令，把 `pilot.example.com` 换成你的域名：
+在中心主机的交互终端执行以下命令，将 `pilot.example.com` 换成你的域名：
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/GentleKingson/ocserv-pilot/main/install.sh | sudo bash -s -- server --domain pilot.example.com
 ```
 
-脚本会安装最新正式版。按提示回车，等终端提示设置管理员密码时，再输入两次密码。输入时屏幕上不会显示任何字符。
+脚本默认安装最新正式版。按终端提示回车，等出现密码提示后输入两次管理员密码，输入过程不显示字符。Caddy 签发证书后，在浏览器打开 `https://pilot.example.com` 登录控制台。
 
-Caddy 签发证书后，用浏览器打开你的中心地址（例如 `https://pilot.example.com`），用刚才设置的密码登录。
+### 3. 接入第一台节点
 
-### 接入第一台节点
-
-在控制台打开「节点」，点击「添加节点」。输入节点名称，例如「香港」，复制弹窗中的完整安装命令。
+在控制台打开「节点」，点击「添加节点」，输入名称（如 `hk-edge-01`）并复制弹窗中的安装命令。
 
 > [!WARNING]
-> 命令中包含节点 Token，弹窗关闭后就无法再次查看。请只在可信终端执行，不要把命令贴到聊天窗口或工单里。
+> 安装命令包含仅显示一次的节点 Token，弹窗关闭后无法再次查看。只在可信终端执行，不要把命令发到聊天窗口或工单。
 
-如果 ocserv 的主配置文件不在 `/etc/ocserv/ocserv.conf`，请先在命令中[指定实际路径](docs/install.md#一键安装时的断线-hook)。
+若 `ocserv` 主配置文件不在 `/etc/ocserv/ocserv.conf`，先按[自定义主配置路径](docs/install.md#配置断线-hook)调整命令末尾参数。
 
-在运行 ocserv 的服务器上执行安装命令。如果安装程序提示需要手动接入断线 Hook，请按[配置断线 Hook](docs/node.md#配置断线-hook)操作。
+在节点主机执行安装命令。若终端提示检测到已有脚本或附加配置，按[配置断线 Hook](docs/node.md#配置断线-hook)手动串联。
 
-回到「节点」，看到「最后心跳」更新，就说明节点已接入。
+回到控制台「节点」页，看到「最后心跳」更新，节点就已接入。
 
-## 下一步
+## 常用指南
 
-- 查本月用量：点击「总览」中的「本月流量」。在「流量分析」输入完整用户名，保留「全部节点」，点击「查询」查看每天的[上传和下载量](docs/reference.md#如何核对流量)。
-- 处理异常连接：在「活跃连接」断开单条连接，或断开该用户在所选节点上的全部连接。在「运维」查看结果、解封 IP 或重载 ocserv 配置。
-- 维护节点：在「节点」查看心跳和时钟偏差、[轮换 Token](docs/troubleshooting.md#token-丢失或认证失败怎么办)或[升级 Agent](docs/upgrade.md#从控制台升级-agent)。
-- 管理服务：[手动安装 DEB](docs/deploy.md#准备发布包) · [配置 HTTPS](docs/server.md#配置-https-反向代理) · [卸载并保留数据](docs/uninstall.md)
+| 场景 | 说明与入口 |
+| --- | --- |
+| 核对用户流量 | 点击「总览」的「本月流量」，在「流量分析」按完整用户名查看每日上传与下载，统计口径见[核对流量](docs/reference.md#核对流量) |
+| 处置连接与封禁 | 在「活跃连接」查看详情或断开会话；在「运维」查看命令回执、解除 IPv4 封禁或重载配置 |
+| 维护节点与凭据 | 在「节点」检查心跳、运行状态与时钟偏差，执行[轮换 Token](docs/troubleshooting.md#token-丢失或认证失败)或[升级 Agent](docs/upgrade.md#从控制台升级-agent) |
+| 手动部署与下线 | [手动安装 DEB](docs/deploy.md#准备发布包) · [配置 HTTPS 反向代理](docs/server.md#配置-https-反向代理) · [卸载与清除数据](docs/uninstall.md) |
 
 > [!NOTE]
-> 本文介绍 `main` 分支的功能。`v0.1.2` 尚未提供[节点运行状态和「活跃连接」的诊断详情](docs/troubleshooting.md#节点和连接诊断)。
+> 本文档对应 `main` 分支。已发布的 `v0.1.2` 尚未包含[节点运行状态、连接详情弹窗及统一 IPv4 口径](docs/troubleshooting.md#节点状态与连接详情)。
 
 ## 构建与验收
 
-使用 [go.mod](go.mod) 指定的 Go 工具链，在仓库根目录运行 `CGO_ENABLED=0 go build .`。前端资源随程序编译，无需安装 Node.js。要生成安装包，请看[从源码打包](docs/source.md)。
+使用 [go.mod](go.mod) 指定的 Go 工具链，在仓库根目录运行 `CGO_ENABLED=0 go build .` 即可编译（前端资源已内嵌，无需 Node.js）。生成 DEB 安装包见[从源码打包与许可](docs/source.md)。
 
-[v0.1.2 的验收记录](https://github.com/GentleKingson/ocserv-pilot/actions/runs/52961866893)覆盖上述四个系统和两种架构，使用 [ocserv-pkg](https://github.com/GentleKingson/ocserv-pkg) 提供的包。发行版自带的 ocserv 包需另行验证。参见[本地回归与发布验收](tests/acceptance/README.md)。
+[v0.1.2 验收记录](https://github.com/GentleKingson/ocserv-pilot/actions/runs/52961866893)覆盖上述四个系统与两种架构，使用 [ocserv-pkg](https://github.com/GentleKingson/ocserv-pkg) 构建的软件包；发行版自带的 `ocserv` 包需另行验证。详见[隔离验收与发布流程](tests/acceptance/README.md)。
 
 ## 许可证
 
-Copyright © 2026 GentleKingson。自 2026-12-31 起，本源码树的原创代码按 [AGPL-3.0-only](LICENSE) 授权，不提供担保。此前按 Apache-2.0 发布的版本（包括 [v0.1.2](https://github.com/GentleKingson/ocserv-pilot/blob/v0.1.2/LICENSE)）保留原授权。
+Copyright © 2026 GentleKingson。自 2026-12-31 起，本源码树的原创代码按 [AGPL-3.0-only](LICENSE) 授权，不提供担保。此前按 Apache-2.0 发布的版本（含 [v0.1.2](https://github.com/GentleKingson/ocserv-pilot/blob/v0.1.2/LICENSE)）保留原授权。
 
-参见[第三方许可](THIRD_PARTY_NOTICES.md)和[对应源码的获取与提供方式](docs/source.md#许可证与对应源码)。
+参见[第三方许可](THIRD_PARTY_NOTICES.md)与[许可证与对应源码](docs/source.md#许可证与对应源码)。
