@@ -223,6 +223,56 @@ tbody tr + tr { border-top: var(--line) }
 tbody tr:hover { background: var(--hover) }
 td small { font-size: 12px }
 td a + small { display: block; line-height: 17px }
+.command-action small { display: block }
+@container (width >= 900px) {
+  .commands td:not(.empty) { height: 60px; padding-block: 6px }
+  .commands :is(.command-time,.command-status,.command-action small) { white-space: nowrap }
+}
+@container (width < 900px) {
+  .commands,.commands thead,.commands tbody { display: block }
+  .commands thead { position: sticky; top: 0; z-index: 2; background: var(--rail) }
+  .commands tr {
+    display: grid;
+    grid-template-columns: 178px minmax(0,1fr) 112px 94px;
+    column-gap: 12px;
+    align-items: center;
+    padding: 9px 12px;
+    border-top: var(--line);
+  }
+  .commands :is(th,td):not(.empty) { min-width: 0; padding: 0; box-shadow: none }
+  .commands th.command-node { display: none }
+  .commands tbody tr { min-height: 60px; padding-block: 7px; grid-template-rows: auto auto; align-content: center }
+  .commands .empty { grid-column: 1/-1; min-width: 0 }
+  .commands .command-time { grid-area: 1/1 }
+  .commands .command-action { display: contents }
+  .command-action span { grid-area: 1/2 }
+  .command-action small { grid-area: 2/1 }
+  .commands td.command-node { grid-area: 2/2; color: var(--muted); font-size: 13px }
+  .command-status { grid-area: 1/3/3/4 }
+  .command-id { grid-area: 1/4/3/5 }
+}
+@container (width < 660px) {
+  .commands tr { grid-template-columns: 130px minmax(0,1fr) 94px; column-gap: 6px }
+  .commands th:not(.command-time),.command-status br { display: none }
+  .commands th.command-time { grid-column: 1/-1 }
+  .commands tbody tr { min-height: 88px; grid-template-rows: auto auto auto; row-gap: 3px; font-size: 13px }
+  .command-action span { grid-area: 1/1/2/3; font-weight: 500 }
+  .commands .command-status { display: contents }
+  .command-status .tag { grid-area: 1/3; justify-self: end }
+  .command-status small,.command-action small { grid-area: 3/2/4/-1; text-align: right }
+  .command-action:has(small) + .command-status small { grid-area: 4/1/5/-1 }
+  .commands td.command-node { grid-area: 2/1/3/3 }
+  .command-id { grid-area: 2/3; justify-self: end }
+  .commands td.command-time { grid-area: 3/1; font-size: 12px; color: var(--muted) }
+}
+@container (width < 340px) {
+  .commands tr { padding-inline: 8px }
+  .commands td.command-node { font-size: 12px }
+  .commands tbody tr { grid-template-rows: auto auto minmax(40px,auto) }
+}
+@container (width < 320px) {
+  .commands tbody tr { grid-template-rows: minmax(40px,auto) auto minmax(40px,auto) }
+}
 code,pre,.address,#connections td:nth-child(2),#connections td:nth-child(3),.audits td:nth-child(3) {
   font: 13px/20px ui-monospace, "Liberation Mono", monospace;
 }
@@ -435,17 +485,26 @@ main:has(.audit-filters) { gap: 16px }
 .audit-detail { position: sticky; left: 16px; max-width: calc(100cqi - 32px) }
 .audit-detail { display: grid; grid-template-columns: 1.4fr 1fr; gap: 16px; line-height: 24px }
 .audit-detail span { display: block; color: var(--muted); font: 500 13px/20px system-ui; margin-bottom: 6px }
+.bans { table-layout: fixed; flex: none }
+.bans .ban-operation { width: 100px }
 .bans td { padding-block: 7px }
+.bans td.num { white-space: normal }
 .node-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit,minmax(min(420px,100%),1fr));
   gap: 20px;
 }
-.node-grid > section { display: flex; flex-direction: column; height: 280px; overflow: auto }
-.node-grid .row { flex: none; padding: 10px 16px; flex-wrap: wrap }
-.node-grid .row + .row { padding-block: 0 14px }
-.node-grid .scroll { min-height: 84px; border-radius: 0 }
-.node-grid .scroll:has(+ .ban-empty) { flex: none; min-height: auto }
+.node-grid > section {
+  display: grid;
+  grid-row: span 3;
+  grid-template-rows: subgrid;
+  row-gap: 0;
+}
+.node-grid .row { padding: 12px 16px; flex-wrap: nowrap; align-items: start }
+.node-grid .ban-actions { padding-top: 0; gap: 16px; align-items: center; min-height: 44px }
+.node-grid button { font-size: 13px }
+.ban-actions .secondary { height: 28px; padding-inline: 9px }
+.node-grid .scroll { display: flex; flex-direction: column; height: 188px; max-height: none }
 .ban-empty { flex: 1; display: grid; place-items: center; padding: 12px }
 .node-grid .empty { grid-column: 1 / -1 }
 .node-grid .tag { flex: none }
@@ -754,12 +813,19 @@ progress::-moz-progress-bar { background: var(--link) }
   .ranges { width: 100% }
   .ranges button { flex: 1 }
   .node-grid { gap: var(--gap) }
-  .node-grid button { min-height: 44px }
+  .ban-actions .secondary { position: relative; height: 32px }
+  .ban-actions .secondary::after { content: ""; position: absolute; inset: -7px -6px }
+  .node-grid .ban-actions { min-height: 56px }
+  .node-grid .scroll { height: 176px }
   .node-grid .tag { max-width: 100%; white-space: normal }
   .bans td,.bans th { padding-inline: 8px }
-  .bans td:last-child { min-width: 80px }
+  .bans th.num { width: 76px }
+  .bans .ban-operation { width: 80px }
   .console dialog { padding: 18px }
   .console footer { flex-wrap: wrap }
+}
+@media (width < 375px) {
+  .node-grid h2 { min-height: 2lh }
 }
 @media (max-width: 360px) {
   .metrics .icon { display: none }

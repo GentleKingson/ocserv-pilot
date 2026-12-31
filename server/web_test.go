@@ -324,9 +324,11 @@ func TestAdmin(t *testing.T) {
 	h.Online[0].Detail = &ocserv.ConnectionDetail{UserAgent: "client <script>", DTLS: "AES-256-GCM", LimitTX: "2.0 MB/s"}
 	beat()
 	firstTick := n.Latest(1).Received.Add(6 * time.Second)
-	n.sampleRates(firstTick)
-	if len(n.recentRates(firstTick)) != 0 {
-		t.Fatal("no connection has a rate baseline yet")
+	if err := n.sampleRates(firstTick); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := n.recentRates(firstTick); err != nil || len(got) != 0 {
+		t.Fatal("no connection has a rate baseline yet", got, err)
 	}
 	if body := request("/", nil, 200).Body.String(); strings.Contains(body, "节点运行概况") || strings.Contains(body, "<canvas") || !strings.Contains(body, "等待有效速率采样") {
 		t.Fatal("first heartbeat should not produce a zero rate")
@@ -370,12 +372,14 @@ func TestAdmin(t *testing.T) {
 	h.Online[0].RateValid, h.Online[0].UpRate, h.Online[0].DownRate = true, 21, 7
 	h.Online[1].RateValid, h.Online[1].UpRate, h.Online[1].DownRate = true, 4, 9
 	beat()
-	n.sampleRates(time.Now())
+	if err := n.sampleRates(time.Now()); err != nil {
+		t.Fatal(err)
+	}
 	if body := request("/", nil, 200).Body.String(); !strings.Contains(body, "最近 10 分钟") || !strings.Contains(body, "<canvas") || !strings.Contains(body, "空心点") {
 		t.Fatal("missing partially measured rate series")
 	}
-	if got := n.recentRates(time.Now()); len(got) != 1 || got[0].Up != 25 || got[0].Down != 16 || !got[0].Partial {
-		t.Fatal(got)
+	if got, err := n.recentRates(time.Now()); err != nil || len(got) != 1 || got[0].Up != 25 || got[0].Down != 16 || !got[0].Partial {
+		t.Fatal(got, err)
 	}
 	if !n.Latest(1).StatusAt.Equal(statusAt) {
 		t.Fatal("missing status changed timestamp")
@@ -614,30 +618,62 @@ func TestDecimalUnits(t *testing.T) {
 }
 
 func TestRateWindow(t *testing.T) {
-	n := NewNodes(nil)
+	path := filepath.Join(t.TempDir(), "server.db")
+	db, err := OpenDB(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := NewNodes(db)
 	now := time.Unix(1_800_000_000, 0)
+	sample := func(at time.Time) {
+		t.Helper()
+		if err := n.sampleRates(at); err != nil {
+			t.Fatal(err)
+		}
+	}
 	// 心跳在采样边界前后到达，第二轮收到两条，第三轮没有新心跳。
 	n.pendingRates[1] = rateQueue{newer: rateSample{received: now.Add(-time.Second), valid: true, up: 12}}
-	n.sampleRates(now)
+	sample(now)
 	q := n.pendingRates[1]
 	q.older, q.newer = q.newer, rateSample{received: now.Add(9 * time.Second), valid: true, down: 31}
 	n.pendingRates[1] = q
 	n.pendingRates[2] = rateQueue{newer: rateSample{received: now.Add(2 * time.Second), valid: true, up: 5, down: 7}}
 	for i := 1; i <= 3; i++ {
-		n.sampleRates(now.Add(time.Duration(i) * rateInterval))
+		sample(now.Add(time.Duration(i) * rateInterval))
 	}
-	got := n.recentRates(now.Add(30 * time.Second))
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err = OpenDB(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	n = NewNodes(db)
+	got, err := n.recentRates(now.Add(40 * time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(got) != 2 || got[0] != (ratePoint{At: now.Unix() + 10, Up: 17, Down: 7}) || got[1] != (ratePoint{At: now.Unix() + 20, Down: 31, Partial: true}) {
 		t.Fatalf("duplicated or lost a sample: %+v", got)
 	}
-	for i := 4; i <= 64; i++ {
+	for i := 5; i <= 64; i++ {
 		at := now.Add(time.Duration(i) * rateInterval)
 		n.pendingRates[1] = rateQueue{newer: rateSample{received: at.Add(-6 * time.Second), valid: true}}
-		n.sampleRates(at)
+		sample(at)
 	}
-	got = n.recentRates(now.Add(640 * time.Second))
-	if len(got) != 60 || got[0].At != now.Unix()+50 || got[59].At != now.Unix()+640 || len(n.recentRates(now.Add(1240*time.Second))) != 0 {
-		t.Fatal("wrong rolling window", got)
+	got, err = n.recentRates(now.Add(640 * time.Second))
+	if err != nil || len(got) != 60 || got[0].At != now.Unix()+50 || got[59].At != now.Unix()+640 {
+		t.Fatal("wrong rolling window", got, err)
+	}
+	expired := now.Add(1240 * time.Second)
+	if got, err := n.recentRates(expired); err != nil || len(got) != 0 {
+		t.Fatal("expired samples visible before cleanup", got, err)
+	}
+	sample(expired)
+	var count int
+	if err := db.QueryRow(`SELECT count(*) FROM rate_samples`).Scan(&count); err != nil || count != 0 {
+		t.Fatal("expired samples retained without heartbeats", count, err)
 	}
 }
 
