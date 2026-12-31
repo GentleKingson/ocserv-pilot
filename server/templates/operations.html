@@ -34,9 +34,9 @@
 {{else}}<p class="empty">尚未添加任何节点。<a href="/nodes">添加节点 →</a></p>{{end}}
 </div>
 <section><div class="row"><h2>操作记录</h2><small>命令 60 秒内有效 · 保留 90 天</small></div>
-<div class="scroll"><table><thead><tr><th title="{{.TZName}}">创建时间（{{.TZLabel}}）</th><th>节点</th><th>动作与目标</th><th>状态</th><th>命令 ID</th></tr></thead><tbody data-refresh="commands">
-{{range .Commands}}<tr><td>{{$.Stamp .Created}}</td><td>{{nodeLabel .Name .NodeID}}</td><td>{{if .Upgrade}}升级 Agent 至 v{{.Upgrade}}{{else if eq .Kind "disconnect"}}断开 {{.Username}}（PID {{.PID}}）<br><small>连接于 {{$.Stamp .ConnectedAt}}</small>{{else if eq .Kind "unban"}}解除封禁 {{or (ipv4 .IP) "—"}}{{else}}重载配置{{end}}</td><td><span class="tag {{.Tone}}">{{.Status}}</span>{{with .Detail}}<br><small>{{.}}</small>{{end}}</td>
-<td><button id="copy-{{.ID}}" class="plain copy" type="button" title="{{.ID}}" data-id="{{.ID}}" aria-label="复制完整命令 ID">
+<div class="scroll"><table class="commands"><thead><tr><th class="command-time" title="{{.TZName}}">创建时间（{{.TZLabel}}）</th><th class="command-node">节点</th><th>动作与目标</th><th>状态</th><th>命令 ID</th></tr></thead><tbody data-refresh="commands">
+{{range .Commands}}<tr><td class="command-time">{{$.Stamp .Created}}</td><td class="command-node">{{nodeLabel .Name .NodeID}}</td><td class="command-action"><span>{{if .Upgrade}}升级 Agent 至 v{{.Upgrade}}{{else if eq .Kind "disconnect"}}断开 {{.Username}}（PID {{.PID}}）{{else if eq .Kind "unban"}}解除封禁 {{or (ipv4 .IP) "—"}}{{else}}重载配置{{end}}</span>{{if eq .Kind "disconnect"}}<small>连接于 {{$.Stamp .ConnectedAt}}</small>{{end}}</td><td class="command-status"><span class="tag {{.Tone}}">{{.Status}}</span>{{with .Detail}}<br><small>{{.}}</small>{{end}}</td>
+<td class="command-id"><button id="copy-{{.ID}}" class="plain copy" type="button" title="{{.ID}}" data-id="{{.ID}}" aria-label="复制完整命令 ID">
 <code>{{printf "%.8s" .ID}}…</code><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 5V3H3v13h2"/></svg></button></td></tr>
 {{else}}<tr><td class="empty" colspan="5">暂无操作记录</td></tr>{{end}}</tbody></table></div>
 <div data-refresh="pages">{{if .Prev}}<a href="{{.Prev}}">上一页</a>{{end}} {{if .Next}}<a href="{{.Next}}">下一页</a>{{end}}</div></section>{{end}}
