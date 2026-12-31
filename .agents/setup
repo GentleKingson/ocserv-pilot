@@ -70,11 +70,5 @@ echo '下载 go.mod 和 go.sum 锁定的依赖'
 time go mod download
 
 echo '预热纯 Go 编译和测试缓存（含 SQLite）'
-# 仅编译非 main 包，避免 go build ./... 反复链接丢弃主程序；
-# 用 -run='^$' 预热测试编译并写入测试缓存，热启动直接命中 (cached)。
-mapfile -t lib_pkgs < <(go list -mod=readonly -f '{{if ne .Name "main"}}{{.ImportPath}}{{end}}' ./...)
-if ((${#lib_pkgs[@]} > 0)); then
-    time go build -mod=readonly "${lib_pkgs[@]}"
-fi
 time go test -mod=readonly -run='^$' ./...
 echo "Orb 环境就绪 (${SECONDS}s)"
