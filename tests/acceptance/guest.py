@@ -214,25 +214,27 @@ def install(old, current):
         assert state(pkg, "UnitFileState") == "disabled"
         assert os.path.realpath(BIN) == (AGENT_BIN if pkg == AGENT else SERVER_BIN)
     if RPM and Path("/run/.containerenv").exists():
-        # 先核实授权，再以服务账户检查 PAM。两种失败都可能提示需要密码。
+        # EL 9 上 root 执行 sudo -l -U 也可能先经过 PAM。
         command = [AGENT_BIN, "privileged", "collect"]
-        stage("sudo-policy")
-        run("sudo", "-n", "-l", "-U", ACCOUNT, *command)
-        probe = ["runuser", "-u", ACCOUNT, "--", "env", "LC_ALL=C", "sudo", "-n", "-l", *command]
-        stage("sudo-account")
-        try:
-            run(*probe)
-        except sp.CalledProcessError as exc:
-            # EL 的 shadow 默认 0000；受宿主限制的 unix_chkpwd 可能无法越过文件权限。
-            shadow = Path("/etc/shadow")
-            if "PAM account management error: Authentication service cannot retrieve authentication info" not in exc.output:
-                raise
-            if run("stat", "-c", "%u:%a", shadow) != "0:0":
-                raise
-            stage("sudo-shadow-owner-read")
-            shadow.chmod(0o400)
-            run(*probe)
-            stage("sudo-account-recovered")
+        sudo = ["env", "LC_ALL=C", "sudo", "-n", "-l"]
+        for label, probe in (
+            ("sudo-policy", [*sudo, "-U", ACCOUNT, *command]),
+            ("sudo-account", ["runuser", "-u", ACCOUNT, "--", *sudo, *command]),
+        ):
+            stage(label)
+            try:
+                run(*probe)
+            except sp.CalledProcessError as exc:
+                # EL 的 shadow 默认 0000；受宿主限制的 unix_chkpwd 可能无法越过文件权限。
+                shadow = Path("/etc/shadow")
+                if "PAM account management error: Authentication service cannot retrieve authentication info" not in exc.output:
+                    raise
+                if run("stat", "-c", "%u:%a", shadow) != "0:0":
+                    raise
+                stage("sudo-shadow-owner-read")
+                shadow.chmod(0o400)
+                run(*probe)
+                stage(label + "-recovered")
     service("enable", SERVER)
     password_session(f"runuser -u {SERVER} -- {BIN} admin reset-password", timeout=90)
     service("start", SERVER)
