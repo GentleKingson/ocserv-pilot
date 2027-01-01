@@ -70,8 +70,11 @@ if [[ -c /dev/kvm ]] && "${launcher[@]}" "$qemu" "${options[@]}" -accel kvm -cpu
 else
     launcher=()
 fi
-echo "[$DIST/$ARCH] boot ($accel)"
-"${launcher[@]}" "$qemu" "${options[@]}" -accel "$accel" -cpu "$cpu" -smp 2 -m 3072 \
+vcpus=2
+# Rocky 10 ARM64 在 GitHub 的双核 TCG 下两次启动 panic，单核隔离并发因素。
+if [[ $DIST/$ARCH/$accel == rocky10/arm64/tcg ]]; then vcpus=1; fi
+echo "[$DIST/$ARCH] boot ($accel, $vcpus vCPU)"
+"${launcher[@]}" "$qemu" "${options[@]}" -accel "$accel" -cpu "$cpu" -smp "$vcpus" -m 3072 \
     -daemonize -pidfile qemu.pid -nodefaults -display none -serial file:console \
     -drive if=virtio,file=cloud.qcow2,format=qcow2 -drive if=virtio,file=seed.img,format=raw \
     -netdev user,id=ci,hostfwd=tcp:127.0.0.1:2222-:22 -device virtio-net-pci,netdev=ci,romfile=,mac=52:54:00:01:00:01
@@ -85,6 +88,7 @@ wait_boot() {
             echo 'Guest boot not ready' >&2
             grep -Eo 'Permission denied|Connection refused|Connection timed out|Connection reset|Host key verification failed|Connection closed' ssh-error >&2 || :
             grep -aoE 'Kernel panic[^[:cntrl:]]{0,160}|Failed to start|Reached target Multi-User System|Cloud-init v[0-9.]+ finished at|login:|Booting from Hard Disk|GRUB|Linux version [0-9.]+' console | tail -8 >&2 || :
+            grep -aoE '(pc : |lr : |Call trace:|\]  )[[:alnum:]_.]+\+0x[[:xdigit:]]+/0x[[:xdigit:]]+' console | tail -24 >&2 || :
             exit 1
         fi
         sleep 4

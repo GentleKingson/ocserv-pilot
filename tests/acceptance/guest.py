@@ -569,35 +569,28 @@ def tun(row):
     )
 
 
-def traffic(server, direction):
+def traffic(conn, send):
     # Acknowledgements go the other way. Verify the payload on the receiving side.
     payload = b"pilot-01" * 65536
-    with socket.socket() as sock:
-        sock.settimeout(60)
-        if server:
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            sock.bind(("198.51.100.1", 9090))
-            sock.listen()
-            Path("listening").touch()
-            conn, (addr, _) = sock.accept()
-            assert addr.startswith("10.77.0.")
-        else:
-            sock.connect(("198.51.100.1", 9090))
-            conn = sock
-        with conn:
-            conn.settimeout(60)
-            if server == (direction == "down"):
-                conn.sendall(payload)
-            else:
-                assert conn.makefile("rb").read() == payload
+    conn.settimeout(60)
+    if send:
+        conn.sendall(payload)
+    else:
+        with conn.makefile("rb") as stream:
+            assert stream.read() == payload
 
 
 def transfer(direction):
-    Path("listening").unlink(missing_ok=True)
-    with sp.Popen(["python3", "guest.py", "listen", direction]) as proc:
-        wait(lambda: Path("listening").exists(), 20, interval=0.05)
-        run(*NS, "python3", "guest.py", "send", direction)
-        assert proc.wait(65) == 0
+    # Rocky 10 的 cockpit.socket 已监听 9090。先绑定空闲端口，再启动隧道客户端。
+    with socket.create_server(("198.51.100.1", 0)) as listener:
+        listener.settimeout(60)
+        port = str(listener.getsockname()[1])
+        with sp.Popen([*NS, "python3", "guest.py", "client", direction, port]) as proc:
+            conn, (addr, _) = listener.accept()
+            with conn:
+                assert addr.startswith("10.77.0.")
+                traffic(conn, direction == "down")
+            assert proc.wait(65) == 0
 
 
 def sample(direction):
@@ -942,8 +935,9 @@ if __name__ == "__main__":
     os.umask(0o077)
     user = Path("username").read_text().strip()
     action = sys.argv[1]
-    if action in ("listen", "send"):
-        traffic(action == "listen", sys.argv[2])
+    if action == "client":
+        with socket.create_connection(("198.51.100.1", int(sys.argv[3])), timeout=60) as conn:
+            traffic(conn, sys.argv[2] == "up")
     elif action in ("run", "before-reboot", "resume"):
         try:
             acceptance(action)
