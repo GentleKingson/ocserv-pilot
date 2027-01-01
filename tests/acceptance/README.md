@@ -73,6 +73,8 @@ git push origin refs/tags/v0.1.3
 
 [容器编排脚本](container.sh)使用 Podman `--systemd=always`、私有 cgroup v2 命名空间和独立桥接网络，映射 `/dev/net/tun`，退出时清理容器、临时镜像和工作目录。两层均在隔离环境内将 `github.com` 解析到 `127.0.0.1`，由自签 CA 与回环 Nginx 分发候选包和 `SHA256SUMS`，保留脚本自身的 TLS、摘要和包元数据校验。
 
+EL 容器先检查 `sudo-policy`（采集命令授权），再检查 `sudo-account`（服务账户能否通过 PAM）。仅在授权通过、PAM 明确报无法读取认证信息且 `/etc/shadow` 属于 root、权限为 `0000` 时，验收脚本才在一次性容器内改为仅 root 可读的 `0400`，并重复同一检查。`sudo-account-recovered` 表示复查通过。虚拟机和安装包不做此调整。
+
 虚拟机优先使用 KVM，不可用时使用 TCG。断线结算同步后启用双端自启，保存状态摘要，再重启虚拟机。验收要求启动 ID 变化、重启前后 SELinux 均为 Enforcing。重建临时网络后，不手动启动 Server 或 Agent，检查两者已自启、配置和数据库文件标识、世代、流量与审计记录保持一致，且中心心跳时间在本次启动后继续更新，再继续卸载与安装脚本验收。
 
 ## 发布后验证远程升级
