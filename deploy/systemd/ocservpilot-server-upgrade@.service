@@ -1,0 +1,11 @@
+[Unit]
+Description=OcservPilot Server upgrade
+CollectMode=inactive-or-failed
+
+[Service]
+User=root
+ExecStart=/usr/share/ocservpilot-server/upgrade-server
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+UMask=0077

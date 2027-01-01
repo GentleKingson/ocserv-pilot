@@ -327,6 +327,9 @@ func Run(ctx context.Context, db *sql.DB, path, addr string) error {
 		return nil
 	}
 	n := NewNodes(db)
+	if path == defaultServerDB && buildVersion != "" {
+		n.upgradeBase = "/run/ocservpilot-server-upgrade"
+	}
 	read, err := storage.OpenReader(path)
 	if err != nil {
 		return err

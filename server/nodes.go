@@ -18,7 +18,10 @@ import (
 type Nodes struct {
 	// 写操作持有唯一写连接直到发布快照。页面使用独立的 WAL 读连接。
 	db, read     *sql.DB
+	upgradeBase  string
 	mu           sync.RWMutex
+	nextCheck    time.Time
+	newStable    string
 	latest       map[int64]Snapshot
 	pendingRates map[int64]rateQueue
 }

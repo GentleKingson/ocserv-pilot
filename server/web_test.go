@@ -5,13 +5,16 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"regexp"
 	"runtime/debug"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -139,19 +142,21 @@ func TestConsoleBuild(t *testing.T) {
 
 func TestAdmin(t *testing.T) {
 	previous, previousURL := releaseVersion, releasesURL
+	var lookups atomic.Int32
 	releases := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		lookups.Add(1)
 		if r.URL.Path == "/limited/latest" {
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
 		if r.URL.Path == "/latest" {
-			w.Write([]byte(`{"tag_name":"v1.2.4","published_at":"2026-12-01T00:00:00Z"}`))
+			w.Write([]byte(`{"tag_name":"v1.2.4","immutable":true,"published_at":"2026-12-01T00:00:00Z"}`))
 			return
 		}
 		w.Write([]byte(`[
 			{"tag_name":"v1.3.0","published_at":"2026-12-04T00:00:00Z"},
 			{"tag_name":"v1.3.0-rc.9","prerelease":true,"published_at":"2026-12-01T00:00:00Z"},
-			{"tag_name":"v1.3.0-rc.10","prerelease":true,"published_at":"2026-12-02T00:00:00Z"},
+			{"tag_name":"v1.3.0-rc.10","immutable":true,"prerelease":true,"published_at":"2026-12-02T00:00:00Z"},
 			{"tag_name":"v1.3.0-rc.11","prerelease":true,"draft":true,"published_at":"2026-12-03T00:00:00Z"}
 		]`))
 	}))
@@ -269,6 +274,90 @@ func TestAdmin(t *testing.T) {
 	if len(csrf) != 2 {
 		t.Fatal("missing csrf")
 	}
+	t.Run("ServerUpgrade", func(t *testing.T) {
+		previousBuild := buildVersion
+		defer func() { buildVersion = previousBuild; n.upgradeBase = "" }()
+		buildVersion = "1.2.3"
+		const route = "/server-upgrade"
+		data := url.Values{"action": {"check"}}
+		request(route, data, 403)
+		data.Set("csrf", csrf[1])
+		request(route, data, 409)
+		n.upgradeBase = filepath.Join(t.TempDir(), "upgrade")
+		read := func(action string) serverUpdate {
+			data.Set("action", action)
+			var result serverUpdate
+			if err := json.Unmarshal(request(route, data, 200).Body.Bytes(), &result); err != nil {
+				t.Fatal(err)
+			}
+			return result
+		}
+		before := lookups.Load()
+		data.Set("rc", "1")
+		for range 2 {
+			if got := read("notice"); got.Version != "1.2.4" || got.ID != "" {
+				t.Fatal(got)
+			}
+		}
+		if lookups.Load() != before+1 {
+			t.Fatal("自动检查未共享缓存")
+		}
+		n.nextCheck = time.Now().Add(-time.Second)
+		releasesURL = releases.URL + "/limited"
+		if read("notice").Version != "1.2.4" || read("notice").Version != "1.2.4" || lookups.Load() != before+2 {
+			t.Fatal("限流时应保留已有提醒并推迟重试")
+		}
+		releasesURL = releases.URL
+		data.Del("rc")
+		buildVersion = "1.2.4"
+		if got := read("check"); got.State != "current" || got.Version != buildVersion {
+			t.Fatal(got)
+		}
+		data.Set("action", "start")
+		data.Set("version", "1.3.0-rc.10")
+		request(route, data, 409)
+		data.Set("rc", "1")
+		if got := read("check"); got.State != "available" || got.Version != "1.3.0-rc.10" {
+			t.Fatal(got)
+		}
+		if got := read("notice"); got.Version != "" {
+			t.Fatal("候选版不应触发自动提醒", got)
+		}
+		listener, err := net.Listen("unix", n.upgradeBase+".sock")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer listener.Close()
+		line := make(chan string, 1)
+		go func() {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			defer conn.Close()
+			var id, version string
+			if _, err := fmt.Fscanln(conn, &id, &version); err != nil {
+				return
+			}
+			line <- id + " " + version
+			fmt.Fprintln(conn, "accepted")
+		}()
+		task := read("start")
+		wire := <-line
+		if task.State != "running" || uuid.Validate(task.ID) != nil || wire != task.ID+" 1.3.0-rc.10" {
+			t.Fatal(task, wire)
+		}
+		if err := os.WriteFile(n.upgradeBase+".result", []byte(wire+" success\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+		if got := read("status"); got.State != "unknown" {
+			t.Fatal(got)
+		}
+		buildVersion = task.Version
+		if got := read("status"); got.State != "success" || got.ID != task.ID {
+			t.Fatal(got)
+		}
+	})
 	form.Set("csrf", csrf[1])
 	created := request("/nodes", form, 200)
 	if got := created.Header().Get("X-Agent-Version"); got != "1.2.4" {

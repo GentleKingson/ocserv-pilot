@@ -119,6 +119,11 @@ func run(ctx context.Context, args []string) error {
 		}
 		ocserv.Hook()
 		return nil
+	case "server-upgrade-download":
+		if len(args) != 3 {
+			return errors.New("内部命令参数无效")
+		}
+		return server.DownloadUpgrade(args[1], args[2])
 	case "upgrade-download":
 		if len(args) != 4 {
 			return errors.New("内部命令参数无效")

@@ -1,0 +1,11 @@
+[Unit]
+Description=OcservPilot Server upgrade socket
+
+[Socket]
+ListenStream=/run/ocservpilot-server-upgrade.sock
+SocketUser=root
+SocketGroup=ocservpilot-server
+SocketMode=0660
+Accept=yes
+MaxConnections=1
+RemoveOnStop=yes

@@ -66,8 +66,21 @@
 <a href="/audits"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 2h10l5 5v15H5z M14 2v6h6M9 12h7m-7 5h7"/></svg><span>连接日志</span></a>
 <a href="/operations"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 6a6 6 0 0 0-1 6l-10 7 3 3 8-9a6 6 0 0 0 8-7l-4 4-4-4 4-4a6 6 0 0 0-4 4Z"/></svg><span>运维</span></a>
 </nav>
-{{with build}}<code class="build-version"{{if .Revision}} title="{{.Revision}}"{{end}}>{{.Label}}</code>{{end}}
+<div class="build-version">{{with build}}<code{{if .Revision}} title="{{.Revision}}"{{end}}>{{.Label}}</code>{{end}}
+{{if packaged}}<button class="plain" id="check-update" aria-haspopup="dialog">检查更新</button>{{end}}</div>
 </aside>
+{{if packaged}}
+<script defer src="{{static}}upgrade.js"></script>
+<dialog id="server-update" aria-labelledby="update-title" data-csrf="{{.CSRF}}">
+<h2 id="update-title">中心升级</h2>
+<div class="row"><span>当前版本 <code>{{build.Label}}</code></span><label><input type="checkbox" autocomplete="off">包含候选版（RC）</label></div>
+<p role="status"></p>
+<div class="release-info" hidden><h3>更新说明</h3><p class="release-notes"></p>
+<p class="notice">升级会备份配置和数据库，并短暂停止中心服务。节点继续采集，恢复后自动补传。</p></div>
+<p role="alert"></p>
+<footer><button class="secondary" type="button">关闭</button><button id="install-update" hidden></button></footer>
+</dialog>
+{{end}}
 <header>
 <div class="mobile-brand"><button class="drawer-toggle plain" type="button" aria-haspopup="dialog" aria-controls="drawer" aria-expanded="false" aria-label="打开菜单">
 <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>{{template "brand"}}</div>

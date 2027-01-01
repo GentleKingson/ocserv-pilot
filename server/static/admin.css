@@ -20,12 +20,44 @@ aside {
 strong { font-size: 18px; font-weight: 600 }
 aside .brand { width: 100%; height: 60px; padding: 0 20px; border-bottom: var(--line) }
 .build-version {
-  display: block;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
   margin: auto 22px 16px;
   color: var(--muted);
   font: 12px/18px ui-monospace, "Liberation Mono", monospace;
   overflow-wrap: anywhere;
 }
+.build-version .plain { min-height: 36px; font: 13px system-ui, sans-serif }
+.build-version .has-update { font-weight: 600; font-variant-numeric: tabular-nums; white-space: normal }
+.build-version .has-update::before,
+.drawer-toggle[aria-description]::after,
+.compact .sidebar-toggle[aria-description]::after {
+  content: "";
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--link);
+}
+.drawer-toggle[aria-description],.compact .sidebar-toggle[aria-description] { position: relative }
+.drawer-toggle[aria-description]::after,.compact .sidebar-toggle[aria-description]::after {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  box-shadow: 0 0 0 2px var(--paper);
+}
+.compact .sidebar-toggle[aria-description]::after { top: 0; right: 0 }
+.drawer .build-version .plain { min-height: 44px }
+#server-update .row { flex-wrap: wrap; font-variant-numeric: tabular-nums }
+#server-update label { display: flex; align-items: center; cursor: pointer; min-height: 40px }
+#server-update input { width: 16px; height: 16px; accent-color: var(--link) }
+#server-update [role=status] { margin-top: 12px; font-weight: 600 }
+#server-update h3 { margin-top: 16px; font-size: 13px; color: var(--muted) }
+#server-update .release-notes { white-space: pre-wrap; margin: 6px 0 16px; max-height: 30dvh; overflow: auto }
+#server-update [hidden] { display: none }
 nav { padding: 0 12px }
 nav small {
   display: flex;

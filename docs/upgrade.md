@@ -8,6 +8,30 @@
 
 ## 升级中心
 
+### 从控制台升级 Server
+
+主分支的 Server DEB 提供「检查更新」。旧版没有这个入口时，先[手动升级中心](#手动升级中心)至包含该功能的发布版。自动升级要求使用包内的 systemd 单元、默认配置文件和默认数据库 `/var/lib/ocservpilot/server/server.db`，中心主机需能访问 GitHub API 与发布文件。
+
+登录后首次打开控制台时，中心自动检查正式版。页面保持可见时，每 15 分钟读取一次中心的检查结果。所有页面共享 6 小时缓存；查询失败时保留上次提醒，30 分钟后可重试。无人打开控制台时不会定时访问 GitHub。自动检查只提醒，不会下载安装包或重启服务。
+
+1. 展开侧栏，在底部版本号旁点「新版 v…」或「检查更新」立即查询。侧栏收起时和手机上，菜单按钮的蓝点表示有新版。默认检查正式版；勾选「包含候选版（RC）」后，按 DEB 版本顺序选择正式版和 RC 中的更高版本。
+2. 核对版本和更新说明后点击「确认升级至…」。中心只接受本仓库不可变发布，独立服务再次校验版本、`SHA256SUMS`、包名和架构。下载或校验失败时中心继续运行。
+3. 校验通过后中心短暂停服，节点继续采集。服务将配置与整个数据库目录备份到仅 `root` 可访问的 `/var/backups/ocservpilot-server.*/server.tar`，再安装、启动并执行 `doctor server`。备份含敏感数据，卸载后仍保留，请在确认稳定后自行清理。
+4. 保持弹窗打开，控制台会等待中心恢复，收到成功回执且运行版本匹配后自动刷新。关闭弹窗不会取消任务，重新点击「检查更新」可查看进度。确认侧栏版本、历史流量及节点补传正常后再升级 Agent。
+
+若升级失败或 20 分钟内未确认结果，先不要重复提交。在中心主机检查升级服务、包状态与诊断结果：
+
+```sh
+sudo systemctl status ocservpilot-server-upgrade.socket
+sudo journalctl -u 'ocservpilot-server-upgrade@*' -u ocservpilot-server -b --no-pager
+sudo dpkg --audit
+sudo ocpilot doctor server
+```
+
+若备份或安装失败，服务会尝试启动仍配置完整的原包或新包。若 `dpkg --audit` 报告包未配置完整，需在中心主机手动修复。升级程序不会自动回滚已迁移的数据库。
+
+### 手动升级中心
+
 1. 在中心主机[下载并校验新版 Server 包](deploy.md#准备发布包)。
 2. 停止中心服务，备份 `/etc/ocservpilot/server.json` 与 `/var/lib/ocservpilot/server/`（保留属主、权限及 `-wal`、`-shm` 文件）：
 
