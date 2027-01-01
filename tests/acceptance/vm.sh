@@ -70,10 +70,20 @@ cat >cloud.yaml <<EOF
 ssh_pwauth: false
 users:
   - name: pilotci
+    shell: /bin/bash
     sudo: 'ALL=(ALL) NOPASSWD:ALL'
     ssh_authorized_keys: ['$(cat identity.pub)']
 EOF
-cloud-localds seed.img cloud.yaml
+cat >network <<'EOF'
+version: 2
+ethernets:
+  mgmt:
+    match:
+      macaddress: "52:54:00:01:00:01"
+    dhcp4: true
+    dhcp6: false
+EOF
+cloud-localds -N network seed.img cloud.yaml
 qemu=qemu-system-$machine
 cpu=max
 if [[ $ARCH == arm64 ]]; then cpu+=,sve=off,pauth=off; fi
@@ -91,12 +101,17 @@ echo "[$DIST/$ARCH] boot ($accel)"
 "${launcher[@]}" "$qemu" "${options[@]}" -accel "$accel" -cpu "$cpu" -smp 2 -m 3072 \
     -daemonize -pidfile qemu.pid -nodefaults -display none -serial file:console \
     -drive if=virtio,file=cloud.qcow2,format=qcow2 -drive if=virtio,file=seed.img,format=raw \
-    -netdev user,id=ci,hostfwd=tcp:127.0.0.1:2222-:22 -device virtio-net-pci,netdev=ci,romfile=
+    -netdev user,id=ci,hostfwd=tcp:127.0.0.1:2222-:22 -device virtio-net-pci,netdev=ci,romfile=,mac=52:54:00:01:00:01
 ssh=(ssh -T -p 2222 -i identity -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new
      -o UserKnownHostsFile=known_hosts pilotci@127.0.0.1 sudo -n)
 deadline=$((SECONDS+600))
-until timeout 20 "${ssh[@]}" true 2>/dev/null; do
-    (( SECONDS < deadline )) && kill -0 "$(cat qemu.pid)" || exit 1
+until timeout 20 "${ssh[@]}" true 2>ssh-error; do
+    if (( SECONDS >= deadline )) || ! kill -0 "$(cat qemu.pid)"; then
+        echo 'Guest SSH not ready' >&2
+        grep -Eo 'Permission denied|Connection refused|Connection timed out|Connection reset|Host key verification failed|Connection closed' ssh-error >&2 || :
+        grep -aoE 'Kernel panic|Failed to start|Reached target Multi-User System|Cloud-init .* finished at|login:' console | tail -8 >&2 || :
+        exit 1
+    fi
     sleep 4
 done
 timeout 300 "${ssh[@]}" cloud-init status --wait

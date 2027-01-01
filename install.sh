@@ -437,6 +437,12 @@ if spool.exists() and any(spool.iterdir()):
     items.append('断线队列')
 if db.exists():
     conn = sqlite3.connect(db.as_uri() + '?mode=ro', uri=True)
+    if sqlite3.sqlite_version_info < (3, 37):
+        # EL 9 的 SQLite 3.34 不认识 STRICT。仅在只读连接加载表结构时兼容旧解析器。
+        conn.execute('PRAGMA query_only=ON')
+        conn.execute('PRAGMA writable_schema=ON')
+        conn.execute('SELECT 1 FROM sqlite_master LIMIT 1').fetchone()
+        conn.execute('PRAGMA writable_schema=OFF')
     for pragma in ('busy_timeout=5000', 'journal_mode=WAL', 'synchronous=NORMAL', 'foreign_keys=ON'):
         conn.execute('PRAGMA ' + pragma)
     for name, query in [('小时流量', 'traffic_hourly WHERE revision>acked_revision'),

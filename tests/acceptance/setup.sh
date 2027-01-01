@@ -119,7 +119,9 @@ umask 077
 printf '%s\n' "$REASON" "$ID" "$USERNAME" "$DEVICE" "$IP_REAL" "$IP_REMOTE" "$IPV6_REMOTE" "$STATS_BYTES_IN" "$STATS_BYTES_OUT" "${STATS_DURATION-missing}" >"/run/native/$ID"
 exec /etc/ocservpilot/disconnect-hook
 EOF
-chmod 700 /etc/ocserv/capture tunnel.sh
+chmod 700 /etc/ocserv/capture
+install -Dm755 tunnel.sh /usr/local/bin/pilot-tunnel
+if [[ -f package.rpm ]]; then restorecon /usr/local/bin/pilot-tunnel; fi
 ip netns add client
 ip link add wan type veth peer name peer netns client
 if systemctl is-active --quiet NetworkManager; then nmcli device set wan managed no; fi

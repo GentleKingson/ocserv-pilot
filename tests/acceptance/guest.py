@@ -78,6 +78,11 @@ def sql(role, query, *params):
     # Even read-only WAL connections must run as the database owner.
     reader = """import sqlite3,sys,json
 db=sqlite3.connect('file:'+sys.argv[1]+'?mode=ro',uri=True)
+if sqlite3.sqlite_version_info < (3,37):
+    db.execute('PRAGMA query_only=ON')
+    db.execute('PRAGMA writable_schema=ON')
+    db.execute('SELECT 1 FROM sqlite_master LIMIT 1').fetchone()
+    db.execute('PRAGMA writable_schema=OFF')
 print(json.dumps(db.execute(sys.argv[2], json.load(sys.stdin)).fetchall()))"""
     return json.loads(
         run(
@@ -482,9 +487,21 @@ def connect():
         "-c",
         "exec ip netns exec client openconnect --no-proxy --no-dtls --disable-ipv6 "
         "--non-inter --passwd-on-stdin --cafile=/root/ca.crt --no-system-trust "
-        '--interface=tun0 --script=/root/tunnel.sh --user="$(cat username)" 192.0.2.1 <vpn-password',
+        '--interface=tun0 --script=/usr/local/bin/pilot-tunnel --user="$(cat username)" 192.0.2.1 <vpn-password',
     )
-    wait(lambda: "dev tun0" in run("ip", "-n", "client", "route", "show", "198.51.100.0/24"), interval=0.2)
+    try:
+        wait(lambda: "dev tun0" in run("ip", "-n", "client", "route", "show", "198.51.100.0/24"), interval=0.2)
+    except TimeoutError:
+        # 只报告固定阶段名，不能把包含用户名或 Cookie 的原始日志送到 CI。
+        log = run("journalctl", "-q", "-u", "client", "--since", f"@{started}", "-o", "cat").lower()
+        for marker, label in [("connected to", "connected"), ("ssl negotiation", "tls"),
+                              ("certificate verify failed", "certificate"), ("login failed", "auth"),
+                              ("got connect response", "response"), ("cstp connected", "cstp"),
+                              ("permission denied", "denied"), ("failed to execute", "exec"),
+                              ("unknown option", "option"), ("script returned", "script")]:
+            if marker in log:
+                stage("client-" + label)
+        raise
     (row,) = occtl("users")
     assert row["State"] == "connected" and row["Username"] == user and row["Device"]
     assert (
