@@ -3,11 +3,14 @@
 > [!TIP]
 > 只验证代码改动而不发版时，在 GitHub [Actions](https://github.com/GentleKingson/ocserv-pilot/actions/workflows/acceptance.yml) 选择 **Run workflow**，填入高于上一正式版的版本号（不带 `v`，首个 RPM 候选版填 `0.1.3-rc.2`）。手动触发即使选了标签也不会创建 Release；开发机日常自测见[本地回归](#本地回归)。
 
-| 触发方式 | 版本输入或标签示例 | 16 组环境全部通过后 |
+| 触发方式 | 版本输入或标签示例 | 验收范围与结果 |
 | --- | --- | --- |
-| 手动触发 `workflow_dispatch` | `0.1.3-rc.2` | 保留构建产物 30 天，不创建 Release |
-| 推送候选版标签 | `v0.1.3-rc.2` | 创建预发布（Prerelease），`Latest` 不变 |
-| 推送正式版标签 | `v0.1.3` | 创建正式发布并设为 `Latest` |
+| 手动 `quick`（默认） | `0.1.3-rc.2` | 16 组容器，不发布 |
+| 手动 `full` | `0.1.3-rc.2` | 16 组容器和 8 组虚拟机，不发布 |
+| 推送候选版标签 | `v0.1.3-rc.2` | 24 组全通过后创建预发布（Prerelease），`Latest` 不变 |
+| 推送正式版标签 | `v0.1.3` | 24 组全通过后创建正式发布并设为 `Latest` |
+
+日常回归选 `quick`。修改 RPM 脚本、systemd、网络或 SELinux 相关行为后，推送标签前先选 `full`。构建产物保留 30 天。
 
 `v0.1.2` 和 `v0.1.3-rc.1` 无 RPM。`0.1.3-rc.2` 的 DEB 从 `0.1.2` 升级，RPM 测首装和同版本重装。之后的 `0.1.3` 候选版和正式版须有较低的不可变 RPM 候选版作为基线，缺包即失败。正式版已有 RPM 后，两种格式均从上一正式版升级。
 
@@ -22,7 +25,7 @@ git tag v0.1.3-rc.2 <提交SHA>
 git push origin refs/tags/v0.1.3-rc.2
 ```
 
-2. 等待 Actions 完成 16 组验收并生成预发布页面。
+2. 等待 Actions 完成 24 组验收并生成预发布页面。
 3. 在隔离真机按[安装候选版](../../docs/install.md#安装候选版)执行命令（脚本标签与 `--version` 均设为 `0.1.3-rc.2`），确认密码输入不回显、两次输入不一致后可重跑恢复、控制台可登录、节点接入后心跳与断线记录正常。
 4. 如需修复，保留已推送标签，提交修复后递增 RC 序号重新验收。
 
@@ -40,8 +43,9 @@ git push origin refs/tags/v0.1.3
 ## 流水线阶段
 
 1. `build` 解析升级基线，固定 `GentleKingson/ocserv-pkg` 的 `1.6.1-3`。运行[安装回归](../install.sh)、Go 测试与特权单测，归档含 `vendor/` 的源码和摘要。[打包脚本](../../deploy/package.sh)生成四个 DEB、四个 RPM 和 `SHA256SUMS`，[许可核验](../licenses.sh)检查源码、许可及两种格式的二进制一致性。
-2. `acceptance` 在原生双架构运行器校验[完整清单](../check-packages.sh)。Debian 12/13、Ubuntu 22.04/24.04 运行 8 组 Podman；Rocky Linux、AlmaLinux 9/10 运行 8 组 [QEMU 虚拟机](vm.sh)。镜像及摘要固定在 [images](images)，EL 保持 SELinux Enforcing，另测 Caddy 反代和已有站点保留。
-3. `release` 仅在推送 `v*` 标签且前两阶段通过后运行，是唯一具备 `contents: write` 权限的任务。复核标签提交 SHA 与产物摘要后，发布八个安装包、`SHA256SUMS`、对应源码包及其 `.sha256`。
+2. `container` 在 amd64 和 arm64 原生运行器上用 Podman 验收 Debian 12/13、Ubuntu 22.04/24.04、Rocky Linux 9/10 和 AlmaLinux 9/10。容器共享 Ubuntu 内核，无法验证 EL 原生 SELinux 策略和系统重启。
+3. `vm` 在 `full` 或标签推送时并行运行 8 组 [QEMU 虚拟机](vm.sh)，覆盖上述四种 EL 环境的双架构。两层校验同一份[构建清单](../check-packages.sh)，使用[固定镜像](images)、相同的 [RPM 输入](rpm-input.sh)和[业务断言](guest.py)，包括 Caddy 反代和已有站点保留。
+4. `release` 仅在推送 `v*` 标签且 `build`、`container`、`vm` 全部通过后运行，是唯一具备 `contents: write` 权限的任务。复核标签提交 SHA 与产物摘要后，发布八个安装包、`SHA256SUMS`、对应源码包及其 `.sha256`。
 
 单组失败不会中断其余环境，可在失败任务中查看阶段耗时、异常类型和 `guest.py` 行号。临时运行器抖动可用 **Re-run failed jobs** 重试；改动代码后须发起新的工作流。严禁导出容器镜像、原始业务日志、密码或 Token。
 
@@ -56,18 +60,20 @@ git push origin refs/tags/v0.1.3
 
 ### 安装与卸载脚本
 
-清除双端后，容器运行当前提交的 [install.sh](../../install.sh)（正式版经 `releases/latest` 解析，RC 显式指定 `--version`）：
+清除双端后，两层均运行当前提交的 [install.sh](../../install.sh)（正式版经 `releases/latest` 解析，RC 显式指定 `--version`）：
 
 - 中心在开启回显的伪终端中运行 `curl | sudo -n bash` 与 `--skip-caddy`，校验密码隐藏、退出后终端属性恢复、确认密码不一致报错、无终端拦截、中断重跑恢复与幂等重跑。
 - 节点按指定版本接入，核对断线 Hook 追加、服务自启、首次心跳、普通重跑幂等性，以及 `--update-token` 轮换后的新心跳和世代保持。
 - 一键卸载依次覆盖无终端、取消确认、重复卸载、先卸载后清除与直接 `--purge`；确认手写配置保留、卸载前已在线连接断开时不再调用旧 Hook、存在待传文件时拒绝清除、手工遗留账户不被误删而新建专属账户与安装清单被清理，且同机 Server 进程与世代不变。
 
-### 容器隔离机制
+### 隔离与重启恢复
 
 > [!WARNING]
 > `setup.sh` 和 `guest.py` 会修改系统包、证书信任根、Nginx 和网络命名空间，只允许在一次性容器或虚拟机内运行，切勿在真实主机执行。
 
-[容器编排脚本](container.sh)使用 Podman `--systemd=always`、私有 cgroup v2 命名空间和独立桥接网络，映射 `/dev/net/tun`，退出时清理容器、临时镜像和工作目录。容器内将 `github.com` 解析到 `127.0.0.1`，由容器自签 CA 与回环 Nginx 分发候选包和 `SHA256SUMS`，完整保留脚本自身的 TLS、摘要和 DEB 元数据校验。
+[容器编排脚本](container.sh)使用 Podman `--systemd=always`、私有 cgroup v2 命名空间和独立桥接网络，映射 `/dev/net/tun`，退出时清理容器、临时镜像和工作目录。两层均在隔离环境内将 `github.com` 解析到 `127.0.0.1`，由自签 CA 与回环 Nginx 分发候选包和 `SHA256SUMS`，保留脚本自身的 TLS、摘要和包元数据校验。
+
+虚拟机优先使用 KVM，不可用时使用 TCG。断线结算同步后启用双端自启，保存状态摘要，再重启虚拟机。验收要求启动 ID 变化、重启前后 SELinux 均为 Enforcing。重建临时网络后，不手动启动 Server 或 Agent，检查两者已自启、配置和数据库文件标识、世代、流量与审计记录保持一致，且中心心跳时间在本次启动后继续更新，再继续卸载与安装脚本验收。
 
 ## 发布后验证远程升级
 

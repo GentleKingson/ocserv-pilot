@@ -7,21 +7,19 @@ trap 'echo "setup.sh:$LINENO failed" >&3' ERR
 # shellcheck source=/dev/null
 source /etc/os-release
 case "$2:$(uname -m)" in amd64:x86_64|arm64:aarch64) ;; *) exit 1 ;; esac
-if [[ -f package.rpm ]]; then
-    [[ $ID${VERSION_ID%%.*} == "$1" && $(getenforce) == Enforcing ]]
+[[ $4 == container || $4 == vm ]]
+if [[ $4 == vm && ${5:-} == resume ]]; then
+    [[ -f package.rpm && $ID${VERSION_ID%%.*} == "$1" ]]
+elif [[ -f package.rpm ]]; then
+    [[ $ID${VERSION_ID%%.*} == "$1" ]]
     if rpm -q ocserv; then exit 1; fi
     [[ $(rpm -qp package.rpm) == "ocserv-$3.$(uname -m)" ]]
     dnf -y install epel-release
     dnf -y --enablerepo=crb --setopt=install_weak_deps=False install ./package.rpm \
         sudo openconnect nginx openssl ca-certificates iproute python3 util-linux /usr/sbin/alternatives \
-        shadow-utils policycoreutils procps-ng diffutils findutils gawk caddy /usr/bin/curl
+        shadow-utils policycoreutils procps-ng diffutils findutils gawk tar caddy /usr/bin/curl
     [[ $(rpm -q ocserv) == "ocserv-$3.$(uname -m)" ]]
-    echo '127.0.0.1 github.com' >>/etc/hosts
-    setsebool httpd_can_network_connect on
-    if systemctl is-active --quiet firewalld; then
-        firewall-cmd --add-port=443/tcp
-        firewall-cmd --zone=trusted --add-source=10.77.0.0/24
-    fi
+    if [[ $4 == vm ]]; then echo '127.0.0.1 github.com' >>/etc/hosts; fi
 else
     [[ $VERSION_CODENAME == "$1" && $(dpkg --print-architecture) == "$2" ]]
     export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l
@@ -29,6 +27,29 @@ else
     apt-get install -y --no-remove --no-install-recommends ./package.deb curl sudo openconnect nginx openssl ca-certificates iproute2 python3
     [[ $(dpkg-query -W -f='${Version}' ocserv) == "$3" ]]
 fi
+if [[ $4 == vm ]]; then
+    [[ -f package.rpm && $(getenforce) == Enforcing ]]
+    setsebool httpd_can_network_connect on
+    if systemctl is-active --quiet firewalld; then
+        firewall-cmd --add-port=443/tcp
+        firewall-cmd --zone=trusted --add-source=10.77.0.0/24
+    fi
+fi
+mkdir -m700 /run/native
+ip netns add client
+ip link add wan type veth peer name peer netns client
+if systemctl is-active --quiet NetworkManager; then nmcli device set wan managed no; fi
+# ocserv exempts local subnets from ban scoring. Route only the two endpoints.
+ip address add 192.0.2.1/32 dev wan
+ip link set wan up
+ip route add 192.0.2.2/32 dev wan
+ip address add 198.51.100.1/32 dev lo
+ip -n client link set lo up
+ip -n client link set peer up
+ip -n client address add 192.0.2.2/32 dev peer
+ip -n client route add 192.0.2.1/32 dev peer
+if ip -n client route get 198.51.100.1; then exit 1; fi
+if [[ $4 == vm && ${5:-} == resume ]]; then exit 0; fi
 umask 077
 openssl req -new -x509 -nodes -newkey rsa:2048 -days 2 -subj /CN=Pilot-CA -keyout ca.key -out ca.crt \
     -addext 'basicConstraints=critical,CA:TRUE' -addext 'keyUsage=critical,keyCertSign,cRLSign'
@@ -87,7 +108,7 @@ server {
     location = $release/tag/v$latest { return 200 'v$latest'; }
 }
 EOF
-if [[ -f package.rpm ]]; then restorecon -R /etc/nginx /var/www/pilot; fi
+if [[ $4 == vm ]]; then restorecon -R /etc/nginx /var/www/pilot; fi
 systemctl restart nginx
 [[ $(curl -fsS --max-time 10 -w '%{remote_ip}' -o downloaded.sha256 \
     "https://github.com$release/download/v$current/SHA256SUMS") == 127.0.0.1 ]]
@@ -112,7 +133,6 @@ max-ban-score = 80
 ban-points-connection = 1
 EOF
 grep -qx 'use-occtl = true' "$conf"
-mkdir -m700 /run/native
 cat >/etc/ocserv/capture <<'EOF'
 #!/bin/bash
 umask 077
@@ -121,17 +141,4 @@ exec /etc/ocservpilot/disconnect-hook
 EOF
 chmod 700 /etc/ocserv/capture
 install -Dm755 tunnel.sh /usr/local/bin/pilot-tunnel
-if [[ -f package.rpm ]]; then restorecon /usr/local/bin/pilot-tunnel; fi
-ip netns add client
-ip link add wan type veth peer name peer netns client
-if systemctl is-active --quiet NetworkManager; then nmcli device set wan managed no; fi
-# ocserv exempts local subnets from ban scoring. Route only the two endpoints.
-ip address add 192.0.2.1/32 dev wan
-ip link set wan up
-ip route add 192.0.2.2/32 dev wan
-ip address add 198.51.100.1/32 dev lo
-ip -n client link set lo up
-ip -n client link set peer up
-ip -n client address add 192.0.2.2/32 dev peer
-ip -n client route add 192.0.2.1/32 dev peer
-if ip -n client route get 198.51.100.1; then exit 1; fi
+if [[ $4 == vm ]]; then restorecon /usr/local/bin/pilot-tunnel; fi

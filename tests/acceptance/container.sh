@@ -29,47 +29,22 @@ trap 'exit 130' INT
 [[ $(dpkg --print-architecture) == "$ARCH" ]]
 [[ $(git rev-parse HEAD) == "$GITHUB_SHA" ]]
 bash tests/check-packages.sh "$CURRENT"
-check_deb() {
-    [[ $(dpkg-deb -f "$1" Package) == "$2" && $(dpkg-deb -f "$1" Version) == "$3" &&
-       $(dpkg-deb -f "$1" Architecture) == "$4" ]]
-}
-for pkg in ocservpilot-{agent,server}; do
-    for arch in amd64 arm64; do
-        check_deb "dist/${pkg}_${CURRENT}_$arch.deb" "$pkg" "${CURRENT/-rc./~rc.}" "$arch"
-    done
-    cp "dist/${pkg}_${CURRENT}_$ARCH.deb" "$work/"
-done
+read -r _ target base_image < <(awk -v d="$DIST" 'NF==3 && $1==d' "$here/images")
+[[ $base_image =~ ^docker[.]io/(library/(ubuntu|debian|almalinux)|rockylinux/rockylinux)@sha256:[0-9a-f]{64}$ ]]
 cp install.sh deploy/disconnect-hook "$work/"
 cp deploy/sudoers/ocservpilot "$work/sudoers"
 cp dist/SHA256SUMS "$work/candidate.sha256"
-cd "$work"
-read -r _ target base_image < <(grep "^$DIST " "$here/images")
-[[ $base_image =~ ^docker[.]io/library/(ubuntu|debian)@sha256:[0-9a-f]{64}$ ]]
-[[ $OCSERV =~ ^([0-9]+\.[0-9]+\.[0-9]+)(-([1-9][0-9]*))?$ ]]
-release=${BASH_REMATCH[1]}-${BASH_REMATCH[3]:-1}
-version=$release~$target
-file=ocserv_$release.${target}_$ARCH.deb
-fetch() { curl -fsSL --max-time 180 "$base/$1" -o "$2"; }
-fetch_deb() {
-    local hash
-    hash=$(awk -v f="$1" '$2==f {print $1}' SHA256SUMS)
-    [[ $hash =~ ^[0-9a-f]{64}$ ]]
-    fetch "$1" "$2"
-    echo "$hash  $2" | sha256sum -c -
-    check_deb "$2" "$3" "$4" "$ARCH"
-}
-if [[ $BASELINE != "$CURRENT" ]]; then
-    base=https://github.com/$GITHUB_REPOSITORY/releases/download/v$BASELINE
-    fetch SHA256SUMS SHA256SUMS
-    for pkg in ocservpilot-{agent,server}; do
-        deb=${pkg}_${BASELINE}_$ARCH.deb
-        fetch_deb "$deb" "$deb" "$pkg" "$BASELINE"
-    done
+if [[ $target == el* ]]; then
+    if ! command -v rpm >/dev/null; then
+        sudo -n apt-get update -o APT::Update::Error-Mode=any
+        sudo -n apt-get install -y --no-install-recommends rpm
+    fi
+    BASELINE=$RPM_BASELINE bash "$here/rpm-input.sh" "$work" "$target"
+    version=$OCSERV.$target
+else
+    bash "$here/deb-input.sh" "$work" "$target"
+    version=$(dpkg-deb -f "$work/package.deb" Version)
 fi
-printf '%s %s\n' "$BASELINE" "$CURRENT" >versions
-base=https://github.com/GentleKingson/ocserv-pkg/releases/download/$OCSERV
-fetch SHA256SUMS SHA256SUMS
-fetch_deb "$file" package.deb ocserv "$version"
 
 stage runtime
 [[ $(stat -fc %T /sys/fs/cgroup) == cgroup2fs ]]
@@ -98,6 +73,6 @@ inside timeout 90 bash -ec '
 '
 podman cp "$work/." "$name:/root/"
 stage setup
-inside bash setup.sh "$DIST" "$ARCH" "$version"
+inside bash setup.sh "$DIST" "$ARCH" "$version" container
 stage acceptance
 inside python3 guest.py run 2>&1 | sed -nuE '/^sync-[a-z]+: [0-9]+[.][0-9]{2}s$/p; /^\[[0-9]+s\] [a-z-]+$/p; /^[A-Za-z]+ guest[.]py:\[[0-9, ]+\]$/p'

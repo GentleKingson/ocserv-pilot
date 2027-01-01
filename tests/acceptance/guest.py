@@ -478,16 +478,26 @@ def occtl(*query):
 def connect():
     assert not occtl("users")
     started = int(time.time())
+    if RPM:
+        # EL 的 SELinux 拒绝 ip 重挂 /sys。由 systemd 加入命名空间，客户端只读密码管道。
+        options = ["-p", "NetworkNamespacePath=/run/netns/client"]
+        launch = 'cat vpn-password | openconnect --user="$(cat username)"'
+        ca = "/etc/pki/ca-trust/source/anchors/pilot.crt"
+    else:
+        options = []
+        launch = 'exec ip netns exec client openconnect --user="$(cat username)" <vpn-password'
+        ca = "/root/ca.crt"
     run(
         "systemd-run",
         "--collect",
         "--unit=client",
         "--working-directory=/root",
+        *options,
         "bash",
         "-c",
-        "exec ip netns exec client openconnect --no-proxy --no-dtls --disable-ipv6 "
-        "--non-inter --passwd-on-stdin --cafile=/root/ca.crt --no-system-trust "
-        '--interface=tun0 --script=/usr/local/bin/pilot-tunnel --user="$(cat username)" 192.0.2.1 <vpn-password',
+        f"{launch} --no-proxy --no-dtls --disable-ipv6 "
+        f"--non-inter --passwd-on-stdin --cafile={ca} --no-system-trust "
+        "--interface=tun0 --script=/usr/local/bin/pilot-tunnel 192.0.2.1",
     )
     try:
         wait(lambda: "dev tun0" in run("ip", "-n", "client", "route", "show", "198.51.100.0/24"), interval=0.2)
@@ -656,7 +666,7 @@ def disconnect():
     assert all(end - start >= 524288 for start, end in zip(before, totals()))
 
 
-def purge():
+def credentials():
     stage("credentials")
     token = json.loads(CONFIG.read_text())["token"]
     run("journalctl", "--sync")
@@ -678,6 +688,9 @@ def purge():
     assert sql("server", "SELECT lower(hex(token_hash)) FROM nodes") == [
         [hashlib.sha256(token.encode()).hexdigest()]
     ]
+
+
+def purge():
     stage("purge")
     service("stop", "ocserv")
     if RPM:
@@ -834,8 +847,7 @@ def caddy():
     assert csrf(page)
 
 
-def exercise():
-    old, current = Path("versions").read_text().split()
+def exercise(old, current):
     install(old, current)
     time.sleep(2)
     sample("up")
@@ -846,6 +858,27 @@ def exercise():
     wait_sync("lifecycle")
     lifecycle("reinstall", current)
     disconnect()
+    credentials()
+
+
+def acceptance(action):
+    old, current = Path("versions").read_text().split()
+    checkpoint = Path("reboot.sha256")
+    if action == "resume":
+        stage("recovery")
+        for pkg in (SERVER, AGENT):
+            assert state(pkg, "ActiveState") == "active" and state(pkg, "UnitFileState") == "enabled"
+        service("start", "ocserv")
+        ((last,),) = sql("server", "SELECT last_heartbeat FROM nodes WHERE id=1")
+        wait(lambda: sql("server", "SELECT 1 FROM nodes WHERE id=1 AND last_heartbeat > ?", last))
+        assert hashlib.sha256(repr(snapshot()).encode()).hexdigest() == checkpoint.read_text()
+        credentials()
+    else:
+        exercise(old, current)
+        if action == "before-reboot":
+            service("enable", SERVER, AGENT, "nginx")
+            checkpoint.write_text(hashlib.sha256(repr(snapshot()).encode()).hexdigest())
+            return
     purge()
     installer(current)
     if RPM:
@@ -861,9 +894,9 @@ if __name__ == "__main__":
     action = sys.argv[1]
     if action in ("listen", "send"):
         traffic(action == "listen", sys.argv[2])
-    elif action == "run":
+    elif action in ("run", "before-reboot", "resume"):
         try:
-            exercise()
+            acceptance(action)
         except Exception as exc:
             lines = [f.lineno for f in traceback.extract_tb(exc.__traceback__) if f.filename.endswith("guest.py")]
             sys.exit(f"{type(exc).__name__} guest.py:{lines}")
