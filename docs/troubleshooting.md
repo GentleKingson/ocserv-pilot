@@ -2,6 +2,20 @@
 
 # 诊断与排错
 
+## RPM 配置检查
+
+在 EL 主机将 `pkg` 设为实际角色（中心 `ocservpilot-server`，节点 `ocservpilot-agent`），检查已安装版本和配置完成标记：
+
+```sh
+pkg=ocservpilot-agent
+rpm -q --qf '%{VERSION}-%{RELEASE}\n' "$pkg"
+sudo cat "/usr/share/$pkg/configured"
+```
+
+两行应完全相同。若标记缺失或不一致，即使 RPM 数据库已登记新版，也要检查 DNF 或升级日志中的脚本报错，先修复账户、授权或目录权限。按[手动升级](upgrade.md)停服备份后，用 `sudo dnf reinstall ./已校验的同版本文件.rpm` 重新配置，再核对标记、启动并运行诊断。不要手写标记或覆盖数据库。
+
+若反向代理访问回环地址失败，或断线后没有统计记录，请在对应主机检查 `getenforce`、`sudo ausearch -m AVC -ts recent`（需要 audit 工具）及相关路径的 `ls -Z`。先确认实际拒绝的进程、目标和文件标签，再按本机策略修复。不要关闭 SELinux 或直接放开整个服务账户。
+
 ## 运行本机诊断
 
 在出现异常的中心主机或节点主机以 `root` 运行只读诊断：

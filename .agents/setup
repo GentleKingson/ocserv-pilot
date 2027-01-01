@@ -14,6 +14,9 @@ trap cleanup EXIT
 missing_pkgs=()
 command -v python3 >/dev/null || missing_pkgs+=(python3)
 command -v dpkg-deb >/dev/null || missing_pkgs+=(dpkg)
+command -v rpmbuild >/dev/null || missing_pkgs+=(rpm)
+command -v rpm2cpio >/dev/null || missing_pkgs+=(rpm2cpio)
+command -v cpio >/dev/null || missing_pkgs+=(cpio)
 if ((${#missing_pkgs[@]} > 0)); then
     echo "安装缺失的系统依赖: ${missing_pkgs[*]}"
     time sudo -n apt-get update

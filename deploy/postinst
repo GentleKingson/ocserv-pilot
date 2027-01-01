@@ -1,6 +1,6 @@
 #!/bin/bash
 set -euo pipefail
-[[ $1 == configure ]] || exit 0
+[[ $1 == configure || $1 == rpm-pre ]] || exit 0
 umask 022
 pkg=$DPKG_MAINTSCRIPT_PACKAGE
 role=${pkg#ocservpilot-}
@@ -29,16 +29,23 @@ if [[ $role == agent ]]; then
     trusted /var/spool
     if [[ -e $spool || -L $spool ]]; then trusted "$spool"; fi
     [[ ! -L $spool/disconnect ]] || die "拒绝符号链接: $spool/disconnect"
-    visudo -cf "$templates/sudoers"
+    if [[ $1 == configure ]]; then visudo -cf "$templates/sudoers"; fi
 fi
 created=''
-if ! id "$account" >/dev/null 2>&1; then
+if [[ $1 == configure ]] && ! id "$account" >/dev/null 2>&1; then
     useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin "$account"
     created=yes
 fi
-[[ $(id -Gn "$account") == "$account" && $(id -u "$account") != 0 && $(id -g "$account") != 0 ]] || die '需要独立的非 root 服务账户和同名专用组'
+if [[ $1 == configure ]] || id "$account" >/dev/null 2>&1; then
+    [[ $(id -Gn "$account") == "$account" && $(id -u "$account") != 0 && $(id -g "$account") != 0 ]] || die '需要独立的非 root 服务账户和同名专用组'
+fi
 if [[ -e $etc/$role.json ]]; then
     [[ -f $etc/$role.json && $(stat -c %u:%G:%a "$etc/$role.json") == "0:$account:640" ]] || die '请先恢复配置属主 root、对应服务组及权限 0640'
+fi
+if [[ $1 == rpm-pre ]]; then
+    if [[ -e /var/backups || -L /var/backups ]]; then trusted /var/backups; fi
+    rm -f "$templates/configured"
+    exit 0
 fi
 install -d -m 0755 "$etc" "$data"
 install -d -m 0700 -o "$account" -g "$account" "$data/$role"
@@ -59,5 +66,15 @@ if [[ $role == agent ]]; then
     mv -fT "$tmp" "$policy"
     if ! visudo -c; then rm -f "$policy"; die '完整 sudoers 校验失败，已撤下授权'; fi
 fi
-update-alternatives --install /usr/bin/ocpilot ocpilot "/usr/bin/ocpilot-$role" "$priority"
+alternatives=update-alternatives
+if [[ -n ${rpm_release:-} ]]; then
+    alternatives=/usr/sbin/alternatives
+    if [[ ! -d /var/backups ]]; then install -d -m 0755 /var/backups; fi
+    trusted /var/backups
+fi
+"$alternatives" --install /usr/bin/ocpilot ocpilot "/usr/bin/ocpilot-$role" "$priority"
 systemctl daemon-reload
+if [[ -n ${rpm_release:-} ]]; then
+    # RPM 可能在 %post 失败后仍登记新版本；升级程序只认完整配置的版本。
+    printf '%s\n' "$rpm_release" >"$templates/configured"
+fi

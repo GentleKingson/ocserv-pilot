@@ -1,4 +1,4 @@
-"""Run only inside the disposable container, from /root. Never export raw command output."""
+"""Run only inside the disposable guest, from /root. Never export raw command output."""
 
 import fcntl
 import hashlib
@@ -8,6 +8,7 @@ import os
 import pwd
 import re
 import select
+import shutil
 import socket
 import subprocess as sp
 import sys
@@ -22,6 +23,9 @@ BIN = "/usr/bin/ocpilot"
 AGENT_BIN = "/usr/bin/ocpilot-agent"
 SERVER_BIN = "/usr/bin/ocpilot-server"
 APT = ["env", "DEBIAN_FRONTEND=noninteractive", "NEEDRESTART_MODE=l", "apt-get", "-y"]
+RPM = Path("package.rpm").is_file()
+REMOVE = ["rpm", "-e"] if RPM else [*APT, "remove"]
+PURGE_AGENT = ["script", "-qec", "bash install.sh uninstall agent --purge", "/dev/null"]
 AGENT, SERVER = "ocservpilot-agent", "ocservpilot-server"
 ACCOUNT = "ocservpilot"
 CONF = Path("/etc/ocserv/ocserv.conf")
@@ -119,11 +123,23 @@ def login():
     return csrf(page)
 
 
+def rpm_version(version):
+    return version.replace("-rc.", "-0.rc.") if "-rc." in version else version + "-1"
+
+
 def installed(pkg, version):
+    if RPM:
+        query = "%{NAME} %{EPOCHNUM} %{VERSION}-%{RELEASE} %{ARCH} %{VENDOR}"
+        evr = rpm_version(version)
+        return (run("rpm", "-q", "--qf", query, pkg) == f"{pkg} 0 {evr} {os.uname().machine} GentleKingson/ocserv-pilot"
+                and Path(f"/usr/share/{pkg}/configured").read_text().strip() == evr)
     return run("dpkg-query", "-W", "-f=${Version}", pkg) == version.replace("-rc.", "~rc.")
 
 
 def install_cmd(pkg, version, reinstall=False):
+    if RPM:
+        flags = ["--replacepkgs"] if reinstall else []
+        return ["rpm", "-U", *flags, f"./{pkg}-{rpm_version(version)}.{os.uname().machine}.rpm"]
     arch = run("dpkg", "--print-architecture")
     flags = ["--reinstall"] if reinstall else []
     return [*APT, "install", *flags, f"./{pkg}_{version}_{arch}.deb"]
@@ -262,11 +278,11 @@ def lifecycle(action, current):
         assert synced() and not list(SPOOL.iterdir())
         service("stop", "ocserv")
         CONF.write_text(CONF.read_text().replace(HOOK, ""))
-        rejected([*APT, "remove", AGENT], "HOOK_DETACHED=yes")
-        run("env", "HOOK_DETACHED=yes", *APT, "remove", AGENT)
+        rejected([*REMOVE, AGENT], "HOOK_DETACHED=yes")
+        run("env", "HOOK_DETACHED=yes", *REMOVE, AGENT)
         assert os.path.realpath(BIN) == SERVER_BIN and not Path("/etc/ocservpilot/disconnect-hook").exists()
         assert not Path("/etc/sudoers.d/ocservpilot").exists()
-        run(*APT, "remove", SERVER)
+        run(*REMOVE, SERVER)
         assert not Path("/run/ocservpilot-server-upgrade.sock").exists()
         assert not os.path.lexists(BIN) and SPOOL.exists() and snapshot() == before
     for pkg in (SERVER, AGENT):
@@ -391,7 +407,8 @@ def permissions():
     assert run("stat", "-c", "%U:%G:%a", endpoint) == f"root:{SERVER}:660"
     assert state(SERVER, "NoNewPrivileges") == "yes"
     pid = state(SERVER, "MainPID")
-    version = run("dpkg-query", "-W", "-f=${Version}", SERVER).replace("~rc.", "-rc.")
+    _, version = Path("versions").read_text().split()
+    assert installed(SERVER, version)
     request = f"bc42b574-9bc4-468a-b709-1908b0baca16 {version}"
     client = """import socket, sys
 with socket.socket(socket.AF_UNIX) as sock:
@@ -646,17 +663,28 @@ def purge():
     ]
     stage("purge")
     service("stop", "ocserv")
-    run(*APT, "purge", SERVER)
+    if RPM:
+        run(*REMOVE, SERVER)
+        assert dbpath("server").exists() and os.path.realpath(BIN) == AGENT_BIN
+        CONFIG.with_name("server.json").unlink()
+        shutil.rmtree(dbpath("server").parent)
+    else:
+        run(*APT, "purge", SERVER)
     assert not dbpath("server").parent.exists() and not Path("/etc/ocservpilot/server.json").exists()
     assert os.path.realpath(BIN) == AGENT_BIN and dbpath("agent").exists()
     assert state(AGENT, "ActiveState") == "active"
     direct = "disconnect-script = /etc/ocservpilot/disconnect-hook\n"
     CONF.write_text(CONF.read_text().replace(HOOK, direct))
-    rejected(["env", "HOOK_DETACHED=yes", *APT, "remove", AGENT], "请先解除 Hook")
+    rejected(["env", "HOOK_DETACHED=yes", *REMOVE, AGENT], "请先解除 Hook")
     CONF.write_text(CONF.read_text().replace(direct, ""))
-    run("env", "HOOK_DETACHED=yes", *APT, "remove", AGENT)
+    run("env", "HOOK_DETACHED=yes", *REMOVE, AGENT)
     assert CONFIG.exists() and SPOOL.exists() and not os.path.lexists(BIN)
-    run(*APT, "purge", AGENT)
+    if RPM:
+        assert "Agent 已清除，专属账户和组已移除" in run(*PURGE_AGENT, data="PURGE\n")
+        # 与 DEB purge 后一致：模拟已有的手工账户，下一次安装不得接管。
+        run("useradd", "-r", "-U", "-M", "-d", "/nonexistent", "-s", "/usr/sbin/nologin", ACCOUNT)
+    else:
+        run(*APT, "purge", AGENT)
     assert not CONFIG.exists() and not SPOOL.exists() and not dbpath("agent").parent.exists()
 
 
@@ -667,7 +695,7 @@ def installer(current):
     command = f"curl -fsSL https://github.com/install.sh | sudo -n bash -s -- server --skip-caddy{options}"
     pending = Path("/etc/ocservpilot/.server-installing")
     failed = password_session(command, installer=True, mismatch=True)
-    assert failed.index("APT 已完成") < failed.index("正在打开中心数据库")
+    assert failed.index("已完成 ocservpilot-server 安装") < failed.index("正在打开中心数据库")
     assert failed.index("正在打开中心数据库") < failed.index("中心数据库已就绪") < failed.index("管理员新密码：")
     assert "管理员初始化失败" in failed and not sql("server", "SELECT id FROM admins")
     assert installed(SERVER, current) and state(SERVER, "ActiveState") == "inactive"
@@ -720,13 +748,12 @@ def installer(current):
 
     stage("uninstall-agent")
     uninstall = ["bash", "install.sh", "uninstall", "agent"]
-    purge_cmd = ["script", "-qec", "bash install.sh uninstall agent --purge", "/dev/null"]
     manifest = CONFIG.with_name(".agent-install.json")
     files = [Path(name) for name in json.loads(manifest.read_text())["files"]]
     assert len(files) == 2 and all(path.exists() for path in files)
     assert new not in manifest.read_text() and token not in manifest.read_text()
     rejected(["setsid", *uninstall, "--purge"], "永久清除需要交互终端")
-    cancel = sp.run(purge_cmd, input="NO\n", capture_output=True, text=True, timeout=20)
+    cancel = sp.run(PURGE_AGENT, input="NO\n", capture_output=True, text=True, timeout=20)
     assert cancel.returncode and "已取消" in cancel.stdout
     assert state(AGENT, "ActiveState") == "active" and snapshot() == after
 
@@ -751,25 +778,43 @@ def installer(current):
 
     event = SPOOL / "pending.tmp"
     event.touch()
-    blocked = sp.run(purge_cmd, input="PURGE\n", capture_output=True, text=True, timeout=30)
+    blocked = sp.run(PURGE_AGENT, input="PURGE\n", capture_output=True, text=True, timeout=30)
     assert blocked.returncode and "拒绝永久清除" in blocked.stdout and event.exists()
     event.unlink()
-    output = run(*purge_cmd, data="PURGE\n")
+    output = run(*PURGE_AGENT, data="PURGE\n")
     assert "Agent 已清除，服务账户或组未完全清理" in output
     assert not manifest.exists() and not any(path.exists() for path in files)
     assert not CONFIG.exists() and not dbpath("agent").parent.exists() and not SPOOL.exists()
-    # 前一次手工 purge 保留了账户，本次安装复用的账户不能删除。
+    # 本次安装复用的账户不能删除。
     pwd.getpwnam(ACCOUNT)
     run("userdel", ACCOUNT)
     if sp.run(["getent", "group", ACCOUNT], capture_output=True, timeout=5).returncode == 0:
         run("groupdel", ACCOUNT)
     agent("--token", new)
-    output = run(*purge_cmd, data="PURGE\n", timeout=180)
+    output = run(*PURGE_AGENT, data="PURGE\n", timeout=180)
     assert "Agent 已清除，专属账户和组已移除" in output
     assert sp.run(["getent", "passwd", ACCOUNT], capture_output=True, timeout=5).returncode == 2
     assert sp.run(["getent", "group", ACCOUNT], capture_output=True, timeout=5).returncode == 2
     assert state(SERVER, "MainPID") == server_pid and os.path.realpath(BIN) == SERVER_BIN
     assert sql("server", "SELECT epoch_id FROM node_epochs WHERE state='current'") == after["epoch"]
+
+
+def caddy():
+    stage("caddy")
+    # 释放 80/443，使用 EPEL 的真实服务和本地 CA，避免请求公网证书。
+    service("stop", "nginx", "ocserv")
+    config = Path("/etc/caddy/Caddyfile")
+    config.write_text("{\n    local_certs\n}\nhttp://127.0.0.1:8008 {\n    respond original\n}\n")
+    service("start", "caddy")
+    for _ in range(2):
+        run("bash", "install.sh", "server", "--domain", "pilot.test")
+        assert config.read_text().count("# OcservPilot") == 1
+        assert run("curl", "-fsS", "http://127.0.0.1:8008/") == "original"
+    home = Path(pwd.getpwnam("caddy").pw_dir)
+    ca = wait(lambda: next(home.glob("**/authorities/local/root.crt"), None))
+    page = run("curl", "-fsS", "--retry", "5", "--retry-all-errors", "--cacert", ca,
+               "--resolve", "pilot.test:443:127.0.0.1", "https://pilot.test/login")
+    assert csrf(page)
 
 
 def exercise():
@@ -786,6 +831,8 @@ def exercise():
     disconnect()
     purge()
     installer(current)
+    if RPM:
+        caddy()
     stage("complete")
 
 

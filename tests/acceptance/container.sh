@@ -28,7 +28,7 @@ trap 'exit 143' TERM
 trap 'exit 130' INT
 [[ $(dpkg --print-architecture) == "$ARCH" ]]
 [[ $(git rev-parse HEAD) == "$GITHUB_SHA" ]]
-(cd dist && sha256sum ocservpilot-{agent,server}_"$CURRENT"_{amd64,arm64}.deb | diff - SHA256SUMS)
+bash tests/check-packages.sh "$CURRENT"
 check_deb() {
     [[ $(dpkg-deb -f "$1" Package) == "$2" && $(dpkg-deb -f "$1" Version) == "$3" &&
        $(dpkg-deb -f "$1" Architecture) == "$4" ]]

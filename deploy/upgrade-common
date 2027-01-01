@@ -1,0 +1,64 @@
+# 由两个 root 升级入口在持锁后加载。包类型只取自本机安装目录。
+share=/usr/share/$pkg
+role=${pkg#ocservpilot-}
+if [[ -e $share/rpm || -L $share/rpm ]]; then
+    [[ -f $share/rpm && ! -L $share/rpm ]]
+    file=./$role.rpm
+    arch=$(timeout 10 rpm --eval '%{_arch}')
+    [[ $arch == x86_64 || $arch == aarch64 ]]
+    query='%{NAME} %{EPOCHNUM} %{ARCH} %{VENDOR} %{VERSION}-%{RELEASE}\n'
+    identity="$pkg 0 $arch GentleKingson/ocserv-pilot"
+    target=${version/-rc./-0.rc.}
+    if [[ $target == "$version" ]]; then target+=-1; fi
+else
+    file=./$role.deb
+    target=${version/-rc./\~rc.}
+fi
+
+installed() {
+    local state evr
+    if [[ $file == *.rpm ]]; then
+        state=$(timeout 10 rpm -q --qf "$query" "$pkg") || return 1
+        evr=${state##* }
+        # rpm 可能同时保留多个版本，且 %post 失败时仍返回成功。
+        [[ $state == "$identity $evr" && -f $share/rpm && ! -L $share/rpm &&
+           -f $share/configured && ! -L $share/configured && $(<"$share/configured") == "$evr" ]] || return 1
+    else
+        state=$(timeout 10 dpkg-query -W -f='${Status} ${Version}' "$pkg") || return 1
+        evr=${state##* }
+        [[ $state == "install ok installed $evr" ]] || return 1
+    fi
+    printf '%s\n' "$evr"
+}
+
+old=$(installed) || { echo "$pkg 未完整安装或包身份不符" >&2; exit 1; }
+if [[ $file == *.deb ]]; then dpkg --compare-versions "$target" gt "$old"; fi
+
+check_package() {
+    local metadata package platform release state
+    [[ -f $file && ! -L $file ]]
+    if [[ $file == *.rpm ]]; then
+        metadata=$(timeout 10 rpm -qp --qf "$query" "$file")
+        [[ $metadata == "$identity $target" ]] || { echo '升级包元数据不符' >&2; exit 1; }
+        timeout 60 rpm -U --test "$file"
+    else
+        arch=$(dpkg --print-architecture)
+        package=$(timeout 10 dpkg-deb -f "$file" Package)
+        release=$(timeout 10 dpkg-deb -f "$file" Version)
+        platform=$(timeout 10 dpkg-deb -f "$file" Architecture)
+        [[ $package == "$pkg" && $release == "$target" && $platform == "$arch" ]] || { echo '升级包元数据不符' >&2; exit 1; }
+    fi
+    state=$(installed)
+    [[ $state == "$old" ]]
+}
+
+install_package() {
+    local state
+    if [[ $file == *.rpm ]]; then
+        timeout 180 rpm -U "$file"
+    else
+        timeout 180 dpkg --no-triggers --refuse-downgrade -i "$file"
+    fi
+    state=$(installed)
+    [[ $state == "$target" ]]
+}
