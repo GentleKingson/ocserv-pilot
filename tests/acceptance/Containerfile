@@ -1,8 +1,10 @@
 ARG BASE
 FROM ${BASE}
 
+COPY rocky-repos.sh /root/
 # Keep the APT indexes for setup.sh, which installs the verified local ocserv DEB.
 RUN set -e; if command -v dnf >/dev/null; then \
+        bash /root/rocky-repos.sh; \
         dnf -y --setopt=install_weak_deps=False install systemd dbus systemd-pam; \
     else \
         apt-get update -o APT::Update::Error-Mode=any; \

@@ -592,7 +592,35 @@ def sample(direction):
     assert delta[primary] >= 524288 and delta[primary] > 4 * delta[1 - primary]
     query = ("SELECT counted_up,counted_down FROM sessions WHERE pid=? AND ifindex=? "
              "AND ended_at IS NULL AND last_up>=? AND last_down>=?")
-    wait(lambda: sql("agent", query, pid, idx, up, down))
+    try:
+        wait(lambda: sql("agent", query, pid, idx, up, down))
+    except TimeoutError:
+        # 只输出固定分类，禁止将用户列表、sudo 原文或服务日志发往 CI。
+        rows = sql("agent", "SELECT ifindex,ended_at FROM sessions WHERE pid=?", pid)
+        if not rows:
+            stage("sample-no-session")
+        elif any(index == idx and end is None for index, end in rows):
+            stage("sample-counter-lag")
+        else:
+            stage("sample-session-changed")
+        probe = sp.run(["runuser", "-u", ACCOUNT, "--", "sudo", "-n", AGENT_BIN, "privileged", "collect"],
+                       input="users", capture_output=True, text=True, timeout=10, cwd="/")
+        if probe.returncode:
+            stage("sample-collect-failed")
+        elif any(item["ID"] == pid for item in json.loads(probe.stdout)):
+            stage("sample-collect-ok")
+        else:
+            stage("sample-collect-missing")
+        logs = run("journalctl", "-b", "-q", "-u", AGENT, "-o", "cat", "-n", "50")
+        errors = (logs + "\n" + probe.stderr).lower()
+        for marker, label in [("接口计数读取失败", "sysfs"), ("exit status", "exit"),
+                              ("sqlite_", "sqlite"), ("permission denied", "denied"),
+                              ("operation not permitted", "not-permitted"), ("audit", "audit"),
+                              ("pam_", "pam"), ("password is required", "sudo-password"),
+                              ("用户列表无效", "invalid"), ("deadline exceeded", "deadline")]:
+            if marker in errors:
+                stage("sample-" + label)
+        raise
     # Keep the audit local until its counters have been checked.
     service("stop", "nginx", AGENT)
     (counted,) = sql("agent", query, pid, idx, up, down)

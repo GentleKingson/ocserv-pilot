@@ -26,6 +26,7 @@ trap cleanup EXIT
 trap 'exit 143' TERM
 trap 'exit 130' INT
 mkdir "$work/input"
+cp tests/acceptance/rocky-repos.sh "$work/"
 cp tests/acceptance/{guest.py,setup.sh,tunnel.sh} install.sh deploy/disconnect-hook "$work/input/"
 cp deploy/sudoers/ocservpilot "$work/input/sudoers"
 cp dist/SHA256SUMS "$work/input/candidate.sha256"
@@ -100,6 +101,7 @@ acceptance() {
 }
 wait_boot
 echo "[$DIST/$ARCH] setup"
+timeout 30 "${ssh[@]}" bash -s <rocky-repos.sh
 timeout 600 "${ssh[@]}" bash -c "'command -v tar || dnf -qy install tar'"
 tar -C input -cf - . | timeout 180 "${ssh[@]}" tar -C /root -xf -
 acceptance before-reboot
