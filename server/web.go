@@ -89,8 +89,14 @@ var consoleVersion = func() buildInfo {
 var releasesURL = "https://api.github.com/repos/GentleKingson/ocserv-pilot/releases"
 var releaseTag = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?$`)
 
-func latestAgentVersion(ctx context.Context) (string, error) {
-	rc := strings.Contains(releaseVersion, "-rc.")
+type release struct {
+	Tag                          string    `json:"tag_name"`
+	Published                    time.Time `json:"published_at"`
+	Prerelease, Draft, Immutable bool
+	Body                         string
+}
+
+func githubReleases(ctx context.Context, rc bool) ([]release, error) {
 	endpoint := releasesURL + "/latest"
 	if rc {
 		endpoint = releasesURL + "?per_page=100"
@@ -99,29 +105,23 @@ func latestAgentVersion(ctx context.Context) (string, error) {
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("GitHub Releases: %s", res.Status)
+		return nil, fmt.Errorf("GitHub Releases: %s", res.Status)
 	}
 	const maxBytes = 4 << 20
 	data, err := io.ReadAll(io.LimitReader(res.Body, maxBytes+1))
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	if len(data) > maxBytes {
-		return "", errors.New("GitHub Releases 响应超过 4 MiB")
-	}
-	type release struct {
-		Tag        string    `json:"tag_name"`
-		Published  time.Time `json:"published_at"`
-		Prerelease bool      `json:"prerelease"`
-		Draft      bool      `json:"draft"`
+		return nil, errors.New("GitHub Releases 响应超过 4 MiB")
 	}
 	var releases []release
 	if rc {
@@ -130,6 +130,12 @@ func latestAgentVersion(ctx context.Context) (string, error) {
 		releases = make([]release, 1)
 		err = json.Unmarshal(data, &releases[0])
 	}
+	return releases, err
+}
+
+func latestAgentVersion(ctx context.Context) (string, error) {
+	rc := strings.Contains(releaseVersion, "-rc.")
+	releases, err := githubReleases(ctx, rc)
 	if err != nil {
 		return "", err
 	}
@@ -153,6 +159,7 @@ var pages = template.Must(template.New("").Funcs(template.FuncMap{
 	"nodeLabel": func(name string, id int64) string { return fmt.Sprintf("%s #%d", name, id) },
 	"release":   func() string { return releaseVersion },
 	"build":     func() buildInfo { return consoleVersion },
+	"packaged":  func() bool { return buildVersion != "" },
 	"parts":     strings.Fields,
 	"ipv4":      ocserv.IPv4Address,
 	"size":      func(v int64) string { return units(float64(v)) }, "rate": units,
@@ -303,7 +310,7 @@ func (n *Nodes) admin(w http.ResponseWriter, r *http.Request) error {
 	if path == "/login" {
 		return n.login(w, r)
 	}
-	if r.Method == "GET" && titles[path] == "" || r.Method == "POST" && path != "/nodes" && path != "/logout" && path != "/operations" && path != "/password" {
+	if r.Method == "GET" && titles[path] == "" || r.Method == "POST" && path != "/nodes" && path != "/logout" && path != "/operations" && path != "/password" && path != "/server-upgrade" {
 		http.NotFound(w, r)
 		return nil
 	}
@@ -313,6 +320,9 @@ func (n *Nodes) admin(w http.ResponseWriter, r *http.Request) error {
 	}
 	if path == "/password" {
 		return n.passwordPage(w, r, csrf)
+	}
+	if path == "/server-upgrade" {
+		return n.serverUpgrade(w, r)
 	}
 	if r.Method == "POST" && path == "/operations" {
 		if err = n.enqueue(r.PostForm); err == badInput {

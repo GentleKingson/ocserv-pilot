@@ -1,0 +1,100 @@
+#!/bin/bash
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C DEBIAN_FRONTEND=noninteractive
+umask 077
+[[ $EUID == 0 && $# == 0 ]] || exit 1
+
+# 逐字节读到 LF；用 NUL 作分隔符，避免 Bash 静默丢弃嵌入的 NUL。
+line='' SECONDS=0
+while :; do
+    left=$((5 - SECONDS))
+    (( left > 0 && ${#line} < 128 )) || exit 1
+    IFS= read -r -d '' -n 1 -t "$left" byte
+    [[ -n $byte ]] || exit 1
+    [[ $byte != $'\n' ]] || break
+    line+=$byte
+done
+id=${line%% *} version=${line#* }
+[[ $id =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ && $id != 00000000-0000-0000-0000-000000000000 &&
+   $version =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?$ ]] || exit 1
+deb_version=${version/-rc./\~rc.}
+pkg=ocservpilot-server
+config=/etc/ocservpilot/server.json
+data=/var/lib/ocservpilot/server
+work='' backup='' restart=no
+
+installed() {
+    timeout 10 dpkg-query -W -f='${Status} ${Version}' "$pkg"
+}
+
+result() {
+    local tmp
+    tmp=$(mktemp /run/.ocservpilot-server-upgrade.XXXXXX) || return 1
+    printf '%s %s %s\n' "$id" "$version" "$1" >"$tmp" && chmod 0644 "$tmp" &&
+        mv -fT "$tmp" /run/ocservpilot-server-upgrade.result || { rm -f -- "$tmp"; return 1; }
+}
+
+finish() {
+    local rc=$? state
+    if (( rc )); then
+        echo "Server 升级失败：$id $version" >&2
+        # 仅恢复配置完整的服务，不覆盖可能已迁移的数据库。
+        if [[ $restart == yes ]]; then
+            if state=$(installed) && [[ $state == "install ok installed $old" || $state == "install ok installed $deb_version" ]]; then
+                timeout 120 systemctl start "$pkg" || echo '启动 Server 失败' >&2
+            else
+                echo 'Server 包状态异常，需人工修复' >&2
+            fi
+        fi
+        result failed || echo '写入升级结果失败' >&2
+        if [[ -n $backup ]]; then
+            rm -f -- "$backup/server.tar.partial" || echo '清理未完成的 Server 备份失败' >&2
+        fi
+    fi
+    if [[ -n $work ]]; then
+        rm -rf -- "$work" || echo '清理 Server 升级工作目录失败' >&2
+    fi
+}
+
+# 与 Agent 升级、卸载共用目录锁；未取得锁时不得改动其他任务的结果。
+exec 9</etc/ocservpilot
+flock -n 9 || { echo '安装目录已锁定，无法升级 Server' >&2; exit 1; }
+result running
+trap finish EXIT
+(printf 'accepted\n') || echo '升级客户端已断开' >&2
+exec </dev/null >&2
+
+work=$(mktemp -d /var/cache/ocservpilot-server-upgrade.XXXXXX)
+cd "$work"
+state=$(installed)
+[[ $state == 'install ok installed '* ]]
+old=${state##* }
+dpkg --compare-versions "$deb_version" gt "$old"
+[[ -f $config && ! -L $config && $(stat -c %u:%G:%a "$config") == "0:$pkg:640" ]]
+timeout 150 /usr/bin/ocpilot-server server-upgrade-download "$version" "$old"
+[[ -f server.deb && ! -L server.deb ]]
+arch=$(dpkg --print-architecture)
+package=$(timeout 10 dpkg-deb -f server.deb Package)
+target=$(timeout 10 dpkg-deb -f server.deb Version)
+platform=$(timeout 10 dpkg-deb -f server.deb Architecture)
+[[ $package == "$pkg" && $target == "$deb_version" && $platform == "$arch" ]] || { echo '升级包元数据不符' >&2; exit 1; }
+[[ $(installed) == "$state" ]]
+# 下载期间配置可能已修改。用启动时的解析规则和服务账户检查，失败时保持原进程运行。
+timeout 25 /usr/bin/ocpilot-server doctor server
+timeout 10 systemctl is-active --quiet "$pkg"
+restart=yes
+timeout 120 systemctl stop "$pkg"
+[[ -d $data && ! -L $data && -f $data/server.db && ! -L $data/server.db ]]
+backup=$(mktemp -d /var/backups/ocservpilot-server.XXXXXX)
+timeout 300 tar -C / --sparse -cf "$backup/server.tar.partial" etc/ocservpilot/server.json var/lib/ocservpilot/server
+mv -T "$backup/server.tar.partial" "$backup/server.tar"
+echo "Server 备份：$backup/server.tar"
+timeout 180 dpkg --no-triggers --refuse-downgrade -i ./server.deb
+[[ $(installed) == "install ok installed $deb_version" ]]
+timeout 120 systemctl start "$pkg"
+restart=no
+# Type=simple 的 start 早于数据库迁移和监听，留出启动时间再核对运行状态。
+sleep 2
+timeout 25 /usr/bin/ocpilot-server doctor server
+timeout 10 systemctl is-active --quiet "$pkg"
+result success

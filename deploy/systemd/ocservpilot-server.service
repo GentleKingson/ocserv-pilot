@@ -1,6 +1,7 @@
 [Unit]
 Description=OcservPilot Server
-After=network.target
+Wants=ocservpilot-server-upgrade.socket
+After=network.target ocservpilot-server-upgrade.socket
 
 [Service]
 User=ocservpilot-server

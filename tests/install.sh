@@ -63,6 +63,44 @@ EOF
     [[ ! -e $(<"$work/$pkg.dir") ]]
 )
 
+# 从下载完成的真实 DEB 开始，隔离系统命令与目录，保留脚本的 set -e、退出处理和回执写入。
+(
+    root=$work/upgrade
+    mkdir -p "$root/data" "$root/backups"
+    touch "$root/data/server.db"
+    cp "$work/ocservpilot-server_1.2.3_$(dpkg --print-architecture).deb" "$root/server.deb"
+    sed -n '/^result() {/,/^}/p; /^finish() {/,/^}/p; /^result running$/,/^trap finish EXIT$/p; /^arch=/,$p' \
+        deploy/upgrade-server | sed 's|/run/|$PWD/|g; s|/var/backups/|$PWD/backups/|g' >"$root/upgrade"
+    cd "$root"
+    cat >run <<'EOF'
+set -euo pipefail
+pkg=ocservpilot-server id=test old=1.2.2 version=1.2.3 deb_version=1.2.3
+work='' backup='' restart=no data=$PWD/data
+installed() { echo "install ok installed $old"; }
+state=$(installed)
+timeout() {
+    shift
+    case "$*" in
+        'dpkg-deb '*) command "$@" ;;
+        '/usr/bin/ocpilot-server doctor server') [[ $failure != config ]] || return 23 ;;
+        'systemctl is-active '*) test -f active ;;
+        'systemctl stop ocservpilot-server') touch stop-requested; mv active stopped ;;
+        'systemctl start ocservpilot-server') mv stopped active ;;
+        'tar '*) mkdir "$backup/server.tar.partial"; return 24 ;;
+        *) exit 99 ;;
+    esac
+}
+source ./upgrade
+EOF
+    touch active
+    rc=0
+    failure=config bash run >log 2>&1 || rc=$?
+    [[ $rc == 23 && ! -e stop-requested && -f active && $(<ocservpilot-server-upgrade.result) == 'test 1.2.3 failed' ]]
+    failure=cleanup bash run >log 2>&1 || rc=$?
+    [[ $rc == 24 && -f stop-requested && -f active && $(<ocservpilot-server-upgrade.result) == 'test 1.2.3 failed' ]]
+    grep -q 'server.tar.partial' log
+)
+
 # 首装、普通重跑、显式轮换及错节点保护使用同一份真实配置。
 config=$work/agent.json
 cp deploy/config/agent.json "$config"

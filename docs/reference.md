@@ -17,6 +17,7 @@
 | `privileged collect`、`privileged execute` | Agent 通过 `sudo -n` 采集 `occtl` 数据或执行重载、解封、断开连接 |
 | `privileged upgrade` | Agent 通过 `sudo -n` 校验升级请求并启动固定临时单元 `ocservpilot-agent-upgrade` |
 | `upgrade-download` | 临时升级服务以 `root` 在私有目录调用，校验 GitHub 不可变发布并下载 `SHA256SUMS` 与新版 DEB |
+| `server-upgrade-download` | 中心独立升级服务以 `root` 在私有目录调用，校验并下载 Server DEB |
 
 ## 默认安装路径
 
@@ -27,6 +28,9 @@
 | `/etc/ocservpilot/agent.json` | `root:ocservpilot` | `0640` |
 | `/etc/ocservpilot/disconnect-hook` | `root:root` | `0755` |
 | `/usr/share/ocservpilot-agent/upgrade-agent` | `root:root` | `0755` |
+| `/usr/share/ocservpilot-server/upgrade-server` | `root:root` | `0755` |
+| `/run/ocservpilot-server-upgrade.sock` | `root:ocservpilot-server` | `0660` |
+| `/run/ocservpilot-server-upgrade.result` | `root:root` | `0644`（最近一次任务回执，主机重启后清除） |
 | `/usr/share/doc/ocservpilot-{server,agent}/` | `root:root` | `0755`（内含 `0644` 版权、源码地址与第三方许可） |
 | `/var/lib/ocservpilot/server/` | `ocservpilot-server:ocservpilot-server` | `0700` |
 | `/var/lib/ocservpilot/agent/` | `ocservpilot:ocservpilot` | `0700` |

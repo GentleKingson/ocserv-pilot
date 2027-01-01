@@ -49,6 +49,10 @@ CONTROL
             install -m644 deploy/sudoers/ocservpilot "$root/usr/share/$pkg/sudoers"
             install -m755 deploy/upgrade-agent "$root/usr/share/$pkg/upgrade-agent"
             install -Dm755 deploy/disconnect-hook "$root/etc/ocservpilot/disconnect-hook"
+        else
+            printf 'Depends: ca-certificates\n' >>"$root/DEBIAN/control"
+            install -m644 "deploy/systemd/$pkg-upgrade.socket" "deploy/systemd/$pkg-upgrade@.service" "$root/usr/lib/systemd/system/"
+            install -m755 deploy/upgrade-server "$root/usr/share/$pkg/upgrade-server"
         fi
         dpkg-deb --root-owner-group -Zgzip -z6 --build "$root" "dist/${pkg}_${version}_$arch.deb"
     done

@@ -267,6 +267,7 @@ def lifecycle(action, current):
         assert os.path.realpath(BIN) == SERVER_BIN and not Path("/etc/ocservpilot/disconnect-hook").exists()
         assert not Path("/etc/sudoers.d/ocservpilot").exists()
         run(*APT, "remove", SERVER)
+        assert not Path("/run/ocservpilot-server-upgrade.sock").exists()
         assert not os.path.lexists(BIN) and SPOOL.exists() and snapshot() == before
     for pkg in (SERVER, AGENT):
         run(*install_cmd(pkg, current, action == "same-version"))
@@ -385,6 +386,23 @@ def upgrade_lock():
 def permissions():
     stage("permissions")
     upgrade_lock()
+    # 同版本必须在下载、停服前拒绝。通过真实服务账户触发 socket 激活。
+    endpoint = "/run/ocservpilot-server-upgrade.sock"
+    assert run("stat", "-c", "%U:%G:%a", endpoint) == f"root:{SERVER}:660"
+    assert state(SERVER, "NoNewPrivileges") == "yes"
+    pid = state(SERVER, "MainPID")
+    version = run("dpkg-query", "-W", "-f=${Version}", SERVER).replace("~rc.", "-rc.")
+    request = f"bc42b574-9bc4-468a-b709-1908b0baca16 {version}"
+    client = """import socket, sys
+with socket.socket(socket.AF_UNIX) as sock:
+    sock.settimeout(8)
+    sock.connect(sys.argv[1])
+    sock.sendall(sys.stdin.buffer.read())
+    print(sock.makefile().readline().strip())"""
+    assert run("runuser", "-u", SERVER, "--", "python3", "-c", client, endpoint, data=request + "\n") == "accepted"
+    result = Path("/run/ocservpilot-server-upgrade.result")
+    wait(lambda: result.read_text() == request + " failed\n", 15)
+    assert state(SERVER, "MainPID") == pid
     for role, account in [("agent", ACCOUNT), ("server", SERVER)]:
         path = dbpath(role)
         for f in [path.parent, path, Path(str(path) + "-wal"), Path(str(path) + "-shm")]:

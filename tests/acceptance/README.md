@@ -77,7 +77,9 @@ git push origin refs/tags/v0.1.3
 gh api repos/GentleKingson/ocserv-pilot/releases/tags/vX.Y.Z --jq .immutable
 ```
 
-确认输出 `true` 后，在隔离测试机补测真实 GitHub 链路下的[控制台升级](../../docs/upgrade.md#从控制台升级-agent)：
+确认输出 `true` 后，在隔离测试机先补测[中心升级](../../docs/upgrade.md#从控制台升级-server)。从已带「检查更新」的旧版发起，核对正式版和 RC 的选择、备份内容、`doctor server`、控制台自动刷新后的运行版本与历史流量。阻断下载时，原中心 PID 应保持不变。首次发布该功能时先手动安装，待有更高版本再测跨版本升级。
+
+然后补测真实 GitHub 链路下的 [Agent 升级](../../docs/upgrade.md#从控制台升级-agent)：
 
 1. 用支持远程升级的旧版 Agent 接入新版中心，记录数据库 ID、小时流量、待传进度和 `ocserv` 主进程 PID。
 2. 阻断节点到 `api.github.com` 的访问并提交升级，确认操作失败且原 Agent PID 未变。
