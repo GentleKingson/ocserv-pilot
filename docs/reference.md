@@ -6,7 +6,7 @@
 
 在已安装任一角色的主机运行 `ocpilot --help` 查看可用命令。`server`、`agent` 和 `admin reset-password` 支持 `-config <路径>`；`doctor` 检查默认安装路径。
 
-[同机部署](deploy.md#同机部署)时，`update-alternatives` 自动模式优先将 `/usr/bin/ocpilot` 指向 Server（优先级 `20`），其次为 Agent（优先级 `10`）。双端版本不同时可直接调用 `/usr/bin/ocpilot-server` 或 `/usr/bin/ocpilot-agent`，子命令不变。
+[同机部署](deploy.md#同机部署)时，`update-alternatives`（EL 上为 `alternatives`）自动模式优先将 `/usr/bin/ocpilot` 指向 Server（优先级 `20`），其次为 Agent（优先级 `10`）。双端版本不同时可直接调用 `/usr/bin/ocpilot-server` 或 `/usr/bin/ocpilot-agent`，子命令不变。
 
 | 子命令 | 运行身份与用途 |
 | --- | --- |
@@ -16,8 +16,8 @@
 | `hook disconnect` | `/etc/ocservpilot/disconnect-hook` 调用，以原子重命名写入本地断线队列 |
 | `privileged collect`、`privileged execute` | Agent 通过 `sudo -n` 采集 `occtl` 数据或执行重载、解封、断开连接 |
 | `privileged upgrade` | Agent 通过 `sudo -n` 校验升级请求并启动固定临时单元 `ocservpilot-agent-upgrade` |
-| `upgrade-download` | 临时升级服务以 `root` 在私有目录调用，校验 GitHub 不可变发布并下载 `SHA256SUMS` 与新版 DEB |
-| `server-upgrade-download` | 中心独立升级服务以 `root` 在私有目录调用，校验并下载 Server DEB |
+| `upgrade-download` | 临时升级服务以 `root` 在私有目录调用，校验 GitHub 不可变发布并下载 `SHA256SUMS` 与本机格式的 Agent 包 |
+| `server-upgrade-download` | 中心独立升级服务以 `root` 在私有目录调用，校验并下载本机格式的 Server 包 |
 
 ## 默认安装路径
 

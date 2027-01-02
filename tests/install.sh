@@ -8,11 +8,11 @@ trap 'rm -rf -- "$work"' EXIT
 # 发布文件使用标签版本，dpkg 用波浪号将候选版排在正式版之前。
 version=1.2.3-rc.2
 resolve_version
-[[ $version == 1.2.3-rc.2 && $deb_version == 1.2.3~rc.2 ]]
+[[ $version == 1.2.3-rc.2 && $deb_version == 1.2.3~rc.2 && $rpm_version == 1.2.3-0.rc.2 ]]
 dpkg --compare-versions "$deb_version" lt '1.2.3~rc.10'
 version=1.2.3
 resolve_version
-[[ $deb_version == 1.2.3 ]]
+[[ $deb_version == 1.2.3 && $rpm_version == 1.2.3-1 ]]
 dpkg --compare-versions '1.2.3~rc.10' lt "$deb_version"
 for version in 1.2.3-rc.0 1.2.3-rc.01 1.2.3~rc.1; do
     if (resolve_version) 2>/dev/null; then exit 1; fi
@@ -20,6 +20,7 @@ done
 
 # 用真实 DEB 和摘要验证交给 APT 时的权限及退出清理。
 (
+    format=deb
     repo=https://example.org
     version=1.2.3
     resolve_version
@@ -45,7 +46,7 @@ Description: Installer regression test
 EOF
         dpkg-deb --root-owner-group --build "$work/package" "$work/$deb"
         (cd "$work" && sha256sum "$deb" >SHA256SUMS)
-        TERM=xterm install_deb "$work" >"$work/out" 2>"$work/progress"
+        TERM=xterm install_package "$work" >"$work/out" 2>"$work/progress"
         logs=("$work/$pkg-install."*)
         [[ ${#logs[@]} == 1 && $(stat -c %a "${logs[0]}") == 600 ]]
         grep -q 'dpkg output' "${logs[0]}"
@@ -57,10 +58,67 @@ EOF
 
     # APT 失败时保留诊断信息，终端不回显软件源凭据。
     apt-get() { echo 'E: Failed to fetch https://user:private@example.org/pkg' >&2; return 100; }
-    if install_deb "$work" >"$work/error" 2>&1; then exit 1; fi
+    if install_package "$work" >"$work/error" 2>&1; then exit 1; fi
     error=$(<"$work/error")
     [[ $error == *'退出码 100'*网络*日志*"$work/$pkg-install."* && $error != *private* ]]
     [[ ! -e $(<"$work/$pkg.dir") ]]
+)
+
+# RPM 按发行版选择平台，校验唯一摘要、包头与实际安装结果（含 %post 标记）。
+(
+    rpm() { [[ $* == '--eval %{_arch}' ]] && echo aarch64; }
+    for id in rocky almalinux rhel; do
+        for release in 9.6 10; do
+            printf 'ID=%s\nVERSION_ID=%s\n' "$id" "$release" >"$work/os-release"
+            platform "$work/os-release"
+            [[ $format == rpm && $arch == aarch64 ]]
+        done
+    done
+    printf 'ID=rocky\nVERSION_ID=8\n' >"$work/os-release"
+    if (platform "$work/os-release") 2>/dev/null; then exit 1; fi
+    repo=https://example.org
+    pkg=ocservpilot-agent
+    version=0.1.3-rc.2
+    resolve_version
+    rpm_identity="$pkg 0 $arch GentleKingson/ocserv-pilot"
+    artifact=ocservpilot-agent-0.1.3-0.rc.2.aarch64.rpm
+    share=$work/share
+    mkdir "$share"
+    touch "$share/rpm"
+    echo "$rpm_version" >"$share/configured"
+    echo payload >"$work/$artifact"
+    (cd "$work" && sha256sum "$artifact" >SHA256SUMS)
+    curl() { cat "$work/${4##*/}" >"$6"; }
+    rpm() {
+        case $1 in
+            -qp) echo "$header" ;;
+            -q) cat "$work/state" ;;
+            *) return 1 ;;
+        esac
+    }
+    dnf() {
+        [[ $* == "-y --setopt=install_weak_deps=False install ./$artifact" ]] || return 1
+        echo "$result" >"$work/state"
+    }
+    header="$rpm_identity $rpm_version"
+    result=$header
+    install_package "$work"
+    result="$rpm_identity 0.1.3-1"
+    if install_package "$work" 2>"$work/error"; then exit 1; fi
+    grep -q '安装状态不匹配' "$work/error"
+    result=$header
+    echo stale >"$share/configured"
+    if install_package "$work" 2>"$work/error"; then exit 1; fi
+    grep -q '安装状态不匹配' "$work/error"
+    rm "$work/state"
+    header=${header/GentleKingson/unknown}
+    if install_package "$work" 2>"$work/error"; then exit 1; fi
+    grep -q '元数据不匹配' "$work/error"
+    header=$result
+    (cd "$work" && sha256sum "$artifact" >>SHA256SUMS)
+    if install_package "$work" 2>"$work/error"; then exit 1; fi
+    grep -q 'SHA256 校验失败' "$work/error"
+    [[ ! -e $work/state ]]
 )
 
 # 从下载完成的真实 DEB 开始，隔离系统命令与目录，保留脚本的 set -e、退出处理和回执写入。
@@ -69,24 +127,34 @@ EOF
     mkdir -p "$root/data" "$root/backups"
     touch "$root/data/server.db"
     cp "$work/ocservpilot-server_1.2.3_$(dpkg --print-architecture).deb" "$root/server.deb"
-    sed -n '/^result() {/,/^}/p; /^finish() {/,/^}/p; /^result running$/,/^trap finish EXIT$/p; /^arch=/,$p' \
+    sed 's|^share=.*|share=$PWD/share|' deploy/upgrade-common >"$root/common"
+    sed -n '/^result() {/,/^}/p; /^finish() {/,/^}/p; /^result running$/,/^trap finish EXIT$/p; /^source .*upgrade-common$/s|.*|source ./common|p; /^check_package$/,$p' \
         deploy/upgrade-server | sed 's|/run/|$PWD/|g; s|/var/backups/|$PWD/backups/|g' >"$root/upgrade"
     cd "$root"
     cat >run <<'EOF'
 set -euo pipefail
-pkg=ocservpilot-server id=test old=1.2.2 version=1.2.3 deb_version=1.2.3
+pkg=ocservpilot-server id=test version=1.2.3
 work='' backup='' restart=no data=$PWD/data
-installed() { echo "install ok installed $old"; }
-state=$(installed)
 timeout() {
     shift
     case "$*" in
+        'dpkg-query '*) echo 'install ok installed 1.2.2' ;;
         'dpkg-deb '*) command "$@" ;;
+        'rpm --eval '*) echo x86_64 ;;
+        'rpm -q '*) cat rpm-state ;;
+        'rpm -qp '*) echo 'ocservpilot-server 0 x86_64 GentleKingson/ocserv-pilot 1.2.3-1' ;;
+        'rpm -U --test ./server.rpm') [[ -f active && $failure != preflight ]] || return 25 ;;
+        'rpm -U ./server.rpm')
+            [[ -f stopped ]] || exit 99
+            rm share/configured
+            echo 'ocservpilot-server 0 x86_64 GentleKingson/ocserv-pilot 1.2.3-1' >rpm-state ;;
         '/usr/bin/ocpilot-server doctor server') [[ $failure != config ]] || return 23 ;;
         'systemctl is-active '*) test -f active ;;
         'systemctl stop ocservpilot-server') touch stop-requested; mv active stopped ;;
         'systemctl start ocservpilot-server') mv stopped active ;;
-        'tar '*) mkdir "$backup/server.tar.partial"; return 24 ;;
+        'tar '*)
+            if [[ $failure == cleanup ]]; then mkdir "$backup/server.tar.partial"; return 24; fi
+            touch "$backup/server.tar.partial" ;;
         *) exit 99 ;;
     esac
 }
@@ -99,6 +167,17 @@ EOF
     failure=cleanup bash run >log 2>&1 || rc=$?
     [[ $rc == 24 && -f stop-requested && -f active && $(<ocservpilot-server-upgrade.result) == 'test 1.2.3 failed' ]]
     grep -q 'server.tar.partial' log
+
+    # RPM 预检拒绝时不能停服；%post 失败但 rpm 返回 0 时不能启动或写成功回执。
+    rm stop-requested
+    mkdir share
+    touch share/rpm server.rpm
+    echo '1.2.3-0.rc.2' >share/configured
+    echo 'ocservpilot-server 0 x86_64 GentleKingson/ocserv-pilot 1.2.3-0.rc.2' >rpm-state
+    failure=preflight bash run >log 2>&1 || rc=$?
+    [[ $rc == 25 && ! -e stop-requested && -f active && $(<ocservpilot-server-upgrade.result) == 'test 1.2.3 failed' ]]
+    if failure=post bash run >log 2>&1; then exit 1; fi
+    [[ ! -f share/configured && -f stopped && ! -e active && $(<ocservpilot-server-upgrade.result) == 'test 1.2.3 failed' ]]
 )
 
 # 首装、普通重跑、显式轮换及错节点保护使用同一份真实配置。
@@ -264,6 +343,7 @@ conn.commit()
 event = spool / 'late.tmp'
 event.touch()
 real_run = tools['run']
+package_state = tools['package_state']
 state = 'installed'
 active = True
 
@@ -285,6 +365,14 @@ def run(*args, **kwargs):
     elif args[0] == 'occtl':
         if failure == 'reload' and conf.read_bytes() != original:
             raise subprocess.CalledProcessError(1, args)
+    elif args[:2] == ('rpm', '-q'):
+        if state == 'not-installed':
+            raise subprocess.CalledProcessError(1, args, 'package ocservpilot-agent is not installed\n')
+        return subprocess.CompletedProcess(args, 0, f'ocservpilot-agent 0 {os.uname().machine} GentleKingson/ocserv-pilot\n')
+    elif args == ('rpm', '-e', 'ocservpilot-agent'):
+        assert kwargs['env']['HOOK_DETACHED'] == 'yes' and kwargs['env']['OCSERV_CONF'] == str(conf)
+        assert not active and state == 'installed'
+        state = 'not-installed'
     elif args[0] == 'dpkg':
         if failure == 'dpkg':
             raise subprocess.CalledProcessError(2, args)
@@ -334,4 +422,28 @@ edited.write_text('local edits')
 tools['cleanup'](info, conf, False)
 assert not tools['data'].parent.exists() and not tools['manifest'].exists()
 assert not saved.exists() and edited.read_text() == 'local edits' and other.read_bytes() == original
+
+# RPM 普通卸载保留数据；无安装记录时仍检查积压，清除默认目录但保留自定义库。
+tools.update(rpm=True, package_state=package_state, config=root / 'custom.json')
+state = 'installed'
+conf.write_bytes(original)
+tools['config'].write_text(tools['json'].dumps({'database': str(db), 'node_id': 7}))
+tools['data'].mkdir(parents=True)
+marker = root / '.agent-installing'
+marker.mkdir()
+result = tools['data'].parent / 'upgrade-result'
+result.touch()
+tools['uninstall'](info, False)
+assert state == 'not-installed' and db.exists() and event.exists() and tools['config'].exists()
+with patch('builtins.open', return_value=io.StringIO('PURGE\n')):
+    try:
+        tools['uninstall'](info, True)
+        raise AssertionError('purged pending events')
+    except SystemExit as e:
+        assert '拒绝永久清除' in str(e)
+assert event.exists() and tools['config'].exists()
+event.unlink()
+with patch('builtins.open', return_value=io.StringIO('PURGE\n')):
+    tools['uninstall'](info, True)
+assert db.exists() and not any(p.exists() for p in (tools['config'], tools['data'], spool, marker, result))
 PY

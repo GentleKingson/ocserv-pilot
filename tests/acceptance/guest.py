@@ -1,4 +1,4 @@
-"""Run only inside the disposable container, from /root. Never export raw command output."""
+"""Run only inside the disposable guest, from /root. Never export raw command output."""
 
 import fcntl
 import hashlib
@@ -8,6 +8,7 @@ import os
 import pwd
 import re
 import select
+import shutil
 import socket
 import subprocess as sp
 import sys
@@ -22,6 +23,9 @@ BIN = "/usr/bin/ocpilot"
 AGENT_BIN = "/usr/bin/ocpilot-agent"
 SERVER_BIN = "/usr/bin/ocpilot-server"
 APT = ["env", "DEBIAN_FRONTEND=noninteractive", "NEEDRESTART_MODE=l", "apt-get", "-y"]
+RPM = Path("package.rpm").is_file()
+REMOVE = ["rpm", "-e"] if RPM else [*APT, "remove"]
+PURGE_AGENT = ["script", "-qec", "bash install.sh uninstall agent --purge", "/dev/null"]
 AGENT, SERVER = "ocservpilot-agent", "ocservpilot-server"
 ACCOUNT = "ocservpilot"
 CONF = Path("/etc/ocserv/ocserv.conf")
@@ -74,6 +78,11 @@ def sql(role, query, *params):
     # Even read-only WAL connections must run as the database owner.
     reader = """import sqlite3,sys,json
 db=sqlite3.connect('file:'+sys.argv[1]+'?mode=ro',uri=True)
+if sqlite3.sqlite_version_info < (3,37):
+    db.execute('PRAGMA query_only=ON')
+    db.execute('PRAGMA writable_schema=ON')
+    db.execute('SELECT 1 FROM sqlite_master LIMIT 1').fetchone()
+    db.execute('PRAGMA writable_schema=OFF')
 print(json.dumps(db.execute(sys.argv[2], json.load(sys.stdin)).fetchall()))"""
     return json.loads(
         run(
@@ -119,11 +128,23 @@ def login():
     return csrf(page)
 
 
+def rpm_version(version):
+    return version.replace("-rc.", "-0.rc.") if "-rc." in version else version + "-1"
+
+
 def installed(pkg, version):
+    if RPM:
+        query = "%{NAME} %{EPOCHNUM} %{VERSION}-%{RELEASE} %{ARCH} %{VENDOR}"
+        evr = rpm_version(version)
+        return (run("rpm", "-q", "--qf", query, pkg) == f"{pkg} 0 {evr} {os.uname().machine} GentleKingson/ocserv-pilot"
+                and Path(f"/usr/share/{pkg}/configured").read_text().strip() == evr)
     return run("dpkg-query", "-W", "-f=${Version}", pkg) == version.replace("-rc.", "~rc.")
 
 
 def install_cmd(pkg, version, reinstall=False):
+    if RPM:
+        flags = ["--replacepkgs"] if reinstall else []
+        return ["rpm", "-U", *flags, f"./{pkg}-{rpm_version(version)}.{os.uname().machine}.rpm"]
     arch = run("dpkg", "--print-architecture")
     flags = ["--reinstall"] if reinstall else []
     return [*APT, "install", *flags, f"./{pkg}_{version}_{arch}.deb"]
@@ -192,6 +213,28 @@ def install(old, current):
         assert installed(pkg, old) and state(pkg, "ActiveState") == "inactive"
         assert state(pkg, "UnitFileState") == "disabled"
         assert os.path.realpath(BIN) == (AGENT_BIN if pkg == AGENT else SERVER_BIN)
+    if RPM and Path("/run/.containerenv").exists():
+        # EL 9 上 root 执行 sudo -l -U 也可能先经过 PAM。
+        command = [AGENT_BIN, "privileged", "collect"]
+        sudo = ["env", "LC_ALL=C", "sudo", "-n", "-l"]
+        for label, probe in (
+            ("sudo-policy", [*sudo, "-U", ACCOUNT, *command]),
+            ("sudo-account", ["runuser", "-u", ACCOUNT, "--", *sudo, *command]),
+        ):
+            stage(label)
+            try:
+                run(*probe)
+            except sp.CalledProcessError as exc:
+                # EL 的 shadow 默认 0000；受宿主限制的 unix_chkpwd 可能无法越过文件权限。
+                shadow = Path("/etc/shadow")
+                if "PAM account management error: Authentication service cannot retrieve authentication info" not in exc.output:
+                    raise
+                if run("stat", "-c", "%u:%a", shadow) != "0:0":
+                    raise
+                stage("sudo-shadow-owner-read")
+                shadow.chmod(0o400)
+                run(*probe)
+                stage(label + "-recovered")
     service("enable", SERVER)
     password_session(f"runuser -u {SERVER} -- {BIN} admin reset-password", timeout=90)
     service("start", SERVER)
@@ -262,11 +305,11 @@ def lifecycle(action, current):
         assert synced() and not list(SPOOL.iterdir())
         service("stop", "ocserv")
         CONF.write_text(CONF.read_text().replace(HOOK, ""))
-        rejected([*APT, "remove", AGENT], "HOOK_DETACHED=yes")
-        run("env", "HOOK_DETACHED=yes", *APT, "remove", AGENT)
+        rejected([*REMOVE, AGENT], "HOOK_DETACHED=yes")
+        run("env", "HOOK_DETACHED=yes", *REMOVE, AGENT)
         assert os.path.realpath(BIN) == SERVER_BIN and not Path("/etc/ocservpilot/disconnect-hook").exists()
         assert not Path("/etc/sudoers.d/ocservpilot").exists()
-        run(*APT, "remove", SERVER)
+        run(*REMOVE, SERVER)
         assert not Path("/run/ocservpilot-server-upgrade.sock").exists()
         assert not os.path.lexists(BIN) and SPOOL.exists() and snapshot() == before
     for pkg in (SERVER, AGENT):
@@ -391,7 +434,8 @@ def permissions():
     assert run("stat", "-c", "%U:%G:%a", endpoint) == f"root:{SERVER}:660"
     assert state(SERVER, "NoNewPrivileges") == "yes"
     pid = state(SERVER, "MainPID")
-    version = run("dpkg-query", "-W", "-f=${Version}", SERVER).replace("~rc.", "-rc.")
+    _, version = Path("versions").read_text().split()
+    assert installed(SERVER, version)
     request = f"bc42b574-9bc4-468a-b709-1908b0baca16 {version}"
     client = """import socket, sys
 with socket.socket(socket.AF_UNIX) as sock:
@@ -456,18 +500,40 @@ def occtl(*query):
 def connect():
     assert not occtl("users")
     started = int(time.time())
+    if RPM:
+        # EL 的 SELinux 拒绝 ip 重挂 /sys。由 systemd 加入命名空间，客户端只读密码管道。
+        options = ["-p", "NetworkNamespacePath=/run/netns/client"]
+        launch = 'cat vpn-password | openconnect --user="$(cat username)"'
+        ca = "/etc/pki/ca-trust/source/anchors/pilot.crt"
+    else:
+        options = []
+        launch = 'exec ip netns exec client openconnect --user="$(cat username)" <vpn-password'
+        ca = "/root/ca.crt"
     run(
         "systemd-run",
         "--collect",
         "--unit=client",
         "--working-directory=/root",
+        *options,
         "bash",
         "-c",
-        "exec ip netns exec client openconnect --no-proxy --no-dtls --disable-ipv6 "
-        "--non-inter --passwd-on-stdin --cafile=/root/ca.crt --no-system-trust "
-        '--interface=tun0 --script=/root/tunnel.sh --user="$(cat username)" 192.0.2.1 <vpn-password',
+        f"{launch} --no-proxy --no-dtls --disable-ipv6 "
+        f"--non-inter --passwd-on-stdin --cafile={ca} --no-system-trust "
+        "--interface=tun0 --script=/usr/local/bin/pilot-tunnel 192.0.2.1",
     )
-    wait(lambda: "dev tun0" in run("ip", "-n", "client", "route", "show", "198.51.100.0/24"), interval=0.2)
+    try:
+        wait(lambda: "dev tun0" in run("ip", "-n", "client", "route", "show", "198.51.100.0/24"), interval=0.2)
+    except TimeoutError:
+        # 只报告固定阶段名，不能把包含用户名或 Cookie 的原始日志送到 CI。
+        log = run("journalctl", "-q", "-u", "client", "--since", f"@{started}", "-o", "cat").lower()
+        for marker, label in [("connected to", "connected"), ("ssl negotiation", "tls"),
+                              ("certificate verify failed", "certificate"), ("login failed", "auth"),
+                              ("got connect response", "response"), ("cstp connected", "cstp"),
+                              ("permission denied", "denied"), ("failed to execute", "exec"),
+                              ("unknown option", "option"), ("script returned", "script")]:
+            if marker in log:
+                stage("client-" + label)
+        raise
     (row,) = occtl("users")
     assert row["State"] == "connected" and row["Username"] == user and row["Device"]
     assert (
@@ -503,35 +569,28 @@ def tun(row):
     )
 
 
-def traffic(server, direction):
+def traffic(conn, send):
     # Acknowledgements go the other way. Verify the payload on the receiving side.
     payload = b"pilot-01" * 65536
-    with socket.socket() as sock:
-        sock.settimeout(60)
-        if server:
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            sock.bind(("198.51.100.1", 9090))
-            sock.listen()
-            Path("listening").touch()
-            conn, (addr, _) = sock.accept()
-            assert addr.startswith("10.77.0.")
-        else:
-            sock.connect(("198.51.100.1", 9090))
-            conn = sock
-        with conn:
-            conn.settimeout(60)
-            if server == (direction == "down"):
-                conn.sendall(payload)
-            else:
-                assert conn.makefile("rb").read() == payload
+    conn.settimeout(60)
+    if send:
+        conn.sendall(payload)
+    else:
+        with conn.makefile("rb") as stream:
+            assert stream.read() == payload
 
 
 def transfer(direction):
-    Path("listening").unlink(missing_ok=True)
-    with sp.Popen(["python3", "guest.py", "listen", direction]) as proc:
-        wait(lambda: Path("listening").exists(), 20, interval=0.05)
-        run(*NS, "python3", "guest.py", "send", direction)
-        assert proc.wait(65) == 0
+    # Rocky 10 的 cockpit.socket 已监听 9090。先绑定空闲端口，再启动隧道客户端。
+    with socket.create_server(("198.51.100.1", 0)) as listener:
+        listener.settimeout(60)
+        port = str(listener.getsockname()[1])
+        with sp.Popen([*NS, "python3", "guest.py", "client", direction, port]) as proc:
+            conn, (addr, _) = listener.accept()
+            with conn:
+                assert addr.startswith("10.77.0.")
+                traffic(conn, direction == "down")
+            assert proc.wait(65) == 0
 
 
 def sample(direction):
@@ -548,7 +607,35 @@ def sample(direction):
     assert delta[primary] >= 524288 and delta[primary] > 4 * delta[1 - primary]
     query = ("SELECT counted_up,counted_down FROM sessions WHERE pid=? AND ifindex=? "
              "AND ended_at IS NULL AND last_up>=? AND last_down>=?")
-    wait(lambda: sql("agent", query, pid, idx, up, down))
+    try:
+        wait(lambda: sql("agent", query, pid, idx, up, down))
+    except TimeoutError:
+        # 只输出固定分类，禁止将用户列表、sudo 原文或服务日志发往 CI。
+        rows = sql("agent", "SELECT ifindex,ended_at FROM sessions WHERE pid=?", pid)
+        if not rows:
+            stage("sample-no-session")
+        elif any(index == idx and end is None for index, end in rows):
+            stage("sample-counter-lag")
+        else:
+            stage("sample-session-changed")
+        probe = sp.run(["runuser", "-u", ACCOUNT, "--", "sudo", "-n", AGENT_BIN, "privileged", "collect"],
+                       input="users", capture_output=True, text=True, timeout=10, cwd="/")
+        if probe.returncode:
+            stage("sample-collect-failed")
+        elif any(item["ID"] == pid for item in json.loads(probe.stdout)):
+            stage("sample-collect-ok")
+        else:
+            stage("sample-collect-missing")
+        logs = run("journalctl", "-b", "-q", "-u", AGENT, "-o", "cat", "-n", "50")
+        errors = (logs + "\n" + probe.stderr).lower()
+        for marker, label in [("接口计数读取失败", "sysfs"), ("exit status", "exit"),
+                              ("sqlite_", "sqlite"), ("permission denied", "denied"),
+                              ("operation not permitted", "not-permitted"), ("audit", "audit"),
+                              ("pam_", "pam"), ("password is required", "sudo-password"),
+                              ("用户列表无效", "invalid"), ("deadline exceeded", "deadline")]:
+            if marker in errors:
+                stage("sample-" + label)
+        raise
     # Keep the audit local until its counters have been checked.
     service("stop", "nginx", AGENT)
     (counted,) = sql("agent", query, pid, idx, up, down)
@@ -622,7 +709,7 @@ def disconnect():
     assert all(end - start >= 524288 for start, end in zip(before, totals()))
 
 
-def purge():
+def credentials():
     stage("credentials")
     token = json.loads(CONFIG.read_text())["token"]
     run("journalctl", "--sync")
@@ -644,19 +731,33 @@ def purge():
     assert sql("server", "SELECT lower(hex(token_hash)) FROM nodes") == [
         [hashlib.sha256(token.encode()).hexdigest()]
     ]
+
+
+def purge():
     stage("purge")
     service("stop", "ocserv")
-    run(*APT, "purge", SERVER)
+    if RPM:
+        run(*REMOVE, SERVER)
+        assert dbpath("server").exists() and os.path.realpath(BIN) == AGENT_BIN
+        CONFIG.with_name("server.json").unlink()
+        shutil.rmtree(dbpath("server").parent)
+    else:
+        run(*APT, "purge", SERVER)
     assert not dbpath("server").parent.exists() and not Path("/etc/ocservpilot/server.json").exists()
     assert os.path.realpath(BIN) == AGENT_BIN and dbpath("agent").exists()
     assert state(AGENT, "ActiveState") == "active"
     direct = "disconnect-script = /etc/ocservpilot/disconnect-hook\n"
     CONF.write_text(CONF.read_text().replace(HOOK, direct))
-    rejected(["env", "HOOK_DETACHED=yes", *APT, "remove", AGENT], "请先解除 Hook")
+    rejected(["env", "HOOK_DETACHED=yes", *REMOVE, AGENT], "请先解除 Hook")
     CONF.write_text(CONF.read_text().replace(direct, ""))
-    run("env", "HOOK_DETACHED=yes", *APT, "remove", AGENT)
+    run("env", "HOOK_DETACHED=yes", *REMOVE, AGENT)
     assert CONFIG.exists() and SPOOL.exists() and not os.path.lexists(BIN)
-    run(*APT, "purge", AGENT)
+    if RPM:
+        assert "Agent 已清除，专属账户和组已移除" in run(*PURGE_AGENT, data="PURGE\n")
+        # 与 DEB purge 后一致：模拟已有的手工账户，下一次安装不得接管。
+        run("useradd", "-r", "-U", "-M", "-d", "/nonexistent", "-s", "/usr/sbin/nologin", ACCOUNT)
+    else:
+        run(*APT, "purge", AGENT)
     assert not CONFIG.exists() and not SPOOL.exists() and not dbpath("agent").parent.exists()
 
 
@@ -667,7 +768,7 @@ def installer(current):
     command = f"curl -fsSL https://github.com/install.sh | sudo -n bash -s -- server --skip-caddy{options}"
     pending = Path("/etc/ocservpilot/.server-installing")
     failed = password_session(command, installer=True, mismatch=True)
-    assert failed.index("APT 已完成") < failed.index("正在打开中心数据库")
+    assert failed.index("已完成 ocservpilot-server 安装") < failed.index("正在打开中心数据库")
     assert failed.index("正在打开中心数据库") < failed.index("中心数据库已就绪") < failed.index("管理员新密码：")
     assert "管理员初始化失败" in failed and not sql("server", "SELECT id FROM admins")
     assert installed(SERVER, current) and state(SERVER, "ActiveState") == "inactive"
@@ -720,13 +821,12 @@ def installer(current):
 
     stage("uninstall-agent")
     uninstall = ["bash", "install.sh", "uninstall", "agent"]
-    purge_cmd = ["script", "-qec", "bash install.sh uninstall agent --purge", "/dev/null"]
     manifest = CONFIG.with_name(".agent-install.json")
     files = [Path(name) for name in json.loads(manifest.read_text())["files"]]
     assert len(files) == 2 and all(path.exists() for path in files)
     assert new not in manifest.read_text() and token not in manifest.read_text()
     rejected(["setsid", *uninstall, "--purge"], "永久清除需要交互终端")
-    cancel = sp.run(purge_cmd, input="NO\n", capture_output=True, text=True, timeout=20)
+    cancel = sp.run(PURGE_AGENT, input="NO\n", capture_output=True, text=True, timeout=20)
     assert cancel.returncode and "已取消" in cancel.stdout
     assert state(AGENT, "ActiveState") == "active" and snapshot() == after
 
@@ -751,20 +851,20 @@ def installer(current):
 
     event = SPOOL / "pending.tmp"
     event.touch()
-    blocked = sp.run(purge_cmd, input="PURGE\n", capture_output=True, text=True, timeout=30)
+    blocked = sp.run(PURGE_AGENT, input="PURGE\n", capture_output=True, text=True, timeout=30)
     assert blocked.returncode and "拒绝永久清除" in blocked.stdout and event.exists()
     event.unlink()
-    output = run(*purge_cmd, data="PURGE\n")
+    output = run(*PURGE_AGENT, data="PURGE\n")
     assert "Agent 已清除，服务账户或组未完全清理" in output
     assert not manifest.exists() and not any(path.exists() for path in files)
     assert not CONFIG.exists() and not dbpath("agent").parent.exists() and not SPOOL.exists()
-    # 前一次手工 purge 保留了账户，本次安装复用的账户不能删除。
+    # 本次安装复用的账户不能删除。
     pwd.getpwnam(ACCOUNT)
     run("userdel", ACCOUNT)
     if sp.run(["getent", "group", ACCOUNT], capture_output=True, timeout=5).returncode == 0:
         run("groupdel", ACCOUNT)
     agent("--token", new)
-    output = run(*purge_cmd, data="PURGE\n", timeout=180)
+    output = run(*PURGE_AGENT, data="PURGE\n", timeout=180)
     assert "Agent 已清除，专属账户和组已移除" in output
     assert sp.run(["getent", "passwd", ACCOUNT], capture_output=True, timeout=5).returncode == 2
     assert sp.run(["getent", "group", ACCOUNT], capture_output=True, timeout=5).returncode == 2
@@ -772,8 +872,25 @@ def installer(current):
     assert sql("server", "SELECT epoch_id FROM node_epochs WHERE state='current'") == after["epoch"]
 
 
-def exercise():
-    old, current = Path("versions").read_text().split()
+def caddy():
+    stage("caddy")
+    # 释放 80/443，使用 EPEL 的真实服务和本地 CA，避免请求公网证书。
+    service("stop", "nginx", "ocserv")
+    config = Path("/etc/caddy/Caddyfile")
+    config.write_text("{\n    local_certs\n}\nhttp://127.0.0.1:8008 {\n    respond original\n}\n")
+    service("start", "caddy")
+    for _ in range(2):
+        run("bash", "install.sh", "server", "--domain", "pilot.test")
+        assert config.read_text().count("# OcservPilot") == 1
+        assert run("curl", "-fsS", "http://127.0.0.1:8008/") == "original"
+    home = Path(pwd.getpwnam("caddy").pw_dir)
+    ca = wait(lambda: next(home.glob("**/authorities/local/root.crt"), None))
+    page = run("curl", "-fsS", "--retry", "5", "--retry-all-errors", "--cacert", ca,
+               "--resolve", "pilot.test:443:127.0.0.1", "https://pilot.test/login")
+    assert csrf(page)
+
+
+def exercise(old, current):
     install(old, current)
     time.sleep(2)
     sample("up")
@@ -784,8 +901,31 @@ def exercise():
     wait_sync("lifecycle")
     lifecycle("reinstall", current)
     disconnect()
+    credentials()
+
+
+def acceptance(action):
+    old, current = Path("versions").read_text().split()
+    checkpoint = Path("reboot.sha256")
+    if action == "resume":
+        stage("recovery")
+        for pkg in (SERVER, AGENT):
+            assert state(pkg, "ActiveState") == "active" and state(pkg, "UnitFileState") == "enabled"
+        service("start", "ocserv")
+        ((last,),) = sql("server", "SELECT last_heartbeat FROM nodes WHERE id=1")
+        wait(lambda: sql("server", "SELECT 1 FROM nodes WHERE id=1 AND last_heartbeat > ?", last))
+        assert hashlib.sha256(repr(snapshot()).encode()).hexdigest() == checkpoint.read_text()
+        credentials()
+    else:
+        exercise(old, current)
+        if action == "before-reboot":
+            service("enable", SERVER, AGENT, "nginx")
+            checkpoint.write_text(hashlib.sha256(repr(snapshot()).encode()).hexdigest())
+            return
     purge()
     installer(current)
+    if RPM:
+        caddy()
     stage("complete")
 
 
@@ -795,11 +935,12 @@ if __name__ == "__main__":
     os.umask(0o077)
     user = Path("username").read_text().strip()
     action = sys.argv[1]
-    if action in ("listen", "send"):
-        traffic(action == "listen", sys.argv[2])
-    elif action == "run":
+    if action == "client":
+        with socket.create_connection(("198.51.100.1", int(sys.argv[3])), timeout=60) as conn:
+            traffic(conn, sys.argv[2] == "up")
+    elif action in ("run", "before-reboot", "resume"):
         try:
-            exercise()
+            acceptance(action)
         except Exception as exc:
             lines = [f.lineno for f in traceback.extract_tb(exc.__traceback__) if f.filename.endswith("guest.py")]
             sys.exit(f"{type(exc).__name__} guest.py:{lines}")

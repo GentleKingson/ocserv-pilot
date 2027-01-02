@@ -2,9 +2,9 @@
 
 # 卸载与清除数据
 
-节点主机可通过一键脚本（或在交互菜单选择 `3) 卸载 Agent`）卸载和清除 Agent。脚本需要 `python3`，无需提供节点 Token 或 DEB 包，不重启宿主机 `ocserv`，也不影响同机运行的 Server 及中心保存的历史记录。
+节点主机可通过一键脚本（或在交互菜单选择 `3) 卸载 Agent`）卸载和清除 Agent。脚本需要 `python3`，无需提供节点 Token 或安装包，不重启宿主机 `ocserv`，也不影响同机运行的 Server 及中心保存的历史记录。
 
-卸载中心（Server）或不使用脚本时，按[使用 APT 卸载](#使用-apt-卸载)操作。
+卸载中心（Server）或不使用脚本时，按[使用 RPM 卸载](#使用-rpm-卸载)或[使用 APT 卸载](#使用-apt-卸载)操作。
 
 ## 卸载 Agent（保留数据）
 
@@ -16,7 +16,7 @@
 curl -fsSL https://raw.githubusercontent.com/GentleKingson/ocserv-pilot/main/install.sh | sudo bash -s -- uninstall agent
 ```
 
-输出 `[完成] Agent 已卸载` 后操作完成。后续如需沿用原世代恢复采集，手动安装同版本 Agent DEB、恢复断线 Hook 并启动服务即可。
+输出 `[完成] Agent 已卸载` 后操作完成。后续如需沿用原世代恢复采集，手动安装同版本 Agent 包、恢复断线 Hook 并启动服务即可。
 
 ## 永久清除 Agent 数据
 
@@ -41,11 +41,29 @@ curl -fsSL https://raw.githubusercontent.com/GentleKingson/ocserv-pilot/main/ins
 
 ### 未同步数据拦截
 
-执行 `--purge` 时，脚本切换到 `ocservpilot` 只读检查断线队列、未确认小时流量、待传连接日志和未确认命令结果。Agent 运行期间最多等待 75 秒完成上报，停服后再次复核；仍有积压或读取失败时拒绝清除（已卸载节点需先装回 DEB 启动补传）。
+执行 `--purge` 时，脚本切换到 `ocservpilot` 只读检查断线队列、未确认小时流量、待传连接日志和未确认命令结果。Agent 运行期间最多等待 75 秒完成上报，停服后再次复核；仍有积压或读取失败时拒绝清除（已卸载节点需先装回软件包启动补传）。
 
 ### 文件与账户归属核对
 
 脚本只删除 SHA-256 摘要与 `.agent-install.json` 一致的备份和安装日志；自定义路径下的数据库一律保留。仅当 `ocservpilot` 账户匹配 `.agent-account` 快照且全盘不存在归属该用户或组的文件（含 `/run/sudo/ts/` 时间戳）时才删除账户与组；若提示「服务账户或组未完全清理」，由于安装记录已删除，重跑不会补删，确认无其他用途后手动清理即可。
+
+## 使用 RPM 卸载
+
+EL 上优先用前述脚本卸载 Agent。手动卸载不检查待传数据，须先解除所有 Hook 引用、执行 `occtl reload` 并确认已生效，在节点主机运行：
+
+```sh
+sudo env HOOK_DETACHED=yes rpm -e ocservpilot-agent
+```
+
+Agent 服务、程序和授权移除后数据仍在。需永久清除时仍可用 `uninstall agent --purge`。非默认主配置请同时传 `OCSERV_CONF=/实际路径/ocserv.conf`。
+
+仅卸载中心时，在中心主机运行：
+
+```sh
+sudo rpm -e ocservpilot-server
+```
+
+中心服务和升级 socket 停用，配置、历史和账户保留。若要永久下线，先备份，再手动清除 `/etc/ocservpilot/server.json` 和 `/var/lib/ocservpilot/server/`。不要删除同机 Agent 使用的父目录。自定义数据库及 `/var/backups/` 中的升级备份需单独核对。
 
 ## 使用 APT 卸载
 

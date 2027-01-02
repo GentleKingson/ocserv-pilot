@@ -30,6 +30,8 @@ OcservPilot 集中展示多台 `ocserv` 节点的在线连接、实时速率与�
 
 双端支持 Debian 12/13 与 Ubuntu 22.04/24.04（`amd64`、`arm64`）。一键安装需要 `systemd`、`bash`、`sudo`、`curl`、`python3` 和系统 CA 证书。
 
+主分支新增 Rocky Linux、AlmaLinux 9/10（`x86_64`、`aarch64`）RPM 构建。`v0.1.2` 和 `v0.1.3-rc.1` 没有 RPM；首次验收目标是 `v0.1.3-rc.2`。在正式版提供 RPM 前，请先核对发布附件，再按[候选版说明](docs/install.md#安装候选版)指定版本，不要直接使用下方默认安装命令。
+
 - 中心主机已将域名解析到本机，TCP 80 和 443 端口可供 Caddy 签发证书。[同机部署](docs/deploy.md#同机部署)时，先确认 `ocserv` 未占用这两个端口。
 - 节点主机已在宿主机启动 `ocserv` 并启用 `use-occtl = true`，能够通过 HTTPS 访问中心域名。VPN 账号、认证与证书仍由原节点自行管理。
 
@@ -63,14 +65,14 @@ curl -fsSL https://raw.githubusercontent.com/GentleKingson/ocserv-pilot/main/ins
 | 核对用户流量 | 点击「总览」的「本月流量」，在「流量分析」按完整用户名查看每日上传与下载，统计口径见[核对流量](docs/reference.md#核对流量) |
 | 处置连接与封禁 | 在「活跃连接」查看详情或断开会话；在「运维」查看命令回执、解除 IPv4 封禁或重载配置 |
 | 维护节点与凭据 | 在「节点」检查心跳、运行状态与时钟偏差，执行[轮换 Token](docs/troubleshooting.md#token-丢失或认证失败)或[升级 Agent](docs/upgrade.md#从控制台升级-agent) |
-| 手动部署与下线 | [手动安装 DEB](docs/deploy.md#准备发布包) · [配置 HTTPS 反向代理](docs/server.md#配置-https-反向代理) · [卸载与清除数据](docs/uninstall.md) |
+| 手动部署与下线 | [手动安装 DEB 或 RPM](docs/deploy.md#准备发布包) · [配置 HTTPS 反向代理](docs/server.md#配置-https-反向代理) · [卸载与清除数据](docs/uninstall.md) |
 
 > [!NOTE]
 > 本文档对应 `main` 分支。已发布的 `v0.1.2` 尚未包含[节点运行状态、连接详情弹窗及统一 IPv4 口径](docs/troubleshooting.md#节点状态与连接详情)。
 
 ## 构建与验收
 
-使用 [go.mod](go.mod) 指定的 Go 工具链，在仓库根目录运行 `CGO_ENABLED=0 go build .` 即可编译（前端资源已内嵌，无需 Node.js）。生成 DEB 安装包见[从源码打包与许可](docs/source.md)。
+使用 [go.mod](go.mod) 指定的 Go 工具链，在仓库根目录运行 `CGO_ENABLED=0 go build .` 即可编译（前端资源已内嵌，无需 Node.js）。生成 DEB 和 RPM 见[从源码打包与许可](docs/source.md)。
 
 [v0.1.2 验收记录](https://github.com/GentleKingson/ocserv-pilot/actions/runs/52961866893)覆盖上述四个系统与两种架构，使用 [ocserv-pkg](https://github.com/GentleKingson/ocserv-pkg) 构建的软件包；发行版自带的 `ocserv` 包需另行验证。详见[隔离验收与发布流程](tests/acceptance/README.md)。
 

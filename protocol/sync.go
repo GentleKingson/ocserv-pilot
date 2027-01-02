@@ -14,7 +14,7 @@ const MaxHeartbeatBytes = 4 << 20
 
 var release = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-rc\.([1-9][0-9]*))?$`)
 
-// NewerRelease 按 DEB 版本顺序比较，同一版本号的正式版高于所有 RC。
+// NewerRelease 比较发布版本，同一版本号的正式版高于所有 RC。
 func NewerRelease(target, current string) bool {
 	next := release.FindStringSubmatch(target)
 	prev := release.FindStringSubmatch(strings.TrimPrefix(current, "v"))

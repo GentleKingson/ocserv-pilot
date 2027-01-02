@@ -6,6 +6,25 @@ import (
 	"testing"
 )
 
+func TestPackageName(t *testing.T) {
+	for _, tc := range []struct {
+		role, version, current, installed, arch string
+		rpm                                     bool
+		want                                    string
+	}{
+		{"agent", "0.1.3-rc.2", "0.1.2", "0.1.2-1", "arm64", true, "ocservpilot-agent-0.1.3-0.rc.2.aarch64.rpm"},
+		{"server", "0.1.3", "0.1.3-rc.2", "0.1.3-0.rc.2", "amd64", true, "ocservpilot-server-0.1.3-1.x86_64.rpm"},
+		{"agent", "0.1.3-rc.2", "0.1.3-rc.1", "0.1.3~rc.1", "amd64", false, "ocservpilot-agent_0.1.3-rc.2_amd64.deb"},
+		{"server", "0.1.3", "0.1.2", "0.1.2-2", "amd64", true, ""},
+		{"agent", "0.1.3", "0.1.3-rc.2", "0.1.3-0.rc.1", "arm64", true, ""},
+	} {
+		got, err := packageName(tc.role, tc.version, tc.current, tc.installed, tc.arch, tc.rpm)
+		if got != tc.want || (err != nil) != (tc.want == "") {
+			t.Errorf("%+v: got %q, %v", tc, got, err)
+		}
+	}
+}
+
 func TestUpgradeRelease(t *testing.T) {
 	const release = `{"tag_name":"v1.2.3","immutable":true,"draft":false,"prerelease":false}`
 	if !validUpgradeRelease([]byte(release), "v1.2.3") {

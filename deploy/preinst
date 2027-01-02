@@ -8,3 +8,6 @@ if [ "$1" = upgrade ]; then
         *) echo "请先执行 sudo systemctl stop $unit 再升级" >&2; exit 1 ;;
     esac
 fi
+if [ "${rpm_install:-}" = yes ]; then
+    set -- rpm-pre
+fi

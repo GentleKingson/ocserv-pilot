@@ -9,7 +9,7 @@
 
 ## 安装中心
 
-按中心主机的反向代理方案选择以下其中一种命令。脚本默认拉取最新正式版，核对 SHA-256 摘要及包元数据后交由 APT 安装；如需安装指定版本，在 `server` 后追加 `--version X.Y.Z`。
+按中心主机的反向代理方案选择以下其中一种命令。脚本默认拉取最新正式版，核对 SHA-256 摘要及包元数据后交由 APT 或 DNF 安装；如需安装指定版本，在 `server` 后追加 `--version X.Y.Z`。EL 主机须选择带 RPM 的发布，见[安装候选版](#安装候选版)。
 
 ### 自动配置 Caddy
 
@@ -88,7 +88,7 @@ sudo OCSERV_CONF=/etc/ocserv/custom.conf bash
 
 ## Caddy 自动配置范围
 
-`--domain` 读取 `server.json` 的监听地址（默认 `127.0.0.1:8080`），向 Caddy 添加反向代理站点。主机未装 Caddy 时从 APT 安装；已有 `caddy.service` 时直接复用，不升级 Caddy 也不改动既有站点与证书。
+`--domain` 读取 `server.json` 的监听地址（默认 `127.0.0.1:8080`），向 Caddy 添加反向代理站点。主机未装 Caddy 时从已启用的 APT 或 DNF 软件源安装；已有 `caddy.service` 时直接复用，不升级 Caddy 也不改动既有站点与证书。EL 主机先用 `dnf info caddy` 确认有安装候选；如无候选，请自行准备匹配的 EPEL 或使用 `--skip-caddy`，脚本不会添加仓库。
 
 `caddy.service` 启动与重载的 `--config` 必须指向同一普通 Caddyfile。使用 `caddy-api`、JSON 配置或符号链接时，请改用 `--skip-caddy`，两者不能同时指定。
 
@@ -100,16 +100,16 @@ sudo OCSERV_CONF=/etc/ocserv/custom.conf bash
 
 运行进度输出到标准错误，执行结果输出到标准输出。非终端环境或设置 `NO_COLOR=1` 后输出纯文本，Agent 可在无终端环境非交互安装。
 
-安装失败时，在目标主机查看终端提示的 `/var/log/ocservpilot-<角色>-install.*`（含摘要校验、APT、dpkg 与 needrestart 输出，权限 `0600` 仅 root 可读，不含密码和 Token）或 `/var/log/caddy-install.*`。对外贴出日志前仍需剔除私有软件源凭据。
+安装失败时，在目标主机查看终端提示的 `/var/log/ocservpilot-<角色>-install.*`（含摘要校验及包管理器输出，权限 `0600` 仅 root 可读，不含密码和 Token）或 `/var/log/caddy-install.*`。对外贴出日志前仍需剔除私有软件源凭据。
 
 ## 安装候选版
 
 未指定 `--version` 时脚本只安装最新正式版。真机验证候选版（RC）时，脚本标签与 `--version` 须指向同一 RC（`--version` 允许可选 `v` 前缀，RC 序号从 `1` 起且无前导零）。
 
-在中心主机的交互终端执行：
+`v0.1.3-rc.1` 只有 DEB。以下示例须等 `v0.1.3-rc.2` 发布后，在中心主机的交互终端执行，并替换域名：
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/GentleKingson/ocserv-pilot/v0.1.2-rc.8/install.sh | sudo bash -s -- server --version 0.1.2-rc.8 --domain pilot.example.com
+curl -fsSL https://raw.githubusercontent.com/GentleKingson/ocserv-pilot/v0.1.3-rc.2/install.sh | sudo bash -s -- server --version 0.1.3-rc.2 --domain pilot.example.com
 ```
 
 中心启动后，控制台生成的节点安装命令也会默认匹配同渠道最新 RC（执行前确认脚本标签与 `--version` 一致）。安装中断重跑时需保留版本参数。发版规范见[发布候选版与真机验收](../tests/acceptance/README.md#发布候选版与真机验收)。

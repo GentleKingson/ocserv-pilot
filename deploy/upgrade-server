@@ -17,15 +17,10 @@ done
 id=${line%% *} version=${line#* }
 [[ $id =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ && $id != 00000000-0000-0000-0000-000000000000 &&
    $version =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?$ ]] || exit 1
-deb_version=${version/-rc./\~rc.}
 pkg=ocservpilot-server
 config=/etc/ocservpilot/server.json
 data=/var/lib/ocservpilot/server
 work='' backup='' restart=no
-
-installed() {
-    timeout 10 dpkg-query -W -f='${Status} ${Version}' "$pkg"
-}
 
 result() {
     local tmp
@@ -40,7 +35,7 @@ finish() {
         echo "Server 升级失败：$id $version" >&2
         # 仅恢复配置完整的服务，不覆盖可能已迁移的数据库。
         if [[ $restart == yes ]]; then
-            if state=$(installed) && [[ $state == "install ok installed $old" || $state == "install ok installed $deb_version" ]]; then
+            if state=$(installed) && [[ $state == "$old" || $state == "$target" ]]; then
                 timeout 120 systemctl start "$pkg" || echo '启动 Server 失败' >&2
             else
                 echo 'Server 包状态异常，需人工修复' >&2
@@ -66,19 +61,10 @@ exec </dev/null >&2
 
 work=$(mktemp -d /var/cache/ocservpilot-server-upgrade.XXXXXX)
 cd "$work"
-state=$(installed)
-[[ $state == 'install ok installed '* ]]
-old=${state##* }
-dpkg --compare-versions "$deb_version" gt "$old"
+source /usr/share/ocservpilot-server/upgrade-common
 [[ -f $config && ! -L $config && $(stat -c %u:%G:%a "$config") == "0:$pkg:640" ]]
 timeout 150 /usr/bin/ocpilot-server server-upgrade-download "$version" "$old"
-[[ -f server.deb && ! -L server.deb ]]
-arch=$(dpkg --print-architecture)
-package=$(timeout 10 dpkg-deb -f server.deb Package)
-target=$(timeout 10 dpkg-deb -f server.deb Version)
-platform=$(timeout 10 dpkg-deb -f server.deb Architecture)
-[[ $package == "$pkg" && $target == "$deb_version" && $platform == "$arch" ]] || { echo '升级包元数据不符' >&2; exit 1; }
-[[ $(installed) == "$state" ]]
+check_package
 # 下载期间配置可能已修改。用启动时的解析规则和服务账户检查，失败时保持原进程运行。
 timeout 25 /usr/bin/ocpilot-server doctor server
 timeout 10 systemctl is-active --quiet "$pkg"
@@ -89,8 +75,7 @@ backup=$(mktemp -d /var/backups/ocservpilot-server.XXXXXX)
 timeout 300 tar -C / --sparse -cf "$backup/server.tar.partial" etc/ocservpilot/server.json var/lib/ocservpilot/server
 mv -T "$backup/server.tar.partial" "$backup/server.tar"
 echo "Server 备份：$backup/server.tar"
-timeout 180 dpkg --no-triggers --refuse-downgrade -i ./server.deb
-[[ $(installed) == "install ok installed $deb_version" ]]
+install_package
 timeout 120 systemctl start "$pkg"
 restart=no
 # Type=simple 的 start 早于数据库迁移和监听，留出启动时间再核对运行状态。

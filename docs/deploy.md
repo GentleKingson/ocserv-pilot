@@ -8,7 +8,7 @@
 | 任务 | 章节 |
 | --- | --- |
 | 一键部署 | [安装中心](install.md#安装中心) · [从控制台接入节点](install.md#从控制台接入节点) |
-| 手动部署 DEB | [准备发布包](#准备发布包) → [手动部署中心](server.md) → [手动接入节点](node.md) |
+| 手动部署 DEB 或 RPM | [准备发布包](#准备发布包) → [手动部署中心](server.md) → [手动接入节点](node.md) |
 | 接入已有环境 | [使用已有反向代理](server.md#配置-https-反向代理) · [串联已有断线脚本](node.md#串联已有断线脚本) |
 | 升级、排错与下线 | [升级服务](upgrade.md) · [诊断与排错](troubleshooting.md) · [卸载与清除数据](uninstall.md) |
 | 运行与数据参考 | [命令与路径](reference.md) · [核对流量](reference.md#核对流量) · [数据保留](reference.md#数据保留) |
@@ -16,17 +16,17 @@
 
 ## 准备发布包
 
-只有手动部署或手动升级才需要自行下载 DEB；一键安装与控制台远程升级会自动拉取并校验安装包。
+一键安装与控制台升级会自动下载并校验本机安装包。中心与节点可以使用不同包格式。Pilot 不安装或替换 `ocserv`；EL 节点可按 [ocserv-pkg](https://github.com/GentleKingson/ocserv-pkg) 的说明准备匹配系统大版本的 `ocserv` 和 EPEL 依赖。Pilot 自身的 RPM 在 EL 9/10 共用。RHEL 9/10 需自行配置订阅软件源，未纳入自动验收。
 
-1. 在目标主机运行 `dpkg --print-architecture`，确认架构为 `amd64` 或 `arm64`。
-2. 从 [GitHub Releases](https://github.com/GentleKingson/ocserv-pilot/releases) 下载对应角色与架构的 DEB（示例版本为 `0.1.2`）及同版本的 `SHA256SUMS`。
+1. 在目标主机确认架构：Debian/Ubuntu 运行 `dpkg --print-architecture`（`amd64` 或 `arm64`）；Rocky Linux/AlmaLinux 9/10 运行 `uname -m`（`x86_64` 或 `aarch64`）。
+2. 从 [GitHub Releases](https://github.com/GentleKingson/ocserv-pilot/releases) 下载对应角色与架构的 DEB 或 RPM 及同版本的 `SHA256SUMS`。RPM 示例以计划发布的 `v0.1.3-rc.2` 为例，须先确认附件存在。项目未提供独立的 DNF 仓库或 RPM 签名。
 3. 将文件放入目标主机的同一空目录，进入该目录校验摘要：
 
 ```sh
 sha256sum --check --ignore-missing SHA256SUMS
 ```
 
-确认待安装文件均输出 `OK`。手动首装 DEB 不会自动启动服务，后续前往[手动部署中心](server.md)或[手动接入节点](node.md)。
+确认待安装文件均输出 `OK`。手动首装不会自动启动服务，后续前往[手动部署中心](server.md)或[手动接入节点](node.md)。
 
 ## 同机部署
 

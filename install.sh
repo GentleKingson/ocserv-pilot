@@ -7,6 +7,7 @@ set +x
 set -euo pipefail
 umask 077
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+rpm_query='%{NAME} %{EPOCHNUM} %{ARCH} %{VENDOR} %{VERSION}-%{RELEASE}\n'
 
 status() {
     local label=$1 color
@@ -25,6 +26,44 @@ status() {
 }
 
 die() { status 失败 "$*" >&2; exit 1; }
+
+platform() {
+    local ID='' VERSION_ID=''
+    . "${1:-/etc/os-release}"
+    case $ID in
+        rocky|almalinux|rhel)
+            [[ ${VERSION_ID%%.*} == 9 || ${VERSION_ID%%.*} == 10 ]] || die '仅支持 Rocky Linux、AlmaLinux 或 RHEL 9/10'
+            format=rpm
+            arch=$(rpm --eval '%{_arch}')
+            [[ $arch == x86_64 || $arch == aarch64 ]] || die "不支持的架构：$arch" ;;
+        debian|ubuntu)
+            format=deb
+            arch=$(dpkg --print-architecture)
+            [[ $arch == amd64 || $arch == arm64 ]] || die "不支持的架构：$arch" ;;
+        *) die "不支持的系统：$ID" ;;
+    esac
+}
+
+# rpm 查询失败和未安装都可能返回 1；只接受明确的未安装回执。
+rpm_state() {
+    local result
+    if result=$(LC_ALL=C rpm -q --qf "$rpm_query" "$1" 2>&1); then
+        [[ -n $result && $result != *$'\n'* ]] || die 'RPM 状态异常或存在多个版本'
+        printf '%s' "$result"
+    elif [[ $? != 1 || $result != "package $1 is not installed" ]]; then
+        die '读取 RPM 状态失败'
+    fi
+}
+
+rpm_configured() {
+    [[ -f $share/rpm && ! -L $share/rpm && -f $share/configured && ! -L $share/configured &&
+       $(<"$share/configured") == "$1" ]]
+}
+
+dnf_install() {
+    LC_ALL=C dnf -y --setopt=install_weak_deps=False install "$1" </dev/null >>"$install_log" 2>&1 ||
+        die "DNF 安装 $pkg 失败（退出码 $?），请检查已启用的软件源和依赖。日志：$install_log"
+}
 
 # 只提取已知故障类型，避免将源地址、凭据或控制字符从日志回显到终端。
 apt_failure() {
@@ -49,13 +88,18 @@ resolve_version() {
     fi
     [[ $version =~ $pattern ]] || die '版本必须为 X.Y.Z 或 X.Y.Z-rc.N'
     deb_version=${version/-rc./~rc.}
+    rpm_version=$version-1
+    if [[ $version == *-rc.* ]]; then rpm_version=${version/-rc./-0.rc.}; fi
 }
 
-install_deb() (
+install_package() (
     local file dir url install_log
-    case $arch in amd64|arm64) ;; *) die "不支持的架构：$arch" ;; esac
     install_log=$(mktemp "${1:-/var/log}/$pkg-install.XXXXXX") || die '无法创建安装日志，请检查目录权限和空间'
-    file=${pkg}_${version}_${arch}.deb
+    if [[ $format == rpm ]]; then
+        file=$pkg-$rpm_version.$arch.rpm
+    else
+        file=${pkg}_${version}_${arch}.deb
+    fi
     url=$repo/releases/download/v$version
     dir=$(mktemp -d)
     trap 'rm -rf -- "$dir"' EXIT
@@ -63,22 +107,33 @@ install_deb() (
     status 下载 "正在下载并校验 $file" >&2
     curl -fsSL --proto '=https' "$url/SHA256SUMS" -o SHA256SUMS
     curl -fsSL --proto '=https' "$url/$file" -o "$file"
-    awk -v f="$file" 'NF == 2 && $2 == f {print $1 "  " f}' SHA256SUMS | sha256sum -c - >>"$install_log" 2>&1 ||
+    awk -v f="$file" '$2 == f {if (++n != 1 || NF != 2 || length($1) != 64 || $1 ~ /[^0-9a-fA-F]/) exit 1; print $1 "  " f}
+        END {if (n != 1) exit 1}' SHA256SUMS | sha256sum -c - >>"$install_log" 2>&1 ||
         die "SHA256 校验失败，请核对 $file 和 SHA256SUMS。日志：$install_log"
-    [[ $(dpkg-deb -f "$file" Package) == "$pkg" && $(dpkg-deb -f "$file" Version) == "$deb_version" &&
-       $(dpkg-deb -f "$file" Architecture) == "$arch" ]] || die 'DEB 元数据不匹配'
-    # 允许 _apt 穿过临时目录并读取已校验的安装包。
-    chmod 0711 "$dir"
-    chmod 0644 "$file"
-    status 安装 "正在通过 APT 安装 $pkg，日志：$install_log" >&2
-    LC_ALL=C DEBIAN_FRONTEND=noninteractive apt-get install -y --no-remove "./$file" </dev/null >>"$install_log" 2>&1 ||
-        apt_failure "$?"
+    if [[ $format == rpm ]]; then
+        local metadata
+        metadata=$(rpm -qp --qf "$rpm_query" "./$file" 2>>"$install_log") && [[ $metadata == "$rpm_identity $rpm_version" ]] ||
+            die 'RPM 元数据不匹配'
+        status 安装 "正在通过 DNF 安装 $pkg，日志：$install_log" >&2
+        dnf_install "./$file"
+        [[ $(rpm_state "$pkg") == "$metadata" ]] && rpm_configured "$rpm_version" ||
+            die "RPM 安装状态不匹配。日志：$install_log"
+    else
+        [[ $(dpkg-deb -f "$file" Package) == "$pkg" && $(dpkg-deb -f "$file" Version) == "$deb_version" &&
+           $(dpkg-deb -f "$file" Architecture) == "$arch" ]] || die 'DEB 元数据不匹配'
+        # 允许 _apt 穿过临时目录并读取已校验的安装包。
+        chmod 0711 "$dir"
+        chmod 0644 "$file"
+        status 安装 "正在通过 APT 安装 $pkg，日志：$install_log" >&2
+        LC_ALL=C DEBIAN_FRONTEND=noninteractive apt-get install -y --no-remove "./$file" </dev/null >>"$install_log" 2>&1 ||
+            apt_failure "$?"
+    fi
     if [[ ${role:-} == agent ]]; then
         agent_tools | python3 -I - record "${OCSERV_CONF:-/etc/ocserv/ocserv.conf}" "$install_log"
     fi
 )
 
-# 不把 Token 传入子进程参数。沿用 DEB 模板或原配置，仅替换指定字段。
+# 不把 Token 传入子进程参数。沿用安装模板或原配置，仅替换指定字段。
 render_agent() {
     python3 -I - "$config" "$server" "$node" "$installed" "$mode" 3<<<"$secret" <<'PY'
 import json, os, sys
@@ -114,6 +169,7 @@ configure_agent() (
     [[ -s $tmp ]] || exit 0
     chown root:ocservpilot "$tmp"
     chmod 0640 "$tmp"
+    if [[ -e /sys/fs/selinux/enforce ]]; then chcon --reference="$config" "$tmp"; fi
     mv -fT "$tmp" "$config"
 )
 
@@ -130,12 +186,12 @@ configure_hook() (
         return
     fi
     backup=$(mktemp "$conf.bak.XXXXXX")
-    cp -p -- "$conf" "$backup"
+    cp -a -- "$conf" "$backup"
     if [[ ${role:-} == agent ]]; then agent_tools | python3 -I - record "$conf" "$backup"; fi
     status 备份 "ocserv 配置备份：$backup" >&2
     tmp=$(mktemp "$conf.tmp.XXXXXX")
     trap 'rm -f -- "$tmp"' EXIT
-    cp -p -- "$backup" "$tmp"
+    cp -a -- "$backup" "$tmp"
     printf '\n%s\n' "$hook" >>"$tmp"
     ocserv --test-config --config "$tmp" >&2 || die 'ocserv 配置检查失败，原配置未变'
     cmp -s "$conf" "$backup" || die 'ocserv 配置已变化，请重试'
@@ -143,7 +199,7 @@ configure_hook() (
     if ! "$occtl" reload >&2; then
         { cat "$backup" && printf '\n%s\n' "$hook"; } | cmp -s - "$conf" ||
             die "occtl reload 失败，配置已变化，请手动核对备份 $backup"
-        cp -p -- "$backup" "$tmp" && mv -fT "$tmp" "$conf" || die "恢复失败，请从 $backup 手动恢复"
+        cp -a -- "$backup" "$tmp" && mv -fT "$tmp" "$conf" || die "恢复失败，请从 $backup 手动恢复"
         die 'occtl reload 失败，已恢复原配置，请检查 ocserv'
     fi
 )
@@ -170,7 +226,7 @@ start_service() {
 }
 
 configure_caddy() (
-    local pkg=caddy install_log unit start reload binary file dir backup='' candidate site target
+    local pkg=caddy install_log unit start reload binary file dir backup='' candidate site target existing=''
     target=$(python3 -I - "$config" <<'PY'
 import ipaddress, json, sys
 with open(sys.argv[1]) as f:
@@ -187,14 +243,25 @@ PY
     fi
     unit=$(systemctl show caddy -p LoadState --value) || [[ $unit == not-found ]] || die '无法检查 caddy.service'
     if [[ $unit == not-found ]]; then
+        if [[ $format == rpm ]]; then
+            existing=$(rpm_state caddy) || die '无法检查 Caddy 安装状态'
+        elif dpkg-query -W caddy &>/dev/null; then
+            existing=yes
+        fi
         if command -v caddy >/dev/null || [[ -e /usr/local/bin/caddy || -e /etc/caddy || -e /var/lib/caddy ]] ||
-           dpkg-query -W caddy &>/dev/null || pgrep -x caddy >/dev/null; then
+           [[ -n $existing ]] || pgrep -x caddy >/dev/null; then
             die '发现已有 Caddy，但缺少 caddy.service，请手动配置或使用 --skip-caddy'
         fi
         install_log=$(mktemp /var/log/caddy-install.XXXXXX)
         status 安装 "正在安装 Caddy，日志：$install_log" >&2
-        LC_ALL=C DEBIAN_FRONTEND=noninteractive apt-get install -y --no-remove --no-upgrade caddy </dev/null >>"$install_log" 2>&1 ||
-            apt_failure "$?"
+        if [[ $format == rpm ]]; then
+            LC_ALL=C dnf -q list --available caddy </dev/null >>"$install_log" 2>&1 ||
+                die "无法找到 Caddy，请检查已启用的软件源或使用 --skip-caddy。日志：$install_log"
+            dnf_install caddy
+        else
+            LC_ALL=C DEBIAN_FRONTEND=noninteractive apt-get install -y --no-remove --no-upgrade caddy </dev/null >>"$install_log" 2>&1 ||
+                apt_failure "$?"
+        fi
     else
         [[ $unit == loaded ]] || die '无法复用 caddy.service，请检查服务状态'
         status 配置 '复用已有 Caddy' >&2
@@ -278,10 +345,11 @@ server_access() {
 # 保持 curl | bash 单文件入口。安装记录只由 root 维护，数据库只由服务账户读取。
 agent_tools() {
     cat <<'PY'
-import errno, fcntl, grp, hashlib, json, os, pwd, re, signal, subprocess, sys, tempfile, time
+import errno, fcntl, grp, hashlib, json, os, pwd, re, shutil, signal, subprocess, sys, tempfile, time
 from pathlib import Path
 
 pkg = 'ocservpilot-agent'
+rpm = sys.argv[1:2] == ['uninstall-rpm']
 account = 'ocservpilot'
 etc = Path('/etc/ocservpilot')
 config = etc / 'agent.json'
@@ -313,6 +381,17 @@ def record(info, conf, filename):
             Path(f.name).unlink(missing_ok=True)
 
 def package_state():
+    if rpm:
+        try:
+            result = run('rpm', '-q', '--qf', r'%{NAME} %{EPOCHNUM} %{ARCH} %{VENDOR}\n', pkg,
+                         capture_output=True, env=dict(os.environ, LC_ALL='C'))
+        except subprocess.CalledProcessError as e:
+            if e.returncode == 1 and not e.stderr and e.stdout.strip() == f'package {pkg} is not installed':
+                return 'not-installed'
+            raise
+        if result.stdout != f'{pkg} 0 {os.uname().machine} GentleKingson/ocserv-pilot\n':
+            sys.exit('请核对 Agent RPM 身份与架构')
+        return 'installed'
     try:
         return run('dpkg-query', '-W', '-f=${db:Status-Status}', pkg, capture_output=True).stdout
     except subprocess.CalledProcessError as e:
@@ -334,7 +413,7 @@ def replace_conf(conf, before, after):
         tmp = Path(f.name)
         try:
             f.close()
-            run('cp', '-p', '--', conf, tmp)
+            run('cp', '-a', '--', conf, tmp)
             tmp.write_bytes(after)
             run('ocserv', '--test-config', '--config', tmp)
             if conf.is_symlink() or conf.read_bytes() != before:
@@ -358,6 +437,12 @@ if spool.exists() and any(spool.iterdir()):
     items.append('断线队列')
 if db.exists():
     conn = sqlite3.connect(db.as_uri() + '?mode=ro', uri=True)
+    if sqlite3.sqlite_version_info < (3, 37):
+        # EL 9 的 SQLite 3.34 不认识 STRICT。仅在只读连接加载表结构时兼容旧解析器。
+        conn.execute('PRAGMA query_only=ON')
+        conn.execute('PRAGMA writable_schema=ON')
+        conn.execute('SELECT 1 FROM sqlite_master LIMIT 1').fetchone()
+        conn.execute('PRAGMA writable_schema=OFF')
     for pragma in ('busy_timeout=5000', 'journal_mode=WAL', 'synchronous=NORMAL', 'foreign_keys=ON'):
         conn.execute('PRAGMA ' + pragma)
     for name, query in [('小时流量', 'traffic_hourly WHERE revision>acked_revision'),
@@ -458,7 +543,10 @@ def uninstall(info, purge):
     if state not in ('installed', 'config-files', 'not-installed'):
         sys.exit('请先修复 Agent 软件包状态：' + state)
     installed = state == 'installed'
-    if not installed and (not purge or state == 'not-installed' and not (manifest.exists() or owner.exists())):
+    pending_dir = etc / '.agent-installing'
+    upgrade_result = data.parent / 'upgrade-result'
+    leftovers = (manifest, owner, config, data, spool, pending_dir, upgrade_result) if rpm else (manifest, owner)
+    if not installed and (not purge or state == 'not-installed' and not any(p.exists() for p in leftovers)):
         print('[完成] Agent 已卸载')
         return
     conf = Path(os.getenv('OCSERV_CONF') or info.get('conf', '/etc/ocserv/ocserv.conf'))
@@ -474,7 +562,7 @@ def uninstall(info, purge):
         db, node = Path(cfg['database']), cfg['node_id']
     custom = db != data / 'agent.db'
     if purge and (not db.is_absolute() or db.resolve() != db or
-                  (custom and (data in db.parents or spool in db.parents or (data / 'agent.db').exists()))):
+                  (custom and (data in db.parents or spool in db.parents or db == upgrade_result or (data / 'agent.db').exists()))):
         sys.exit('请先核对 Agent 默认数据目录及自定义数据库路径')
     print('[检查] 节点', node, '· 主配置', conf, '· 数据库', db)
     before = after = None
@@ -509,7 +597,7 @@ def uninstall(info, purge):
         active = run('systemctl', 'show', '-p', 'ActiveState', '--value', pkg, capture_output=True).stdout.strip() == 'active'
         enabled = run('systemctl', 'show', '-p', 'UnitFileState', '--value', pkg, capture_output=True).stdout.strip() == 'enabled'
     changed = stopped = removing = False
-    if purge and state != 'not-installed':
+    if purge and (rpm or state != 'not-installed'):
         check_pending(db, True, active)
     try:
         if before != after:
@@ -527,7 +615,8 @@ def uninstall(info, purge):
                 sys.exit('主配置已变化，请先核对 Hook')
         if state != 'not-installed':
             removing = True
-            run('dpkg', '--purge' if purge else '--remove', pkg, timeout=180,
+            command = ('rpm', '-e', pkg) if rpm else ('dpkg', '--purge' if purge else '--remove', pkg)
+            run(*command, timeout=180,
                 env=dict(os.environ, OCSERV_CONF=str(conf) if before is not None else '',
                          HOOK_DETACHED='yes', OCP_AGENT_CLEANUP='yes'))
         if package_state() not in (('not-installed',) if purge else ('config-files', 'not-installed')):
@@ -550,13 +639,22 @@ def uninstall(info, purge):
             print('请核对服务和 Hook 状态，未恢复已解除的引用', file=sys.stderr)
         raise
     if purge:
+        # rpm -e 只卸载程序；与 DEB postrm purge 清理同一组 Agent 专属路径。
+        if rpm:
+            if pending_dir.exists():
+                pending_dir.rmdir()
+            for directory in (data, spool):
+                if directory.exists():
+                    shutil.rmtree(directory)
+            upgrade_result.unlink(missing_ok=True)
+            config.unlink(missing_ok=True)
         if cleanup(info, conf, custom):
             print('[完成] Agent 已清除，专属账户和组已移除。')
         else:
             print('[注意] Agent 已清除，服务账户或组未完全清理，请人工核对。')
         print('永久下线请在中心吊销 Token；重装将产生新世代。')
     else:
-        print('[完成] Agent 已卸载。恢复时请手动装回 DEB、配置 Hook 并启动服务。')
+        print('[完成] Agent 已卸载。恢复时请手动装回软件包、配置 Hook 并启动服务。')
 
 if __name__ == '__main__':
     try:
@@ -583,7 +681,7 @@ main() {
     local domain='' skip_caddy='' answer
     local role deb_version version='' server='' node='' mode='' secret='' pkg config state installed='' occtl
     local template pending initialize='' terminal_ready=''
-    local arch PRETTY_NAME
+    local arch PRETTY_NAME format rpm_identity rpm_version share expected
     local repo=https://github.com/GentleKingson/ocserv-pilot
     export -n secret
     if (( $# == 0 )); then
@@ -608,7 +706,8 @@ main() {
         [[ ${2:-} == agent && ( $# == 2 || ( $# == 3 && $3 == --purge ) ) ]] || die '用法：install.sh uninstall agent [--purge]'
         (( EUID == 0 )) || die '请使用 sudo 或 root 运行'
         [[ -d /run/systemd/system ]] || die '需要 systemd'
-        agent_tools | python3 -I -u - uninstall "${@:3}"
+        platform
+        agent_tools | python3 -I -u - "uninstall-$format" "${@:3}"
         return
     fi
     role=$1
@@ -671,24 +770,37 @@ main() {
     status 检查 '正在确认版本和运行环境' >&2
     pkg=ocservpilot-$role
     config=/etc/ocservpilot/$role.json
-    template=/usr/share/$pkg/$role.json
+    share=/usr/share/$pkg
+    template=$share/$role.json
     pending=/etc/ocservpilot/.$role-installing
-    state=$(dpkg-query -W -f='${db:Status-Status} ${Version}' "$pkg" 2>/dev/null) || {
-        [[ $? == 1 ]] || die '读取 DEB 状态失败'
-        state=''
-    }
-    if [[ $role == server && -z $version && $state == installed\ * ]]; then
-        version=${state#installed }
-        version=${version/\~rc./-rc.}
+    platform
+    if [[ $format == rpm ]]; then
+        rpm_identity="$pkg 0 $arch GentleKingson/ocserv-pilot"
+        state=$(rpm_state "$pkg")
+        if [[ -n $state ]]; then
+            [[ $state == "$rpm_identity "* ]] && rpm_configured "${state##* }" || die 'RPM 身份或配置状态不匹配，请手动修复'
+            if [[ $role == server && -z $version ]]; then
+                version=${state##* }
+                version=${version%-1}
+                version=${version/-0.rc./-rc.}
+            fi
+        fi
+    else
+        state=$(dpkg-query -W -f='${db:Status-Status} ${Version}' "$pkg" 2>/dev/null) || {
+            [[ $? == 1 ]] || die '读取 DEB 状态失败'
+            state=''
+        }
+        if [[ $role == server && -z $version && $state == installed\ * ]]; then
+            version=${state#installed }
+            version=${version/\~rc./-rc.}
+        fi
     fi
     resolve_version
-    arch=$(dpkg --print-architecture)
-    if [[ -r /etc/os-release ]]; then
-        . /etc/os-release
-    fi
     printf '  v%s  ·  %s  ·  %s  ·  systemd\n' "$version" "${PRETTY_NAME:-Linux}" "$arch" >&2
     if [[ -n $state ]]; then
-        [[ $state == "installed $deb_version" ]] || die "已有 $pkg ($state)，请按部署手册手动升级或修复"
+        expected="installed $deb_version"
+        if [[ $format == rpm ]]; then expected="$rpm_identity $rpm_version"; fi
+        [[ $state == "$expected" ]] || die "已有 $pkg ($state)，请按部署手册手动升级或修复"
         installed=yes
     elif [[ -e $config || -L $config || -e /var/lib/ocservpilot/$role ]]; then
         die '检测到已有配置或数据，请按部署手册手动安装'
@@ -725,8 +837,8 @@ main() {
         initialize=yes
     fi
     if [[ -z $installed ]]; then
-        install_deb
-        status 完成 "APT 已完成 $pkg 安装" >&2
+        install_package
+        status 完成 "已完成 $pkg 安装" >&2
     else
         status 恢复 "继续完成 $pkg 安装" >&2
     fi

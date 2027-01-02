@@ -2,7 +2,9 @@
 
 # 升级服务
 
-升级必须先完成中心（Server），再逐台升级节点（Agent），否则旧中心可能拒绝新 Agent 上报的字段。安装脚本与系统的 `apt upgrade` 不会自动升级 GitHub 发布包；双端在服务运行期间均拒绝直接覆盖安装。
+升级必须先完成中心（Server），再逐台升级节点（Agent），否则旧中心可能拒绝新 Agent 上报的字段。安装脚本、APT 和 DNF 不会自动升级 GitHub 发布包；双端在服务运行期间均拒绝直接覆盖安装。中心只指定目标版本，节点按本机安装格式和架构选包，目标发布须包含相应附件。
+
+EL 手动升级时，按下文停服并备份后，用 `sudo dnf install ./实际文件名.rpm` 代替对应的 `apt install`，其余启动及诊断步骤相同。两端远程升级均在停服前用 `rpm -U --test` 检查本地事务，依赖不满足时请手动处理。EL 排错时将下文的 `dpkg --audit` 换成 [RPM 配置检查](troubleshooting.md#rpm-配置检查)。
 
 升级前先记录各节点的数据库 ID、小时流量和待传同步情况。
 
@@ -10,11 +12,11 @@
 
 ### 从控制台升级 Server
 
-主分支的 Server DEB 提供「检查更新」。旧版没有这个入口时，先[手动升级中心](#手动升级中心)至包含该功能的发布版。自动升级要求使用包内的 systemd 单元、默认配置文件和默认数据库 `/var/lib/ocservpilot/server/server.db`，中心主机需能访问 GitHub API 与发布文件。
+主分支的 Server 安装包提供「检查更新」。旧版没有这个入口时，先[手动升级中心](#手动升级中心)至包含该功能的发布版。自动升级要求使用包内的 systemd 单元、默认配置文件和默认数据库 `/var/lib/ocservpilot/server/server.db`，中心主机需能访问 GitHub API 与发布文件。
 
 登录后首次打开控制台时，中心自动检查正式版。页面保持可见时，每 15 分钟读取一次中心的检查结果。所有页面共享 6 小时缓存；查询失败时保留上次提醒，30 分钟后可重试。无人打开控制台时不会定时访问 GitHub。自动检查只提醒，不会下载安装包或重启服务。
 
-1. 展开侧栏，在底部版本号旁点「新版 v…」或「检查更新」立即查询。侧栏收起时和手机上，菜单按钮的蓝点表示有新版。默认检查正式版；勾选「包含候选版（RC）」后，按 DEB 版本顺序选择正式版和 RC 中的更高版本。
+1. 展开侧栏，在底部版本号旁点「新版 v…」或「检查更新」立即查询。侧栏收起时和手机上，菜单按钮的蓝点表示有新版。默认检查正式版；勾选「包含候选版（RC）」后，按发布版本顺序选择正式版和 RC 中的更高版本。
 2. 核对版本和更新说明后点击「确认升级至…」。中心只接受本仓库不可变发布，独立服务再次校验版本、`SHA256SUMS`、包名和架构。下载或校验失败时中心继续运行。
 3. 校验通过后中心短暂停服，节点继续采集。服务将配置与整个数据库目录备份到仅 `root` 可访问的 `/var/backups/ocservpilot-server.*/server.tar`，再安装、启动并执行 `doctor server`。备份含敏感数据，卸载后仍保留，请在确认稳定后自行清理。
 4. 保持弹窗打开，控制台会等待中心恢复，收到成功回执且运行版本匹配后自动刷新。关闭弹窗不会取消任务，重新点击「检查更新」可查看进度。确认侧栏版本、历史流量及节点补传正常后再升级 Agent。
@@ -51,7 +53,7 @@ sudo ocpilot doctor server
 
 ## 从控制台升级 Agent
 
-升级目标固定为中心当前版本，按 Debian 版本顺序（`0.1.1 < 0.1.2~rc.1 < 0.1.2 < 0.1.3~rc.1`）单向递增，可在正式版与候选版（RC）之间向上升级。安装期间 Agent 暂停采集，`ocserv` 与在线 VPN 连接照常运行。
+升级目标固定为中心当前版本，按发布版本顺序（`0.1.2 < 0.1.3-rc.2 < 0.1.3-rc.3 < 0.1.3`）单向递增，可在正式版与候选版（RC）之间向上升级。安装期间 Agent 暂停采集，`ocserv` 与在线 VPN 连接照常运行。
 
 启用控制台升级需同时满足三项条件，否则节点隐藏升级按钮或显示「需手动升级」，需改走[手动升级](#手动升级-agent)：
 
@@ -70,9 +72,9 @@ sudo ocpilot doctor server
 
 ### 校验与本地备份
 
-升级程序只接受 `GentleKingson/ocserv-pilot` 的 GitHub [不可变发布](https://docs.github.com/en/code-security/supply-chain-security/understanding-your-software-supply-chain/immutable-releases)，核对预发布标记（RC 必须标为预发布，正式版不得标为预发布）、`SHA256SUMS` 摘要及 DEB 包名、版本和架构，不使用独立 GPG 签名。查询失败、限流或校验未通过时，原 Agent 保持运行。
+升级程序只接受 `GentleKingson/ocserv-pilot` 的 GitHub [不可变发布](https://docs.github.com/en/code-security/supply-chain-security/understanding-your-software-supply-chain/immutable-releases)，核对预发布标记（RC 必须标为预发布，正式版不得标为预发布）、`SHA256SUMS` 摘要及包名、版本和架构，RPM 还核对 Epoch 与 Vendor，不使用独立 GPG 签名。查询失败、限流或校验未通过时，原 Agent 保持运行。
 
-校验通过后，临时单元 `ocservpilot-agent-upgrade` 停止 Agent，将配置、数据库目录和断线队列打包至 `/var/backups/ocservpilot-agent.*/agent.tar`（仅 `root` 可读），再用 `dpkg` 安装并启动新版。备份含节点 Token，卸载或清除软件包后仍会保留，确认稳定后请自行清理。
+校验通过后，临时单元 `ocservpilot-agent-upgrade` 停止 Agent，将配置、数据库目录和断线队列打包至 `/var/backups/ocservpilot-agent.*/agent.tar`（仅 `root` 可读），再用 `dpkg` 或 `rpm` 安装并启动新版。备份含节点 Token，卸载或清除软件包后仍会保留，确认稳定后请自行清理。
 
 ### 排查「状态未知」
 

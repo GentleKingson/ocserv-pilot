@@ -9,10 +9,16 @@
 
 ## 安装与初始化管理员
 
-在中心主机安装 DEB（将 `0.1.2` 换成实际版本）：
+在中心主机按系统选择一条安装命令，替换为已校验的实际文件名。Debian/Ubuntu：
 
 ```sh
 sudo apt install ./ocservpilot-server_0.1.2_$(dpkg --print-architecture).deb
+```
+
+Rocky Linux/AlmaLinux：
+
+```sh
+sudo dnf install ./ocservpilot-server-0.1.3-0.rc.2.$(uname -m).rpm
 ```
 
 安装包创建服务账户 `ocservpilot-server`、数据目录 `/var/lib/ocservpilot/server/`（`0700`）和配置文件 `/etc/ocservpilot/server.json`（`root:ocservpilot-server 0640`），不会自动启动服务。

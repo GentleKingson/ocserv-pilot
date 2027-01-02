@@ -14,10 +14,21 @@ Agent 须与 `ocserv` 位于同一网络命名空间，`ocserv` 已启用 `use-o
 sudo occtl --json show users
 ```
 
-确认输出合法 JSON 数组（无人在线时为 `[]`）后，在节点主机安装 DEB 并编辑配置（将 `0.1.2` 换成实际版本）：
+确认输出合法 JSON 数组（无人在线时为 `[]`）后，在节点主机按系统选择一条安装命令，替换为已校验的实际文件名。Debian/Ubuntu：
 
 ```sh
 sudo apt install ./ocservpilot-agent_0.1.2_$(dpkg --print-architecture).deb
+```
+
+Rocky Linux/AlmaLinux：
+
+```sh
+sudo dnf install ./ocservpilot-agent-0.1.3-0.rc.2.$(uname -m).rpm
+```
+
+安装后服务尚未启动。在节点主机编辑配置：
+
+```sh
 sudoedit /etc/ocservpilot/agent.json
 ```
 
@@ -51,7 +62,7 @@ sudo -l -U ocservpilot
 
 ## 配置断线 Hook
 
-手动安装 DEB 不会修改现有 `ocserv` 配置。先检查主配置及附加配置是否已有 `disconnect-script`，在节点主机按实际情况二选一配置。
+手动安装不会修改现有 `ocserv` 配置。先检查主配置及附加配置是否已有 `disconnect-script`，在节点主机按实际情况二选一配置。
 
 ### 新增断线脚本
 

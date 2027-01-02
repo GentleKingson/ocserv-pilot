@@ -25,4 +25,6 @@ else
     systemctl stop "$pkg-upgrade.socket" "$pkg-upgrade@*.service"
     rm -f /run/ocservpilot-server-upgrade.result
 fi
-update-alternatives --remove ocpilot "/usr/bin/ocpilot-${pkg#ocservpilot-}"
+alternatives=update-alternatives
+if [ "${rpm_install:-}" = yes ]; then alternatives=/usr/sbin/alternatives; fi
+"$alternatives" --remove ocpilot "/usr/bin/ocpilot-${pkg#ocservpilot-}"

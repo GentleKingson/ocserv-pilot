@@ -1,17 +1,55 @@
 #!/bin/bash
-# Disposable container only. Never run against an installed node.
+# Disposable guest only. Never run against an installed node.
 set -euo pipefail
-[[ $PWD == /root && -f package.deb && -f versions ]]
+[[ $PWD == /root && -f versions && ( -f package.deb || -f package.rpm ) ]]
 exec 3>&2 >/dev/null 2>&1
 trap 'echo "setup.sh:$LINENO failed" >&3' ERR
 # shellcheck source=/dev/null
 source /etc/os-release
-[[ $VERSION_CODENAME == "$1" && $(dpkg --print-architecture) == "$2" ]]
 case "$2:$(uname -m)" in amd64:x86_64|arm64:aarch64) ;; *) exit 1 ;; esac
-export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l
-if dpkg-query -W ocserv; then exit 1; fi
-apt-get install -y --no-remove --no-install-recommends ./package.deb curl sudo openconnect nginx openssl ca-certificates iproute2 python3
-[[ $(dpkg-query -W -f='${Version}' ocserv) == "$3" ]]
+[[ $4 == container || $4 == vm ]]
+if [[ $4 == vm && ${5:-} == resume ]]; then
+    [[ -f package.rpm && $ID${VERSION_ID%%.*} == "$1" ]]
+elif [[ -f package.rpm ]]; then
+    [[ $ID${VERSION_ID%%.*} == "$1" ]]
+    if rpm -q ocserv; then exit 1; fi
+    [[ $(rpm -qp package.rpm) == "ocserv-$3.$(uname -m)" ]]
+    dnf -y install epel-release
+    dnf -y --enablerepo=crb --setopt=install_weak_deps=False install ./package.rpm \
+        sudo openconnect nginx openssl ca-certificates iproute python3 util-linux /usr/sbin/alternatives \
+        shadow-utils policycoreutils procps-ng diffutils findutils gawk tar caddy /usr/bin/curl
+    [[ $(rpm -q ocserv) == "ocserv-$3.$(uname -m)" ]]
+    if [[ $4 == vm ]]; then echo '127.0.0.1 github.com' >>/etc/hosts; fi
+else
+    [[ $VERSION_CODENAME == "$1" && $(dpkg --print-architecture) == "$2" ]]
+    export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l
+    if dpkg-query -W ocserv; then exit 1; fi
+    apt-get install -y --no-remove --no-install-recommends ./package.deb curl sudo openconnect nginx openssl ca-certificates iproute2 python3
+    [[ $(dpkg-query -W -f='${Version}' ocserv) == "$3" ]]
+fi
+if [[ $4 == vm ]]; then
+    [[ -f package.rpm && $(getenforce) == Enforcing ]]
+    setsebool httpd_can_network_connect on
+    if systemctl is-active --quiet firewalld; then
+        firewall-cmd --add-port=443/tcp
+        firewall-cmd --zone=trusted --add-source=10.77.0.0/24
+    fi
+fi
+mkdir -m700 /run/native
+ip netns add client
+ip link add wan type veth peer name peer netns client
+if systemctl is-active --quiet NetworkManager; then nmcli device set wan managed no; fi
+# ocserv exempts local subnets from ban scoring. Route only the two endpoints.
+ip address add 192.0.2.1/32 dev wan
+ip link set wan up
+ip route add 192.0.2.2/32 dev wan
+ip address add 198.51.100.1/32 dev lo
+ip -n client link set lo up
+ip -n client link set peer up
+ip -n client address add 192.0.2.2/32 dev peer
+ip -n client route add 192.0.2.1/32 dev peer
+if ip -n client route get 198.51.100.1; then exit 1; fi
+if [[ $4 == vm && ${5:-} == resume ]]; then exit 0; fi
 umask 077
 openssl req -new -x509 -nodes -newkey rsa:2048 -days 2 -subj /CN=Pilot-CA -keyout ca.key -out ca.crt \
     -addext 'basicConstraints=critical,CA:TRUE' -addext 'keyUsage=critical,keyCertSign,cRLSign'
@@ -19,15 +57,20 @@ openssl req -new -nodes -newkey rsa:2048 -subj /CN=localhost -keyout tls.key -ou
 echo 'subjectAltName=DNS:localhost,IP:192.0.2.1' >ext
 openssl x509 -req -in tls.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 1 -extfile ext -out tls.crt
 openssl verify -x509_strict -purpose sslserver -verify_hostname localhost -CAfile ca.crt tls.crt
-install -m644 ca.crt /usr/local/share/ca-certificates/pilot.crt
-update-ca-certificates
+if [[ -f package.rpm ]]; then
+    install -m644 ca.crt /etc/pki/ca-trust/source/anchors/pilot.crt
+    update-ca-trust extract
+else
+    install -m644 ca.crt /usr/local/share/ca-certificates/pilot.crt
+    update-ca-certificates
+fi
 install -m600 tls.key /etc/ocserv/
 install -m644 tls.crt ca.crt /etc/ocserv/
 cat >/etc/nginx/conf.d/pilot.conf <<'EOF'
 server {
     listen 8443 ssl;
-    ssl_certificate /root/tls.crt;
-    ssl_certificate_key /root/tls.key;
+    ssl_certificate /etc/nginx/tls.crt;
+    ssl_certificate_key /etc/nginx/tls.key;
     client_max_body_size 5m;
     access_log off;
     location / { proxy_pass http://127.0.0.1:8080; }
@@ -42,22 +85,30 @@ dir=/var/www/pilot$release/download/v$current
 install -d -m755 "$dir"
 install -m644 install.sh /var/www/pilot/install.sh
 install -m644 candidate.sha256 "$dir/SHA256SUMS"
-install -m644 ocservpilot-{server,agent}_"$current"_"$2".deb "$dir/"
+if [[ -f package.rpm ]]; then
+    evr=${current/-rc./-0.rc.}
+    if [[ $evr == "$current" ]]; then evr+=-1; fi
+    install -m644 ocservpilot-{server,agent}-"$evr.$(uname -m).rpm" "$dir/"
+else
+    install -m644 ocservpilot-{server,agent}_"$current"_"$2".deb "$dir/"
+fi
 openssl req -new -nodes -newkey rsa:2048 -subj /CN=github.com -keyout github.key -out github.csr
 echo 'subjectAltName=DNS:github.com' >ext
 openssl x509 -req -in github.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 1 -extfile ext -out github.crt
+install -m600 {tls,github}.{key,crt} /etc/nginx/
 cat >/etc/nginx/conf.d/releases.conf <<EOF
 server {
     listen 127.0.0.1:443 ssl;
     server_name github.com;
-    ssl_certificate /root/github.crt;
-    ssl_certificate_key /root/github.key;
+    ssl_certificate /etc/nginx/github.crt;
+    ssl_certificate_key /etc/nginx/github.key;
     root /var/www/pilot;
     access_log off;
     location = $release/latest { return 302 $release/tag/v$latest; }
     location = $release/tag/v$latest { return 200 'v$latest'; }
 }
 EOF
+if [[ $4 == vm ]]; then restorecon -R /etc/nginx /var/www/pilot; fi
 systemctl restart nginx
 [[ $(curl -fsS --max-time 10 -w '%{remote_ip}' -o downloaded.sha256 \
     "https://github.com$release/download/v$current/SHA256SUMS") == 127.0.0.1 ]]
@@ -82,23 +133,12 @@ max-ban-score = 80
 ban-points-connection = 1
 EOF
 grep -qx 'use-occtl = true' "$conf"
-mkdir -m700 /run/native
 cat >/etc/ocserv/capture <<'EOF'
 #!/bin/bash
 umask 077
 printf '%s\n' "$REASON" "$ID" "$USERNAME" "$DEVICE" "$IP_REAL" "$IP_REMOTE" "$IPV6_REMOTE" "$STATS_BYTES_IN" "$STATS_BYTES_OUT" "${STATS_DURATION-missing}" >"/run/native/$ID"
 exec /etc/ocservpilot/disconnect-hook
 EOF
-chmod 700 /etc/ocserv/capture tunnel.sh
-ip netns add client
-ip link add wan type veth peer name peer netns client
-# ocserv exempts local subnets from ban scoring. Route only the two endpoints.
-ip address add 192.0.2.1/32 dev wan
-ip link set wan up
-ip route add 192.0.2.2/32 dev wan
-ip address add 198.51.100.1/32 dev lo
-ip -n client link set lo up
-ip -n client link set peer up
-ip -n client address add 192.0.2.2/32 dev peer
-ip -n client route add 192.0.2.1/32 dev peer
-if ip -n client route get 198.51.100.1; then exit 1; fi
+chmod 700 /etc/ocserv/capture
+install -Dm755 tunnel.sh /usr/local/bin/pilot-tunnel
+if [[ $4 == vm ]]; then restorecon /usr/local/bin/pilot-tunnel; fi

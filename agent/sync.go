@@ -21,7 +21,7 @@ import (
 	"github.com/GentleKingson/ocserv-pilot/protocol"
 )
 
-var releaseVersion string // 由 Agent DEB 构建注入，不从 Git 标签推断升级能力。
+var releaseVersion string // 由 Agent 打包时注入，不从 Git 标签推断升级能力。
 
 type Config struct {
 	Server string `json:"server"`
