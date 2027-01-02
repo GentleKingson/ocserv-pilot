@@ -110,7 +110,8 @@ func doctor(ctx context.Context, role string) (err error) {
 		for _, opt := range []struct {
 			name  string
 			check func(bool) error
-		}{{"install", agent.CheckInstallPolicy}, {"configure", agent.CheckConfigurePolicy}} {
+		}{{"install", agent.CheckInstallPolicy}, {"configure", agent.CheckConfigurePolicy},
+			{"tuner", func(enabled bool) error { return agent.CheckTunerPolicy(ctx, enabled) }}} {
 			policy := "/etc/sudoers.d/ocservpilot-" + opt.name
 			permit := "/etc/ocservpilot/ocserv-" + opt.name + ".json"
 			file, err := os.Lstat(policy)

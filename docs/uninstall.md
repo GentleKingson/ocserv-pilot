@@ -4,6 +4,8 @@
 
 节点主机可通过一键脚本（或在交互菜单选择 `3) 卸载 Agent`）卸载和清除 Agent。脚本需要 `python3`，无需提供节点 Token 或安装包，不重启宿主机 `ocserv`，也不影响同机运行的 Server 及中心保存的历史记录。
 
+若授予过 [Tuner 权限](install.md#诊断与预览性能调优)，卸载 Agent 即移除该许可与对应 sudoers 规则。即使选择 `--purge`，也保留独立安装的 Tuner、事务数据、恢复单元和 ocserv 启动保护。
+
 卸载中心（Server）或不使用脚本时，按[使用 RPM 卸载](#使用-rpm-卸载)或[使用 APT 卸载](#使用-apt-卸载)操作。
 
 ## 卸载 Agent（保留数据）

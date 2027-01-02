@@ -396,9 +396,22 @@ th.node-actions { border-top-right-radius: 10px }
 #register :is(input,select) { height: 42px }
 #register .enrollment { margin-top: 16px }
 #register:has([value=rename]) .enrollment,.enrollment small { display: none }
-.enrollment:has([value=yes]:checked) .manual,.enrollment:has([value=install]:checked) .permit,
+.enrollment:has([name=bootstrap] [value=yes]:checked) .manual,.enrollment:has([value=install]:checked) .permit,
 .enrollment:has([value=configure]:checked) .configure-permit { display: block; margin-top: 8px }
 #register [role=alert] { margin-top: 12px }
+#register .tuner-scope { margin-top: 16px }
+#register .first-full input { height: 18px }
+.tuner-actions { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px }
+.tuner-actions form:only-child { grid-column: 1 / -1 }
+.tuner-status { margin-top: 6px; color: var(--muted); font-size: 13px }
+.tuner-plan { overflow-wrap: anywhere; font-variant-numeric: tabular-nums }
+.tuner-budget,.tuner-item div { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px }
+.tuner-budget { margin: 12px 0; padding: 10px 12px; background: var(--rail); border-radius: var(--radius) }
+.tuner-plan h3 { margin: 16px 0 6px; font-size: 14px; color: var(--ink) }
+.tuner-item { border-top: var(--line); padding: 8px 0; line-height: 1.5 }
+.tuner-item code { color: var(--ink); white-space: normal }
+.tuner-item b { font-size: 13px; font-weight: 600 }
+.tuner-item small { display: block; margin-top: 2px; color: var(--muted) }
 .first-open,.first-action button { width: 100%; margin-top: 10px; min-height: 42px }
 .first-diff span { display: grid; grid-template-columns: max-content minmax(0,1fr); gap: 8px }
 .first-dialog { width: min(544px,94%); white-space: normal; text-align: left; font-size: 14px }

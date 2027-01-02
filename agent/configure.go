@@ -143,9 +143,9 @@ func (r configureRequest) timely() bool {
 	return err == nil && r.Deadline > now && r.Deadline-now <= int64(time.Minute)
 }
 
-func ConfigureOcserv(ctx context.Context) error {
+func readPrivilegedRequest(name string, request any) error {
 	if os.Geteuid() != 0 {
-		return errors.New("首启入口要求 root")
+		return errors.New(name + "入口要求 root")
 	}
 	input := make(chan []byte, 1)
 	go func() {
@@ -155,19 +155,29 @@ func ConfigureOcserv(ctx context.Context) error {
 		}
 		input <- data
 	}()
-	var r configureRequest
 	select {
 	case data := <-input:
 		// 此入口只由同一二进制调用，要求唯一的规范编码，拒绝重复字段和未知参数。
-		if json.Unmarshal(data, &r) != nil || !validConfigureID(r.ID) || !validConfigureID(r.EpochID) || !r.Action.Valid() || !r.timely() {
-			return errors.New("首启请求无效或已过期")
+		if json.Unmarshal(data, request) != nil {
+			return errors.New(name + "请求无效或已过期")
 		}
-		canonical, err := json.Marshal(r)
+		canonical, err := json.Marshal(request)
 		if err != nil || !bytes.Equal(data, canonical) {
-			return errors.New("首启请求格式错误")
+			return errors.New(name + "请求格式错误")
 		}
 	case <-time.After(time.Second):
-		return errors.New("首启请求超时")
+		return errors.New(name + "请求超时")
+	}
+	return nil
+}
+
+func ConfigureOcserv(ctx context.Context) error {
+	var r configureRequest
+	if err := readPrivilegedRequest("首启", &r); err != nil {
+		return err
+	}
+	if !validConfigureID(r.ID) || !validConfigureID(r.EpochID) || !r.Action.Valid() || !r.timely() {
+		return errors.New("首启请求无效或已过期")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 35*time.Second)
 	defer cancel()
@@ -310,6 +320,10 @@ func standardUnit(ctx context.Context, active, enabled string) bool {
 		return false
 	}
 	for _, drop := range strings.Fields(fields["DropInPaths"]) {
+		// 首次启动后可能已另行安装 Tuner。只在设置自启时接受已核实的官方保护。
+		if active == "active" && drop == tunerGuard && checkTuner(ctx) == nil && checkTunerRecovery(ctx) == nil {
+			continue
+		}
 		if filepath.Dir(drop) != "/usr/lib/systemd/system/service.d" {
 			return false
 		}

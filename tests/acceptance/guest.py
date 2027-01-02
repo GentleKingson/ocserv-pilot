@@ -410,6 +410,9 @@ def bootstrap():
     run("bash", "install.sh", "uninstall", "agent", timeout=180)
     assert record.read_bytes() == receipt and not policy.exists()
     assert not Path("/etc/sudoers.d/ocservpilot-configure").exists()
+    assert not Path("/etc/sudoers.d/ocservpilot-tuner").exists() and not CONFIG.with_name("ocserv-tuner.json").exists()
+    assert state("ocserv-tuner-recovery", "UnitFileState") == "enabled"
+    assert "--startup-check ocserv.service" in state("ocserv", "ExecStartPre")
     run(*PURGE_AGENT, data="PURGE\n", timeout=180)
     assert not record.exists() and not policy.exists() and not CONFIG.exists() and CONF.exists()
     assert not CONFIG.with_name("ocserv-configure.json").exists()
@@ -420,6 +423,9 @@ def bootstrap_vpn(session, epoch):
         previous = {key for key, in sql("bootstrap", "SELECT id FROM commands")}
         page = request("/operations", dict(csrf=session, id=1, epoch=epoch, action=action, **fields))
         task, = set(re.findall(r'data-id="([0-9a-f-]{36})"', page)) - previous
+        if action == "preview_tuner":
+            # 只有另一次心跳带回 RunningID，页面才显示执行中。
+            wait(lambda: "· 执行中" in request("/nodes"))
         query = "SELECT result FROM commands WHERE id=? AND node_id=1 AND epoch_id=? AND result IS NOT NULL"
         result = wait(lambda: sql("bootstrap", query, task, epoch))
         assert result == [[expected]], (action, result)
@@ -444,10 +450,8 @@ def bootstrap_vpn(session, epoch):
     post("preview_ocserv", "certificate_invalid", **dict(fields, domain="mismatch.invalid"))
     post("preview_ocserv", "port_unavailable", **fields)
     assert CONF.read_bytes() == factory and state("ocserv", "ActiveState") == "inactive"
-    # 只撤下分发包的 443 监听，继续通过 8443 访问临时中心。
-    releases = Path("/etc/nginx/conf.d/releases.conf")
-    saved = releases.rename(releases.with_suffix(".off"))
-    service("restart", "nginx")
+    # 443 保留给隔离发布源，VPN 使用独立端口。
+    fields["port"] = 4443
     preview = post("preview_ocserv", **fields)
     wait(lambda: re.search(rf'id="start-1"[^>]*data-ref="{preview}"', request("/nodes")))
     assert CONF.read_bytes() == factory
@@ -466,7 +470,7 @@ def bootstrap_vpn(session, epoch):
     assert backup.read_bytes() == factory and backup.stat().st_mode & 0o777 == 0o600
     assert state("ocserv", "ActiveState") == "active" and state("ocserv", "UnitFileState") == "disabled"
     assert 'id="enable-1"' not in request("/nodes")
-    row = connect()
+    row = connect(4443)
     sid = transfer_both(row)
     wait(lambda: re.search(rf'id="enable-1"[^>]*data-ref="{start}"', request("/nodes")))
     assert state("ocserv", "UnitFileState") == "disabled"
@@ -489,13 +493,60 @@ def bootstrap_vpn(session, epoch):
     assert sql("agent", hours + " ORDER BY 1,2") == sql(
         "bootstrap", hours + " WHERE node_id=1 AND epoch_id=? ORDER BY 1,2", epoch)
 
+    stage("tuner-install")
+    version = "v0.2.2"
+    binary = Path("/usr/local/sbin/ocserv-tuner")
+    signature = Path("/var/www/pilot/GentleKingson/ocserv-tuner/releases/download") / version / "SHA256SUMS.sig"
+    original_sig = signature.read_bytes()
+    assert not binary.exists() and 'value="install_tuner"' not in request("/nodes")
+    run("bash", "install.sh", "authorize-tuner", "--allow-tuner-install", "--allow-tuner")
+    wait(lambda: 'value="install_tuner"' in request("/nodes"))
+    signature.write_bytes(bytes(64))
+    post("install_tuner", "signature_invalid", version=version, confirmed="yes")
+    assert not binary.exists()
+    signature.write_bytes(original_sig)
+    post("install_tuner", version=version, confirmed="yes")
+    assert run(binary, "version").startswith(f"ocserv-tuner {version} linux/")
+    run(AGENT_BIN, "doctor", "agent", timeout=25)
+    stage("tuner-preview")
+    guard = Path("/etc/systemd/system/ocserv.service.d/80-ocserv-tuner-guard.conf")
+    saved = guard.rename(guard.with_suffix(".off"))
+    wait(lambda: "恢复保护文件不全" in request("/nodes"))
+    post("diagnose_tuner", version=version)
+    assert 'id="tune-1"' not in request("/nodes")
+    saved.replace(guard)
+    post("diagnose_tuner", version=version)
+    wait(lambda: 'id="tune-1"' in request("/nodes"))
+    inputs = dict(version=version, mode="balanced", download=500, upload=100, rtt=160, clients=20)
+    try:
+        request("/operations", dict(csrf=session, id=1, epoch=epoch, action="preview_tuner", module="transport", **inputs))
+    except urllib.error.HTTPError as exc:
+        assert exc.code == 400
+    else:
+        raise AssertionError("shared host accepted transport tuning")
+    paths = [CONF, *(Path("/proc/sys/net") / key for key in ("ipv4/tcp_rmem", "ipv4/tcp_wmem", "ipv4/tcp_congestion_control",
+                                                           "ipv4/tcp_mtu_probing", "core/rmem_max", "core/wmem_max"))]
+    before = {p: p.read_bytes() for p in paths if p.exists()}
+    pid = state("ocserv", "MainPID")
+    for module in ("ocserv", "transport"):
+        if module == "transport":
+            run("bash", "install.sh", "authorize-tuner", "--allow-tuner", "--dedicated-host")
+            wait(lambda: 'value="transport"' in request("/nodes"))
+        task = post("preview_tuner", module=module, **inputs)
+        wait(lambda: 'id="plan-1"' in request("/nodes"))
+        query = "SELECT tuner_report FROM commands WHERE id=?"
+        report = sql("bootstrap", query, task)
+        assert report == sql("agent", query, task)
+        data = json.loads(report[0][0])
+        assert data["Recovery"] and data["Items"] and 0 <= data["Peak"] <= data["Budget"]
+        assert all(item["Key"].startswith("net.") == (module == "transport") for item in data["Items"])
+        assert state("ocserv", "MainPID") == pid and all(p.read_bytes() == value for p, value in before.items())
+
     stage("bootstrap-cleanup")
     service("stop", "ocserv")
     service("disable", "ocserv")
     assert state("ocserv", "ActiveState") == "inactive" and state("ocserv", "UnitFileState") == "disabled"
     CONF.write_bytes(factory)
-    saved.replace(releases)
-    service("restart", "nginx")
     if original.strip() != "1":
         forward.write_text(original)
 
@@ -770,7 +821,7 @@ def occtl(*query):
     return json.loads(run("occtl", "--json", "show", *query))
 
 
-def connect():
+def connect(port=443):
     assert not occtl("users")
     started = int(time.time())
     if RPM:
@@ -792,7 +843,7 @@ def connect():
         "-c",
         f"{launch} --no-proxy --no-dtls --disable-ipv6 "
         f"--non-inter --passwd-on-stdin --cafile={ca} --no-system-trust "
-        "--interface=tun0 --script=/usr/local/bin/pilot-tunnel 192.0.2.1",
+        f"--interface=tun0 --script=/usr/local/bin/pilot-tunnel 192.0.2.1:{port}",
     )
     try:
         wait(lambda: "dev tun0" in run("ip", "-n", "client", "route", "show", "198.51.100.0/24"), interval=0.2)

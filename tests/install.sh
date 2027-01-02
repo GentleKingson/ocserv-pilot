@@ -351,9 +351,15 @@ for args in 'server' 'agent' 'agent --allow-ocserv-install' 'agent --ocserv-vers
     if (main $args --allow-ocserv-configure) 2>"$work/error"; then exit 1; fi
     grep -q -- '--allow-ocserv-configure' "$work/error"
 done
-for action in authorize-configure revoke-configure; do
+for action in authorize-configure revoke-configure revoke-tuner; do
     if (main "$action" extra) 2>"$work/error"; then exit 1; fi
     grep -q "用法：install.sh $action" "$work/error"
+done
+for args in 'server --allow-tuner' 'agent --allow-tuner-install --dedicated-host' 'agent --allow-tuner --update-token invalid' \
+            'authorize-tuner' 'authorize-tuner --dedicated-host' 'authorize-tuner --allow-tuner --allow-tuner' \
+            'authorize-tuner --allow-tuner --server https://pilot.example.org'; do
+    if (main $args) 2>"$work/error"; then exit 1; fi
+    grep -q 'tuner' "$work/error"
 done
 
 # 只替代外部服务和包管理器，使用真实配置文件、迁移和只读 SQLite 检查。
@@ -379,11 +385,11 @@ conn.execute('PRAGMA foreign_keys=ON')
 for migration in sorted(Path('agent/migrations').glob('*.sql')):
     conn.executescript(migration.read_text())
 
-# 两份授权独立，恢复不能改变意图。使用真实模板、许可、撤销脚本和服务账户的只读查询。
+# 各项授权独立，恢复不能改变意图。使用真实模板、许可、撤销脚本和服务账户的只读查询。
 etc, sudoers, templates = (root / name for name in ('pilot', 'sudoers', 'templates'))
 for directory in (etc, sudoers, templates):
     directory.mkdir()
-for action in ('install', 'configure'):
+for action in ('install', 'configure', 'tuner'):
     template = templates / ('sudoers-' + action)
     template.write_bytes(Path('deploy/sudoers/ocservpilot-' + action).read_bytes())
     template.chmod(0o644)
@@ -403,6 +409,8 @@ def grant_run(*args, **kwargs):
     if args[0] == 'runuser':
         assert args[1:4] == ('-u', 'ocservpilot', '--')
         return real_run(*args[4:], **kwargs)
+    if args == ('dpkg-query', '-W', '-f=${db:Status-Status}', 'ocservpilot-agent'):
+        return subprocess.CompletedProcess(args, 0, 'installed')
     if args[0] == 'dpkg-query':
         return subprocess.CompletedProcess(args, 0, 'install ok installed ocserv 1.6.1-3~deb12 amd64')
     assert args[:3] == ('systemctl', 'show', 'ocserv.service')
@@ -413,6 +421,23 @@ ready = dict(server=args[0], node_id=7, version=args[3], state='ready')
 with patch.dict(tools, etc=etc, templates=templates, sudoers=sudoers, config=etc / 'agent.json',
                 spool=spool, data=etc, run=grant_run), patch('grp.getgrnam') as group, patch.object(Path, 'glob', return_value=[]):
     group.return_value.gr_gid = os.getegid()
+    tuner = etc / 'ocserv-tuner.json'
+    entry = sudoers / 'ocservpilot-tuner'
+    new = (*args[:3], '', '', '--allow-tuner-install')
+    plan = dict(install=tools['install_intent'](*new))
+    try:
+        tools['permit_install'](plan, *new, '--allow-tuner')
+        raise AssertionError('expanded Tuner permissions during recovery')
+    except SystemExit as e:
+        assert '安装记录' in str(e) and not tuner.exists() and not entry.exists()
+    tools['permit_install'](plan, *new)
+    expected = dict(server=args[0], node_id=7, install=True, service=False, dedicated=False)
+    assert json.loads(tuner.read_bytes()) == expected and not receipt.exists() and not permit.exists()
+    assert all(type(v) is type(expected[k]) for k, v in json.loads(tuner.read_bytes()).items())
+    assert all((p.stat().st_uid, p.stat().st_gid) == (os.geteuid(), os.getegid()) for p in (tuner, entry))
+    assert tuner.stat().st_mode & 0o777 == 0o644 and entry.stat().st_mode & 0o777 == 0o440
+    assert entry.read_bytes() == b'ocservpilot ALL=(root) NOPASSWD: /usr/bin/ocpilot-agent privileged tuner-ocserv\n'
+    tools['revoke_tuner']()
     for flag, changed in [('', 'yes'), ('yes', '')]:
         plan = dict(install=tools['install_intent'](*args, flag))
         try:
@@ -433,6 +458,30 @@ with patch.dict(tools, etc=etc, templates=templates, sudoers=sudoers, config=etc
         assert policy.exists() == permit.exists() == bool(flag)
     assert permit.stat().st_mode & 0o777 == 0o644 and policy.stat().st_mode & 0o777 == 0o440
     assert policy.read_bytes() == (templates / 'sudoers-configure').read_bytes()
+    assert not tuner.exists() and not entry.exists()
+    combined = (*args, 'yes', '--allow-tuner', '--dedicated-host')
+    tools['permit_install'](dict(install=tools['install_intent'](*combined)), *combined)
+    assert json.loads(tuner.read_bytes()) == dict(expected, install=False, service=True, dedicated=True)
+    tools['revoke_tuner']()
+    # 补授以本机配置为准，每次设置整套权限，不沿用上次未指定的能力。
+    tools['config'].write_text(json.dumps(dict(server=args[0], node_id=7, token='A'*43)))
+    tools['config'].chmod(0o640)
+    template = templates / 'sudoers-tuner'
+    template.unlink()
+    try:
+        tools['authorize_tuner']('--allow-tuner')
+        raise AssertionError('authorized unsupported Agent')
+    except FileNotFoundError:
+        assert not tuner.exists() and not entry.exists()
+    template.write_bytes(Path('deploy/sudoers/ocservpilot-tuner').read_bytes())
+    template.chmod(0o644)
+    tools['authorize_tuner']('--allow-tuner', '--dedicated-host', '--allow-tuner-install')
+    assert json.loads(tuner.read_bytes()) == dict(expected, service=True, dedicated=True)
+    tools['authorize_tuner']('--allow-tuner')
+    assert json.loads(tuner.read_bytes()) == dict(expected, install=False, service=True)
+    assert entry.read_bytes() == template.read_bytes()
+    tools['revoke_tuner']()
+    assert not tuner.exists() and not entry.exists() and policy.exists() and permit.exists()
     exec(revoke, {})
     assert not policy.exists() and json.loads(permit.read_bytes()) == dict(ready, state='revoked')
     assert json.loads(receipt.read_bytes()) == ready and (sudoers / 'ocservpilot-install').exists()
@@ -512,7 +561,7 @@ def run(*args, **kwargs):
     else:
         raise AssertionError(args)
 
-tools.update(run=run, config=root / 'missing', data=root, spool=spool, package_state=lambda: state)
+tools.update(run=run, etc=etc, sudoers=sudoers, config=root / 'missing', data=root, spool=spool, package_state=lambda: state)
 assert tools['pending'](db) == '断线队列、小时流量、断线审计、命令结果'
 conn.executescript('UPDATE traffic_hourly SET acked_revision=revision; DELETE FROM session_audits; UPDATE commands SET confirmed=1;')
 event.unlink()
@@ -604,7 +653,10 @@ with patch('builtins.open', return_value=io.StringIO('PURGE\n')):
         assert '拒绝永久清除' in str(e)
 assert event.exists() and tools['config'].exists()
 event.unlink()
+tuner = root / 'ocserv-tuner.json'
+tuner.touch()
+entry.touch()
 with patch('builtins.open', return_value=io.StringIO('PURGE\n')):
     tools['uninstall'](info, True)
-assert db.exists() and not any(p.exists() for p in (tools['config'], tools['data'], spool, marker, result, permit))
+assert db.exists() and not any(p.exists() for p in (tools['config'], tools['data'], spool, marker, result, permit, tuner, entry))
 PY

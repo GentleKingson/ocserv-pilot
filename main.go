@@ -140,6 +140,9 @@ func run(ctx context.Context, args []string) error {
 		}
 		return agent.RevokeOcservInstall()
 	case "privileged":
+		if len(args) == 2 && args[1] == "tuner-ocserv" {
+			return agent.TunerOcserv(ctx)
+		}
 		if len(args) == 2 && args[1] == "configure-ocserv" {
 			return agent.ConfigureOcserv(ctx)
 		}

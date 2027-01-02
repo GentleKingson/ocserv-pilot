@@ -128,7 +128,7 @@ func (c *reporter) results(h *protocol.Heartbeat) error {
 		}
 	}
 	// 执行批次结束后仍为空的结果表示落盘失败，按未知回报，禁止重执行。
-	rows, err := c.db.Query(`SELECT id,coalesce(result,'unknown') FROM commands
+	rows, err := c.db.Query(`SELECT id,coalesce(result,'unknown'),tuner_report FROM commands
         WHERE node_id=? AND epoch_id=? AND confirmed=0 AND result IS NOT 'upgrading' AND result IS NOT 'installing' AND (result IS NOT NULL OR ?)
         ORDER BY rowid DESC LIMIT ?`, c.id.NodeID, c.id.EpochID, h.Ready, protocol.BatchSize)
 	if err != nil {
@@ -137,8 +137,14 @@ func (c *reporter) results(h *protocol.Heartbeat) error {
 	defer rows.Close()
 	for rows.Next() {
 		var r protocol.Result
-		if err = rows.Scan(&r.ID, &r.Code); err != nil {
+		var report []byte
+		if err = rows.Scan(&r.ID, &r.Code, &report); err != nil {
 			return err
+		}
+		if report != nil {
+			if err := json.Unmarshal(report, &r.Report); err != nil {
+				return err
+			}
 		}
 		h.Results = append(h.Results, r)
 	}
@@ -213,75 +219,102 @@ func (c *reporter) execute(ctx context.Context, start time.Time, cmd protocol.Co
 		return err
 	}
 	code := "rejected"
-	if cmd.TTL >= 1 && cmd.TTL <= 60 && (marker == nil && cmd.Configure == nil || c.canUpgrade) {
-		code = invoke(ctx, start.Add(time.Duration(cmd.TTL)*time.Second), cmd)
+	var report *protocol.TunerReport
+	if cmd.TTL >= 1 && cmd.TTL <= 60 && (marker == nil && cmd.Configure == nil && cmd.Tuner == nil || c.canUpgrade) {
+		code, report = invoke(ctx, start.Add(time.Duration(cmd.TTL)*time.Second), cmd)
 		if code == "upgrading" || code == "installing" {
 			return nil // 独立服务写入结果，重启后仍按原 UUID 回报。
 		}
 	}
-	_, err = c.db.Exec(`UPDATE commands SET result=? WHERE id=?`, code, cmd.ID)
+	var data *string
+	if report != nil {
+		raw, err := json.Marshal(report)
+		if err != nil {
+			return err
+		}
+		data = new(string(raw))
+	}
+	_, err = c.db.Exec(`UPDATE commands SET result=?,tuner_report=? WHERE id=?`, code, data, cmd.ID)
 	return err
 }
 
-func invoke(parent context.Context, deadline time.Time, task protocol.Command) string {
+func invoke(parent context.Context, deadline time.Time, task protocol.Command) (string, *protocol.TunerReport) {
 	now, err := ocserv.Monotonic()
 	if err != nil {
-		return "failed"
+		return "failed", nil
 	}
 	remaining := time.Until(deadline)
 	if remaining <= 0 {
-		return "expired"
+		return "expired", nil
 	}
 	verb := "execute"
 	until := now + int64(remaining)
 	var request any = ocserv.Execution{Action: task.Action, Deadline: until}
-	if task.Configure != nil {
+	if t := task.Tuner; t != nil {
+		if task.Configure != nil || task.Upgrade != "" || task.InstallOcserv != "" || task.Action != (ocserv.Action{}) || !t.Valid() {
+			return "rejected", nil
+		}
+		verb = "tuner-ocserv"
+		request = tunerRequest{Identity: task.Identity, ID: task.ID, Deadline: until, Action: *t}
+		deadline = time.Now().Add(125 * time.Second)
+	} else if task.Configure != nil {
 		if task.Upgrade != "" || task.InstallOcserv != "" || task.Action != (ocserv.Action{}) || !task.Configure.Valid() {
-			return "rejected"
+			return "rejected", nil
 		}
 		verb = "configure-ocserv"
 		request = configureRequest{Identity: task.Identity, ID: task.ID, Deadline: until, Action: *task.Configure}
 		deadline = time.Now().Add(40 * time.Second) // root 另按原始单调时限检查开始时间。
 	} else if task.InstallOcserv != "" {
 		if task.Upgrade != "" || task.Action != (ocserv.Action{}) || task.InstallOcserv != ocservRelease {
-			return "rejected"
+			return "rejected", nil
 		}
 		verb = "install-ocserv"
 		request = upgradeRequest{ID: task.ID, Version: task.InstallOcserv, Deadline: until}
 	} else if task.Upgrade != "" {
 		if task.Action != (ocserv.Action{}) || !protocol.NewerRelease(task.Upgrade, releaseVersion) {
-			return "rejected"
+			return "rejected", nil
 		}
 		verb = "upgrade"
 		request = upgradeRequest{ID: task.ID, Version: task.Upgrade, Deadline: until}
 	} else if !task.Action.Valid() {
-		return "rejected"
+		return "rejected", nil
 	}
 	data, err := json.Marshal(request)
 	if err != nil {
-		return "failed"
+		return "failed", nil
 	}
 	ctx, cancel := context.WithDeadline(parent, deadline)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "/usr/bin/sudo", "-n", "/usr/bin/ocpilot-agent", "privileged", verb)
 	cmd.Stdin = bytes.NewReader(data)
 	cmd.WaitDelay = time.Second
+	if task.Tuner != nil {
+		cmd.Stderr = os.Stderr
+	}
 	out, err := cmd.Output()
+	if t := task.Tuner; t != nil {
+		var r protocol.Result
+		if err != nil || json.Unmarshal(out, &r) != nil || r.ID != task.ID || !r.Valid() || !r.ValidTunerResult(*t) {
+			slog.Error("无法核实 Tuner 任务结果", "id", task.ID, "error", err)
+			return "unknown", nil
+		}
+		return r.Code, r.Report
+	}
 	if verb == "install-ocserv" {
 		if err != nil {
 			slog.Error("启动 ocserv 首装服务失败，等待核对回执", "error", err)
 		}
-		return "installing"
+		return "installing", nil
 	}
 	if verb == "upgrade" {
 		if err != nil && ctx.Err() == nil {
 			slog.Error("启动升级服务失败", "error", err)
-			return "failed"
+			return "failed", nil
 		}
-		return "upgrading"
+		return "upgrading", nil
 	}
 	if err != nil || !(protocol.Result{Code: string(out)}).Valid() {
-		return "unknown"
+		return "unknown", nil
 	}
-	return string(out)
+	return string(out), nil
 }

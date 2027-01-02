@@ -129,6 +129,10 @@ func (n *Nodes) heartbeat(ctx context.Context, auth string, h protocol.Heartbeat
 			return invalid
 		}
 	}
+	if s := h.Tuner; s != nil && (h.Ocserv != nil || h.Online == nil || h.Partial || !s.Service && (!s.Install || s.Dedicated) ||
+		s.RunningID != "" && (h.Ready || !validID(s.RunningID))) {
+		return invalid
+	}
 	if first := h.First; first != nil {
 		if first.State != "ready" && !validID(first.ID) || first.State != "preview" && (first.Config != nil || len(first.Exits) != 0) {
 			return invalid

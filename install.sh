@@ -193,11 +193,15 @@ configure_agent() (
         if [[ -z $allow_configure && ( -e /etc/ocservpilot/ocserv-configure.json || -e /etc/sudoers.d/ocservpilot-configure ) ]]; then
             die '已存在配置许可或授权，请核对原接入命令'
         fi
-        if [[ -n $ocserv_version ]]; then
-            # 先写许可，最后发布配置。中断时只有同一身份的未用许可可继续。
-            agent_tools | python3 -I - permit "$server" "$node" "$version" "$ocserv_version" "$allow_configure"
-        elif [[ -e /etc/ocservpilot/ocserv-install.json || -e /etc/sudoers.d/ocservpilot-install ]]; then
+        if [[ ${#tuner[@]} == 0 && ( -e /etc/ocservpilot/ocserv-tuner.json || -e /etc/sudoers.d/ocservpilot-tuner ) ]]; then
+            die '已存在 Tuner 许可或授权，请核对原接入命令'
+        fi
+        if [[ -z $ocserv_version && ( -e /etc/ocservpilot/ocserv-install.json || -e /etc/sudoers.d/ocservpilot-install ) ]]; then
             die '已存在首装许可或授权，请核对上次的 --ocserv-version，拒绝更改接入方式'
+        fi
+        if [[ -n $ocserv_version || ${#tuner[@]} != 0 ]]; then
+            # 先写许可，最后发布配置。中断时只有同一身份的未用许可可继续。
+            agent_tools | python3 -I - permit "$server" "$node" "$version" "$ocserv_version" "$allow_configure" "${tuner[@]}"
         fi
     fi
     mv -fT "$tmp" "$config"
@@ -428,7 +432,7 @@ def trusted_file(path, mode, gid=None):
         sys.exit(f'文件类型、属主或权限错误：{path}')
     return path.read_bytes()
 
-def publish_policy(action, request):
+def publish_policy(action, request, *, replace=False):
     template = templates / ('sudoers-' + action)
     policy = sudoers / ('ocservpilot-' + action)
     permit = etc / ('ocserv-' + action + '.json')
@@ -443,26 +447,38 @@ def publish_policy(action, request):
     existing = os.path.lexists(policy)
     if existing and trusted_file(policy, 0o440) != rule:
         sys.exit(f'已有不同的 sudoers 文件，请人工核对：{policy}')
+    if existing:
+        run('visudo', '-c')
     recorded = os.path.lexists(permit)
     if recorded:
-        if json.loads(trusted_file(permit, 0o644)) != request:
+        current = trusted_file(permit, 0o644)
+        if not replace and json.loads(current) != request:
             sys.exit(f'已有其他或已使用的 ocserv 许可，拒绝覆盖：{permit}')
-    else:
-        with tempfile.NamedTemporaryFile(dir=etc, mode='w') as f:
-            json.dump(request, f)
-            f.flush()
-            os.fchmod(f.fileno(), 0o644)
-            os.fsync(f.fileno())
-            os.link(f.name, permit)
+    if not recorded or replace:
+        with tempfile.NamedTemporaryFile(dir=etc, mode='w', delete=False) as f:
+            try:
+                json.dump(request, f)
+                f.flush()
+                os.fchown(f.fileno(), -1, os.getegid())
+                os.fchmod(f.fileno(), 0o644)
+                os.fsync(f.fileno())
+                if recorded:
+                    os.replace(f.name, permit)
+                else:
+                    os.link(f.name, permit)
+            finally:
+                Path(f.name).unlink(missing_ok=True)
+    if existing:
+        return
     published = False
     try:
-        if not existing:
-            with tempfile.NamedTemporaryFile(dir=policy.parent, prefix='.ocservpilot-') as f:
-                f.write(rule)
-                f.flush()
-                os.fchmod(f.fileno(), 0o440)
-                os.link(f.name, policy)
-                published = True
+        with tempfile.NamedTemporaryFile(dir=policy.parent, prefix='.ocservpilot-') as f:
+            f.write(rule)
+            f.flush()
+            os.fchown(f.fileno(), -1, os.getegid())
+            os.fchmod(f.fileno(), 0o440)
+            os.link(f.name, policy)
+            published = True
         run('visudo', '-c')
     except (OSError, subprocess.SubprocessError):
         if published:
@@ -471,17 +487,42 @@ def publish_policy(action, request):
             permit.unlink()
         raise
 
-def install_intent(server, node, agent_version, version, configure=''):
-    return dict(server=server, node_id=int(node), agent_version=agent_version, version=version, configure=configure == 'yes')
+def tuner_permissions(flags):
+    return dict(install='--allow-tuner-install' in flags, service='--allow-tuner' in flags, dedicated='--dedicated-host' in flags)
 
-def permit_install(info, server, node, agent_version, version, configure=''):
-    intent = install_intent(server, node, agent_version, version, configure)
+def install_intent(server, node, agent_version, version, configure='', *tuner):
+    intent = dict(server=server, node_id=int(node), agent_version=agent_version, version=version, configure=configure == 'yes')
+    if tuner:
+        intent['tuner'] = tuner_permissions(tuner)
+    return intent
+
+def permit_install(info, server, node, agent_version, version, configure='', *tuner):
+    intent = install_intent(server, node, agent_version, version, configure, *tuner)
     if info.get('install') != intent or os.path.lexists(data / 'agent.db'):
         sys.exit('仅限支持本机首装的新 Agent，请核对软件包和安装记录')
-    request = dict(server=server, node_id=int(node), version=version, state='ready')
-    publish_policy('install', request)
-    if intent['configure']:
-        publish_policy('configure', request)
+    if tuner:
+        publish_policy('tuner', dict(server=server, node_id=int(node), **intent['tuner']))
+    if version:
+        request = dict(server=server, node_id=int(node), version=version, state='ready')
+        publish_policy('install', request)
+        if intent['configure']:
+            publish_policy('configure', request)
+
+def authorize_tuner(*flags):
+    if package_state() != 'installed':
+        sys.exit('请先安装支持 Tuner 授权的 Agent 包')
+    cfg = json.loads(trusted_file(config, 0o640, grp.getgrnam(account).gr_gid))
+    server, node = cfg['server'], cfg['node_id']
+    # 许可全局可读，只复制中心源地址与节点 ID，拒绝未接入的初始模板。
+    origin = re.fullmatch(r'https://(?:[a-zA-Z0-9._-]+|\[[a-fA-F0-9:]+\])(?::([1-9][0-9]{0,4}))?/?', server)
+    if (not origin or int(origin.group(1) or 443) > 65535 or type(node) is not int or not 0 < node < 2**63 or
+            not re.fullmatch(r'[a-zA-Z0-9_-]{42}[AEIMQUYcgkosw048]', cfg['token'])):
+        sys.exit('请检查 agent.json 中的中心地址、节点 ID 和 Token')
+    publish_policy('tuner', dict(server=server, node_id=node, **tuner_permissions(flags)), replace=True)
+
+def revoke_tuner():
+    (sudoers / 'ocservpilot-tuner').unlink(missing_ok=True)
+    (etc / 'ocserv-tuner.json').unlink(missing_ok=True)
 
 def authorize_configure(arch, package_version):
     cfg = json.loads(trusted_file(config, 0o640, grp.getgrnam(account).gr_gid))
@@ -704,7 +745,7 @@ def uninstall(info, purge):
     pending_dir = etc / '.agent-installing'
     upgrade_result = data.parent / 'upgrade-result'
     leftovers = (manifest, owner, config, data, spool, pending_dir, upgrade_result) if rpm else (manifest, owner)
-    leftovers += (etc / 'ocserv-configure.json',)
+    leftovers += (etc / 'ocserv-configure.json', etc / 'ocserv-tuner.json', sudoers / 'ocservpilot-tuner')
     if not installed and (not purge or state == 'not-installed' and not any(p.exists() for p in leftovers)):
         print('[完成] Agent 已卸载')
         return
@@ -813,6 +854,7 @@ def uninstall(info, purge):
             (etc / 'ocserv-install.json').unlink(missing_ok=True)
             config.unlink(missing_ok=True)
         (etc / 'ocserv-configure.json').unlink(missing_ok=True)
+        revoke_tuner()
         if cleanup(info, conf, custom):
             print('[完成] Agent 已清除，专属账户和组已移除。')
         else:
@@ -844,6 +886,13 @@ if __name__ == '__main__':
             rpm = sys.argv[2] == 'rpm'
             authorize_configure(*sys.argv[3:])
             sys.exit(0)
+        if sys.argv[1] == 'authorize-tuner':
+            rpm = sys.argv[2] == 'rpm'
+            authorize_tuner(*sys.argv[3:])
+            sys.exit(0)
+        if sys.argv[1] == 'revoke-tuner':
+            revoke_tuner()
+            sys.exit(0)
         info = json.loads(manifest.read_bytes()) if manifest.exists() else {'files': {}}
         if (not isinstance(info, dict) or not isinstance(info.get('files'), dict) or
                 not isinstance(info.get('conf', ''), str) or
@@ -854,11 +903,11 @@ if __name__ == '__main__':
         if sys.argv[1] == 'prepare':
             server, node, agent_version, version, installed, *configure = sys.argv[2:]
             intent = install_intent(server, node, agent_version, version, *configure)
-            if version and not installed and not manifest.exists():
+            if (version or 'tuner' in intent) and not installed and not manifest.exists():
                 info['install'] = intent
                 record(info, '/etc/ocserv/ocserv.conf')
                 os.fsync(lock)
-            elif (version or 'install' in info) and info.get('install') != intent:
+            elif (version or 'tuner' in intent or 'install' in info) and info.get('install') != intent:
                 sys.exit('首装记录缺失或与接入命令不符，请使用原命令恢复')
         elif sys.argv[1] == 'permit':
             permit_install(info, *sys.argv[2:])
@@ -875,6 +924,7 @@ PY
 
 main() {
     local domain='' skip_caddy='' bootstrap='' ocserv_version='' allow_configure='' ocserv_package answer
+    local -a tuner=()
     local role deb_version version='' server='' node='' mode='' secret='' pkg config state installed='' occtl
     local template pending initialize='' terminal_ready=''
     local arch PRETTY_NAME format rpm_identity rpm_version share expected
@@ -898,7 +948,7 @@ main() {
             *) die '无效选项' ;;
         esac
     fi
-    if [[ $1 == authorize-configure || $1 == revoke-configure ]]; then
+    if [[ $1 == authorize-configure || $1 == revoke-configure || $1 == revoke-tuner ]]; then
         (( $# == 1 )) || die "用法：install.sh $1"
         (( EUID == 0 )) || die '请使用 sudo 或 root 运行'
         if [[ $1 == authorize-configure ]]; then
@@ -906,6 +956,9 @@ main() {
             platform
             agent_tools | python3 -I -u - "$1" "$format" "$arch" "$ocserv_package"
             status 成功 '已授予 ocserv 首次配置权限，未修改或启动 VPN'
+        elif [[ $1 == revoke-tuner ]]; then
+            agent_tools | python3 -I -u - "$1"
+            status 成功 '已撤销 Tuner 权限，保留 Tuner 和恢复设施'
         else
             agent_tools | python3 -I -u - "$1"
             status 成功 '已撤销 ocserv 首次配置权限'
@@ -922,8 +975,15 @@ main() {
     fi
     role=$1
     shift
-    [[ $role == server || $role == agent ]] || die '用法：install.sh server [--domain 域名 | --skip-caddy] 或 agent [参数]，可指定 --version X.Y.Z[-rc.N]'
+    [[ $role == server || $role == agent || $role == authorize-tuner ]] || die '用法：install.sh server [--domain 域名 | --skip-caddy] 或 agent [参数]，可指定 --version X.Y.Z[-rc.N]'
     while (( $# )); do
+        if [[ $1 == --allow-tuner-install || $1 == --allow-tuner || $1 == --dedicated-host ]]; then
+            [[ $role != server && " ${tuner[*]} " != *" $1 "* ]] || die "$1 仅限 Agent 且只能指定一次"
+            tuner+=("$1")
+            shift
+            continue
+        fi
+        [[ $role != authorize-tuner ]] || die 'authorize-tuner 仅支持 --allow-tuner-install、--allow-tuner 和 --dedicated-host'
         if [[ $1 == --allow-ocserv-install ]]; then
             [[ $role == agent && -z $bootstrap ]] || die '--allow-ocserv-install 仅限 Agent 且只能指定一次'
             bootstrap=yes
@@ -961,7 +1021,17 @@ main() {
         esac
         shift 2
     done
+    [[ " ${tuner[*]} " != *' --dedicated-host '* || " ${tuner[*]} " == *' --allow-tuner '* ]] || die '--dedicated-host 必须与 --allow-tuner 一起使用'
+    if [[ $role == authorize-tuner ]]; then
+        (( ${#tuner[@]} )) || die 'authorize-tuner 须明确指定 --allow-tuner-install 或 --allow-tuner'
+        (( EUID == 0 )) || die '请使用 sudo 或 root 运行'
+        platform
+        agent_tools | python3 -I -u - "$role" "$format" "${tuner[@]}"
+        status 成功 '已按指定选项设置全部 Tuner 权限，未执行调优'
+        return
+    fi
     if [[ $role == agent ]]; then
+        [[ ${#tuner[@]} == 0 || $mode == --token ]] || die 'Tuner 授权仅限新节点使用 --token 接入，已有节点请用 authorize-tuner'
         [[ -z $allow_configure || ( -n $bootstrap && $ocserv_version == 1.6.1-3 ) ]] || die '--allow-ocserv-configure 必须与 --allow-ocserv-install --ocserv-version 1.6.1-3 一起使用'
         [[ -z $ocserv_version || -n $bootstrap ]] || die '--ocserv-version 必须与 --allow-ocserv-install 一起使用'
         [[ -z $bootstrap || ( -n $version && $mode == --token && -z ${OCSERV_CONF:-} ) ]] || die '空机接入须使用 --version 和 --token，不能指定 OCSERV_CONF'
@@ -1037,6 +1107,7 @@ main() {
         if [[ -n $installed ]] && cmp -s "$config" "$template"; then
             initialize=yes
         elif [[ -n $installed ]]; then
+            [[ ${#tuner[@]} == 0 || ( -f /etc/ocservpilot/ocserv-tuner.json && -f /etc/sudoers.d/ocservpilot-tuner ) ]] || die '已有节点请用 authorize-tuner 设置 Tuner 权限'
             [[ -z $ocserv_version || ( -f /etc/ocservpilot/ocserv-install.json && -f /etc/sudoers.d/ocservpilot-install ) ]] || die '已有节点不能追加首装许可'
             [[ -z $allow_configure || ( -f /etc/ocservpilot/ocserv-configure.json && -f /etc/sudoers.d/ocservpilot-configure ) ]] || die '已有节点不能通过接入命令追加配置许可'
             configure_agent
@@ -1058,8 +1129,8 @@ main() {
             "$occtl" --json show users >/dev/null || die '请检查 ocserv 和 use-occtl'
         fi
         # 包管理器返回前就可能中断。手动装包留下的初始模板不能充当首装凭据。
-        if [[ ( -z $installed || -n $initialize || $mode == --token ) && ( -n $ocserv_version || -f /etc/ocservpilot/.agent-install.json ) ]]; then
-            agent_tools | python3 -I - prepare "$server" "$node" "$version" "$ocserv_version" "$installed" "$allow_configure"
+        if [[ ( -z $installed || -n $initialize || $mode == --token ) && ( -n $ocserv_version || ${#tuner[@]} != 0 || -f /etc/ocservpilot/.agent-install.json ) ]]; then
+            agent_tools | python3 -I - prepare "$server" "$node" "$version" "$ocserv_version" "$installed" "$allow_configure" "${tuner[@]}"
         fi
     elif [[ -n $installed ]] && server_initialized; then
         if [[ ! -d $pending ]]; then
@@ -1094,6 +1165,9 @@ main() {
             cmp -s "$config" "$template" || die 'Agent 配置与安装模板不符，拒绝覆盖'
             installed=''
             configure_agent
+            if (( ${#tuner[@]} )); then
+                status 提示 '已按指定选项设置 Tuner 权限，未执行调优' >&2
+            fi
         fi
         if [[ -n $bootstrap ]]; then
             if [[ -n $ocserv_version ]]; then

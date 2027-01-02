@@ -110,13 +110,28 @@ func (n *Nodes) enqueue(f url.Values) error {
 	s := n.Latest(id)
 	kind := f.Get("action")
 	switch kind {
-	case "upgrade", "install_ocserv", "preview_ocserv", "start_ocserv", "enable_ocserv":
+	case "upgrade", "install_ocserv", "preview_ocserv", "start_ocserv", "enable_ocserv", "install_tuner", "diagnose_tuner", "preview_tuner":
 		if s.Offline(now) || f.Get("epoch") != s.EpochID {
 			return badInput
 		}
 		var action any
-		configure := kind != "upgrade" && kind != "install_ocserv"
+		excludeReload := kind != "upgrade" && kind != "install_ocserv"
 		switch kind {
+		case "install_tuner", "diagnose_tuner", "preview_tuner":
+			t := protocol.TunerTask{Step: strings.TrimSuffix(kind, "_tuner"), Version: f.Get("version")}
+			if t.Step == "preview" {
+				t.Mode, t.Module = f.Get("mode"), f.Get("module")
+				for key, dst := range map[string]*int{"download": &t.Download, "upload": &t.Upload, "rtt": &t.RTT, "clients": &t.Clients} {
+					*dst, err = strconv.Atoi(f.Get(key))
+					if err != nil {
+						return badInput
+					}
+				}
+			}
+			if !t.Valid() || !s.Tuner.Allows(t.Step, t.Module) || t.Step == "install" && f.Get("confirmed") != "yes" {
+				return badInput
+			}
+			action = map[string]protocol.TunerTask{"Tuner": t}
 		case "upgrade":
 			target := upgradeTarget(s.Heartbeat)
 			if target == "" || f.Get("version") != target {
@@ -160,11 +175,11 @@ func (n *Nodes) enqueue(f url.Values) error {
 		err = tx.QueryRow(`INSERT INTO commands(id,node_id,epoch_id,action,created_at,expires_at)
  SELECT ?1,?2,?3,?4,?5,?5+60 WHERE NOT EXISTS (
  SELECT 1 FROM commands WHERE node_id=?2 AND epoch_id=?3 AND result IS NULL
- AND (coalesce(json_extract(action,'$.Upgrade'),json_extract(action,'$.InstallOcserv'),json_extract(action,'$.Configure')) IS NOT NULL
+ AND (coalesce(json_extract(action,'$.Upgrade'),json_extract(action,'$.InstallOcserv'),json_extract(action,'$.Configure'),json_extract(action,'$.Tuner')) IS NOT NULL
       OR (?7 AND json_extract(action,'$.Kind')='reload'))
  AND (expires_at>?5 OR (sent AND created_at+900>?5)))
  AND (NOT ?6 OR NOT EXISTS (SELECT 1 FROM node_epochs WHERE node_id=?2 AND state='pending')) RETURNING id`,
-			uuid.NewString(), id, s.EpochID, string(data), now.Unix(), kind != "upgrade", configure).Scan(new(string))
+			uuid.NewString(), id, s.EpochID, string(data), now.Unix(), kind != "upgrade", excludeReload).Scan(new(string))
 		if err == sql.ErrNoRows {
 			return badInput
 		}
@@ -180,7 +195,7 @@ func (n *Nodes) enqueue(f url.Values) error {
 	if kind == "reload" {
 		var busy bool
 		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM commands WHERE node_id=? AND epoch_id=? AND result IS NULL
- AND json_extract(action,'$.Configure') IS NOT NULL AND (expires_at>? OR (sent AND created_at+900>?)))`, id, s.EpochID, now.Unix(), now.Unix()).Scan(&busy); err != nil {
+ AND coalesce(json_extract(action,'$.Configure'),json_extract(action,'$.Tuner')) IS NOT NULL AND (expires_at>? OR (sent AND created_at+900>?)))`, id, s.EpochID, now.Unix(), now.Unix()).Scan(&busy); err != nil {
 			return err
 		}
 		if busy {
@@ -219,6 +234,15 @@ func exchange(tx *sql.Tx, h protocol.Heartbeat, ack *protocol.Receipt, unbanned 
 	}
 	for _, r := range h.Results {
 		var ip string
+		var task []byte
+		var report *string
+		if r.Report != nil {
+			data, err := json.Marshal(r.Report)
+			if err != nil {
+				return err
+			}
+			report = new(string(data))
+		}
 		proof := setup
 		if r.Installed != nil {
 			proof = *r.Installed
@@ -229,13 +253,19 @@ func exchange(tx *sql.Tx, h protocol.Heartbeat, ack *protocol.Receipt, unbanned 
 		}
 		// 断网期间可能又换了版本。等待期内保留原任务，超时后只确认收件，不认定升级成功。
 		err := tx.QueryRow(`UPDATE commands SET result=CASE
-            WHEN ?1='success' AND 'v'||json_extract(action,'$.Upgrade') != ?5 THEN 'unknown' ELSE ?1 END
+            WHEN ?1='success' AND 'v'||json_extract(action,'$.Upgrade') != ?5 THEN 'unknown' ELSE ?1 END, tuner_report=?9
             WHERE id=?2 AND node_id=?3 AND epoch_id=?4 AND sent=1 AND result IS NULL
             AND (?1 != 'success' OR json_extract(action,'$.Upgrade') IS NULL OR 'v'||json_extract(action,'$.Upgrade')=?5
                  OR created_at+900<=unixepoch())
             AND (?1 != 'success' OR json_extract(action,'$.InstallOcserv') IS NULL OR
                  (json_extract(action,'$.InstallOcserv')=?6 AND json_extract(action,'$.Platform')=?7 AND json_extract(action,'$.Arch')=?8))
-            RETURNING coalesce(json_extract(action,'$.IP'),'')`, r.Code, r.ID, h.NodeID, h.EpochID, h.Version, installed, proof.Platform, proof.Arch).Scan(&ip)
+            RETURNING coalesce(json_extract(action,'$.IP'),''),json_extract(action,'$.Tuner')`, r.Code, r.ID, h.NodeID, h.EpochID, h.Version, installed, proof.Platform, proof.Arch, report).Scan(&ip, &task)
+		if err == nil && (task != nil || r.Report != nil) {
+			var t protocol.TunerTask
+			if json.Unmarshal(task, &t) != nil || !t.Valid() || !r.ValidTunerResult(t) {
+				return invalid
+			}
+		}
 		if err == sql.ErrNoRows {
 			// 重传只确认，不能用上一次解封的结果清掉同 IP 的新封禁。
 			err = tx.QueryRow(`SELECT 1 FROM commands WHERE id=?1 AND node_id=?2 AND epoch_id=?3 AND sent=1
@@ -277,11 +307,16 @@ func exchange(tx *sql.Tx, h protocol.Heartbeat, ack *protocol.Receipt, unbanned 
        NOT EXISTS (SELECT 1 FROM node_epochs WHERE node_id=? AND state='pending') AND
        CASE json_extract(action,'$.Configure.Step') WHEN 'preview' THEN ? WHEN 'start' THEN ? AND json_extract(action,'$.Configure.Ref')=?
          WHEN 'enable' THEN ? AND json_extract(action,'$.Configure.Ref')=? ELSE 0 END
+     WHEN json_extract(action,'$.Tuner') IS NOT NULL THEN
+       NOT EXISTS (SELECT 1 FROM node_epochs WHERE node_id=? AND state='pending') AND json_extract(action,'$.Tuner.Version')=? AND
+       CASE json_extract(action,'$.Tuner.Step') WHEN 'install' THEN ? WHEN 'diagnose' THEN ? WHEN 'preview' THEN
+         CASE json_extract(action,'$.Tuner.Module') WHEN 'ocserv' THEN ? WHEN 'transport' THEN ? ELSE 0 END ELSE 0 END
      WHEN json_extract(action,'$.Upgrade') IS NOT NULL THEN json_extract(action,'$.Upgrade')=? ELSE ? END
  AND expires_at BETWEEN ? AND ? ORDER BY expires_at,rowid LIMIT ?)
  RETURNING id,action,expires_at-?`,
 		h.NodeID, h.EpochID, installTarget(h.Ocserv), setup.Platform, setup.Arch, h.NodeID,
 		h.NodeID, h.AllowsConfigure("preview", ""), h.AllowsConfigure("start", ref), ref, h.AllowsConfigure("enable", ref), ref,
+		h.NodeID, protocol.TunerRelease, h.Tuner.Allows("install", ""), h.Tuner.Allows("diagnose", ""), h.Tuner.Allows("preview", "ocserv"), h.Tuner.Allows("preview", "transport"),
 		upgradeTarget(h), h.Ocserv == nil, base+1, base+60, protocol.BatchSize, base)
 	if err != nil {
 		return err
@@ -298,6 +333,7 @@ func exchange(tx *sql.Tx, h protocol.Heartbeat, ack *protocol.Receipt, unbanned 
 			return err
 		}
 		c.Action, c.Upgrade, c.InstallOcserv, c.Configure = action.Action, action.Upgrade, action.InstallOcserv, action.Configure
+		c.Tuner = action.Tuner
 		ack.Commands = append(ack.Commands, c)
 	}
 	return rows.Err()
@@ -321,6 +357,7 @@ type commandAction struct {
 	ocserv.Action
 	Upgrade, InstallOcserv string
 	Configure              *protocol.Configure
+	Tuner                  *protocol.TunerTask
 }
 
 type commandView struct {
@@ -333,6 +370,11 @@ type commandView struct {
 type commandOutcome struct{ Status, Detail, Tone string }
 
 var outcomes = map[string]commandOutcome{
+	"signature_invalid":   {"已阻止", "Tuner 发布清单签名无效", "danger"},
+	"recovery_missing":    {"已阻止", "恢复保护未就绪，请检查 systemd 单元和启动保护", "danger"},
+	"tuner_busy":          {"已阻止", "请核对节点维护任务和 Tuner 事务状态", "partial"},
+	"tuner_failed":        {"失败", "请检查 Tuner 采样和节点日志", "danger"},
+	"tuner_invalid":       {"已阻止", "请核对 Tuner 版本和文件权限", "danger"},
 	"success":             {"成功", "", "fresh"},
 	"failed":              {"失败", "occtl 执行失败", "danger"},
 	"expired":             {"已过期", "", ""},
@@ -374,7 +416,7 @@ func (p *page) operations(db *sql.DB, query url.Values) error {
 		}
 	}
 	rows, err := db.Query(`SELECT c.id,c.node_id,n.name,c.created_at,c.action,coalesce(c.result,CASE
- WHEN c.sent AND e.state='current' AND coalesce(json_extract(c.action,'$.Upgrade'),json_extract(c.action,'$.InstallOcserv'),json_extract(c.action,'$.Configure')) IS NOT NULL AND c.created_at+900>unixepoch() THEN 'sent'
+ WHEN c.sent AND e.state='current' AND coalesce(json_extract(c.action,'$.Upgrade'),json_extract(c.action,'$.InstallOcserv'),json_extract(c.action,'$.Configure'),json_extract(c.action,'$.Tuner')) IS NOT NULL AND c.created_at+900>unixepoch() THEN 'sent'
  WHEN c.sent AND (c.expires_at<=unixepoch() OR e.state='retired') THEN 'unknown'
  WHEN e.state='retired' THEN 'retired' WHEN c.expires_at<=unixepoch() THEN 'expired'
  WHEN c.sent THEN 'sent' ELSE 'pending' END)
@@ -401,6 +443,9 @@ func (p *page) operations(db *sql.DB, query url.Values) error {
 			return err
 		}
 		v.commandOutcome = outcomes[code]
+		if v.Tuner != nil && code == "failed" {
+			v.Detail = "请检查 Tuner 安装日志"
+		}
 		if v.InstallOcserv != "" {
 			switch code {
 			case "sent":

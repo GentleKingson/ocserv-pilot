@@ -159,6 +159,9 @@ var pages = template.Must(template.New("").Funcs(template.FuncMap{
 	"nodeLabel":     func(name string, id int64) string { return fmt.Sprintf("%s #%d", name, id) },
 	"release":       func() string { return releaseVersion },
 	"ocservRelease": func() string { return protocol.OcservRelease },
+	"tunerRelease":  func() string { return protocol.TunerRelease },
+	"tunerAction":   tunerAction,
+	"tunerLabel":    tunerLabel,
 	"build":         func() buildInfo { return consoleVersion },
 	"packaged":      func() bool { return buildVersion != "" },
 	"parts":         strings.Fields,
@@ -357,7 +360,7 @@ func (n *Nodes) admin(w http.ResponseWriter, r *http.Request) error {
 			if action == "rename" {
 				return n.db.QueryRow(`UPDATE nodes SET name=? WHERE id=? RETURNING id`, name, id).Scan(&id)
 			}
-			if releaseVersion != "" && form.Get("bootstrap") == "" {
+			if releaseVersion != "" && form.Get("bootstrap") == "" && !form.Has("tuner_install") && form.Get("tuner_scope") == "" {
 				version, lookupErr := latestAgentVersion(r.Context())
 				if lookupErr != nil {
 					slog.Warn("查询 Agent 版本失败，沿用中心版本", "error", lookupErr)
@@ -423,6 +426,7 @@ type nodeView struct {
 	FirstBusy, FirstError        string
 	CanConfigure                 bool
 	Draft                        *protocol.FirstConfig
+	Tuning                       tunerView
 	Snapshot
 }
 
@@ -562,6 +566,7 @@ func (p *page) loadNodes(n *Nodes) error {
 	upgrades := make(map[int64]string)
 	installs := make(map[int64]string)
 	first := make(map[int64]nodeView)
+	tuning := make(map[int64]tunerView)
 	if p.Path == "/nodes" {
 		active, err := n.read.Query(`SELECT node_id,sent,json_extract(action,'$.InstallOcserv') IS NOT NULL FROM commands JOIN node_epochs USING(node_id,epoch_id)
  WHERE state='current' AND result IS NULL AND created_at>unixepoch()-900 AND (sent OR expires_at>unixepoch())
@@ -591,12 +596,13 @@ func (p *page) loadNodes(n *Nodes) error {
 		if err := active.Err(); err != nil {
 			return err
 		}
-		// 只取本世代最近的首启操作。预检失败后仍可修改上次提交的字段。
-		last, err := n.read.Query(`SELECT node_id, json_extract(action,'$.Configure'),
+		// 分别取本世代最近的首启和调优操作，失败后仍可修改上次提交的字段。
+		last, err := n.read.Query(`SELECT node_id, action, created_at, tuner_report,
  coalesce(result, CASE WHEN sent AND created_at+900>unixepoch() THEN 'sent' WHEN sent THEN 'unknown'
  WHEN expires_at>unixepoch() THEN 'pending' ELSE 'expired' END)
  FROM commands WHERE rowid IN (SELECT max(c.rowid) FROM commands c JOIN node_epochs USING(node_id,epoch_id)
- WHERE state='current' AND json_extract(action,'$.Configure') IS NOT NULL GROUP BY node_id)`)
+ WHERE state='current' AND coalesce(json_extract(action,'$.Configure'),json_extract(action,'$.Tuner')) IS NOT NULL
+ GROUP BY node_id, json_extract(action,'$.Tuner') IS NOT NULL)`)
 		if err != nil {
 			return err
 		}
@@ -604,17 +610,29 @@ func (p *page) loadNodes(n *Nodes) error {
 		for last.Next() {
 			var v nodeView
 			var data, code string
-			var action protocol.Configure
-			if err := last.Scan(&v.ID, &data, &code); err != nil {
+			var action commandAction
+			var created int64
+			var report []byte
+			if err := last.Scan(&v.ID, &data, &created, &report, &code); err != nil {
 				return err
 			}
 			if err := json.Unmarshal([]byte(data), &action); err != nil {
 				return err
 			}
-			v.Draft = action.Config
+			if action.Tuner != nil {
+				t := tunerView{Task: *action.Tuner, Created: created, Code: code, commandOutcome: outcomes[code]}
+				if report != nil {
+					if err := json.Unmarshal(report, &t.Report); err != nil {
+						return err
+					}
+				}
+				tuning[v.ID] = t
+				continue
+			}
+			v.Draft = action.Configure.Config
 			switch code {
 			case "pending", "sent":
-				v.FirstBusy = map[string]string{"preview": "配置预检", "start": "首次启动", "enable": "设置自启"}[action.Step] + " · " + outcomes[code].Status
+				v.FirstBusy = map[string]string{"preview": "配置预检", "start": "首次启动", "enable": "设置自启"}[action.Configure.Step] + " · " + outcomes[code].Status
 			case "success":
 			default:
 				v.FirstError = strings.TrimSpace(outcomes[code].Status + " " + outcomes[code].Detail)
@@ -651,14 +669,23 @@ func (p *page) loadNodes(n *Nodes) error {
 		}
 		v.UpgradeStatus = upgrades[v.ID]
 		v.InstallStatus = installs[v.ID]
+		v.Tuning = tuning[v.ID]
+		if v.Tuning.Code == "failed" {
+			v.Tuning.Detail = "请检查 Tuner 安装日志"
+		}
+		if v.Tuning.Report != nil && p.Now.Unix() >= v.Tuning.Created+300 {
+			v.Tuning.Report = nil
+			v.Tuning.Status = "结果已过期，请重新采样"
+		}
 		if prev, ok := first[v.ID]; ok {
 			v.FirstBusy, v.FirstError, v.Draft = prev.FirstBusy, prev.FirstError, prev.Draft
 		}
 		if v.Ocserv != nil && v.Ocserv.RunningID != "" && !v.Offline(p.Now) {
 			v.InstallStatus = "ocserv 安装中"
 		}
-		if p.Path == "/nodes" && v.UpgradeStatus == "" && v.InstallStatus == "" && v.FirstBusy == "" && !v.Offline(p.Now) {
+		if p.Path == "/nodes" && v.UpgradeStatus == "" && v.InstallStatus == "" && v.FirstBusy == "" && !v.Offline(p.Now) && !v.Tuning.Busy() {
 			if len(v.Pending) == 0 {
+				v.Tuning.Ready = v.Tuner != nil && v.Tuner.RunningID == ""
 				v.InstallTarget = installTarget(v.Ocserv)
 				v.CanConfigure = v.First != nil && !v.CollectionFailed
 				if v.First != nil && v.First.Config != nil {
@@ -681,6 +708,7 @@ func (p *page) loadNodes(n *Nodes) error {
 			v.State, v.Stale = "离线", true
 			v.Ocserv = nil
 			v.First = nil
+			v.Tuner = nil
 		case v.Ocserv != nil:
 			p.Online++
 			v.State = "在线"

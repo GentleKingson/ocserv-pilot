@@ -121,6 +121,8 @@
 <small class="manual">请确认主机没有自定义安装的 ocserv。接入后需手动安装和配置 ocserv。</small>
 <small class="permit">请确认主机没有自定义安装的 ocserv。执行接入命令将授权中心首装 ocserv {{ocservRelease}}，需在节点详情中另行确认安装。</small>
 <small class="configure-permit">仅限空机。授权中心安装 ocserv {{ocservRelease}}、配置并首次启动、设置开机自启。每步需另行确认，证书、账号和网络仍须在节点准备。</small>
+<label class="tuner-scope">性能调优<select name="tuner_scope"><option value="">不授权</option><option value="ocserv">快速诊断与服务预览</option><option value="transport">另允许整机网络预览（仅专用主机）</option></select></label>
+<label class="first-full"><input type="checkbox" name="tuner_install" value="yes">允许另行确认安装 Tuner {{tunerRelease}}</label>
 </div>{{end}}
 <p role="alert"></p>
 <footer><button class="secondary" type="button">取消</button><button name="action" value="create">添加节点</button></footer>
@@ -195,7 +197,7 @@
 <tr data-state="{{if or (eq .State "部分数据") (eq .State "采集异常")}}异常{{else}}{{.State}}{{end}}"{{if .ServiceStale}} data-service-stale{{end}}>
 <td class="node-name"><button class="plain expand node-toggle" id="node-{{.ID}}" aria-controls="epoch-{{.ID}}" aria-expanded="false"><span>{{.Name}} <small>#{{.ID}}</small></span></button></td>
 <td class="node-state"><div class="node-status">{{template "state" .}}
-{{if .FirstBusy}}<a href="/operations">{{.FirstBusy}}</a>{{else if .InstallStatus}}<a href="/operations">{{.InstallStatus}}</a>{{else}}{{with .Ocserv}}<small>{{template "setup" .}}</small>{{end}}{{end}}
+{{if .Tuning.Busy}}<a href="/operations">{{tunerAction .Tuning.Task}} · {{.Tuning.Status}}</a>{{else if .FirstBusy}}<a href="/operations">{{.FirstBusy}}</a>{{else if .InstallStatus}}<a href="/operations">{{.InstallStatus}}</a>{{else}}{{with .Ocserv}}<small>{{template "setup" .}}</small>{{end}}{{end}}
 {{if .ServiceStale}}<span class="tag partial">服务状态未更新</span>{{else if .RecentRestart}}<span class="tag partial">近期重启</span>{{end}}
 {{if and .Clock .Clock.Warning}}<span class="tag partial">时钟偏差过高</span>{{end}}
 {{if .Pending}}<span class="tag partial">数据库待确认 {{len .Pending}}</span>{{end}}
@@ -305,6 +307,56 @@
 <input type="hidden" name="ref" value="{{.ID}}"><button id="enable-{{$node.ID}}" data-ref="{{.ID}}" name="action" value="enable_ocserv" aria-haspopup="dialog" data-title="设置开机自启？" data-confirm="请确认客户端 DNS、路由和双向传输正常。节点重启后将自动启动 ocserv，当前连接不受影响。">设置开机自启</button></form>{{end}}
 {{else if eq .State "enabled"}}<div class="service-heading">已设置开机自启</div>
 {{else if not $node.FirstError}}<p>操作结果待核实，请查看节点日志和<a href="/operations">操作记录</a>。不会自动重试。</p>{{end}}
+{{end}}{{end}}
+{{with .Tuner}}
+{{$v := $node.Tuning}}{{$task := $v.Task}}
+<div class="service-heading">性能调优 <small>只读 · Tuner {{tunerRelease}}</small></div>
+{{if $v.Code}}<p class="tuner-status" role="status">{{tunerAction $task}} · {{if and .RunningID $v.Busy}}执行中{{else}}{{$v.Status}}{{end}}{{if $v.Detail}}，{{$v.Detail}}{{end}} <a href="/operations">查看记录</a></p>{{end}}
+{{if $v.Ready}}
+{{if and .Present (not .RecoveryFiles)}}<p class="service-note">恢复保护文件不全，暂不可预览。</p>{{end}}
+{{if and .Install (or (not .RecoveryFiles) (eq $v.Code "recovery_missing") (eq $v.Code "unknown") (and $v.Report (not $v.Report.Recovery)))}}
+<form class="first-action" action="/operations" method="post" data-node-name="{{nodeLabel $node.Name $node.ID}}">{{template "csrf" $.CSRF}}{{template "target" $node}}
+<input type="hidden" name="version" value="{{tunerRelease}}"><button name="action" value="install_tuner" data-title="安装 Tuner {{tunerRelease}}？" data-confirm="将验签并安装工具、恢复单元和 ocserv 启动保护。不覆盖异版，不重启 VPN，不应用调优参数。" aria-haspopup="dialog">{{if .Present}}补装恢复保护{{else}}安装 Tuner{{end}}</button></form>
+{{else if not .Present}}<p class="service-note">请在节点安装 Tuner，或单独授予安装权限。</p>{{end}}
+{{if and .Present .Service}}
+{{with $v.Report}}
+{{if .Digest}}{{if and $node.Tuner.RecoveryFiles (or (eq $task.Module "ocserv") $node.Tuner.Dedicated)}}
+<button type="button" class="first-open" aria-haspopup="dialog" aria-controls="plan-{{$node.ID}}">查看调优预览</button>
+<dialog class="first-dialog tuner-plan" id="plan-{{$node.ID}}" aria-labelledby="plan-title-{{$node.ID}}">
+<h2 id="plan-title-{{$node.ID}}">{{tunerAction $task}} <small>{{nodeLabel $node.Name $node.ID}}</small></h2>
+<p>下载 {{$task.Download}} / 上传 {{$task.Upload}} Mbps · RTT {{$task.RTT}} ms · {{$task.Clients}} 个连接</p>
+<div class="tuner-budget"><span>预计峰值 <b>{{size .Peak}}</b></span><span>内存预算 <b>{{size .Budget}}</b></span></div>
+<p>仅预览，未写入。已核实恢复保护。箭头表示现值与建议值，仅「将修改」计入峰值。</p>
+{{range $v.Groups}}<h3>{{.Title}} · {{len .Items}}</h3>
+{{range .Items}}<div class="tuner-item"><div><code>{{.Key}}</code><b>{{or .Before "—"}} → {{or .Candidate "—"}}</b></div>
+<small>{{tunerLabel .Reason}} · {{tunerLabel .Activation}} · {{tunerLabel .Risk}}{{if .Peak}} · 峰值 {{size .Peak}}{{end}}</small></div>
+{{else}}<small>无</small>{{end}}{{end}}
+<footer><button type="button" class="secondary">关闭</button></footer></dialog>{{end}}
+{{else}}
+<div class="node-facts"><span>运行实例 <code>{{.Active}}</code></span><span>恢复保护 <code>{{if .Recovery}}已核实{{else}}未就绪{{end}}</code></span>
+{{range .Findings}}<span>{{tunerLabel .}} <code>{{.}}</code></span>{{else}}未发现静态异常{{end}}
+{{if .Missing}}<small>缺少 {{.Missing}} 项采样数据，快速诊断不估算预算。</small>{{end}}</div>
+{{if .Warning}}<p class="service-note">请在节点核实 Tuner 活动事务，再重新诊断。</p>{{end}}
+{{end}}{{end}}
+<div class="tuner-actions">
+<form class="first-action" action="/operations" method="post">{{template "csrf" $.CSRF}}{{template "target" $node}}<input type="hidden" name="version" value="{{tunerRelease}}"><button class="secondary" name="action" value="diagnose_tuner">快速诊断</button></form>
+{{if and .RecoveryFiles (not (or (eq $v.Code "recovery_missing") (and $v.Report (or (not $v.Report.Recovery) $v.Report.Warning))))}}
+{{$previewed := and $v.Report $v.Report.Digest}}
+<button type="button" class="first-open{{if $previewed}} secondary{{end}}" aria-haspopup="dialog" aria-controls="tune-{{$node.ID}}">{{if $previewed}}重新预览{{else}}调优预览{{end}}</button>
+<dialog class="first-dialog" id="tune-{{$node.ID}}" aria-labelledby="tune-title-{{$node.ID}}">
+<form action="/operations" method="post">{{template "csrf" $.CSRF}}{{template "target" $node}}<input type="hidden" name="version" value="{{tunerRelease}}">
+<h2 id="tune-title-{{$node.ID}}">调优预览 <small>{{nodeLabel $node.Name $node.ID}}</small></h2>
+<p>填写 VPN 客户端的带宽和典型往返延迟。节点将采样 20 秒，不修改配置或内核参数。</p>
+<div class="first-fields">
+<label>范围<select name="module"><option value="ocserv">ocserv 服务</option>{{if .Dedicated}}<option value="transport" {{if eq $task.Module "transport"}}selected{{end}}>整机网络</option>{{end}}</select></label>
+<label>模式<select name="mode">{{range parts "balanced throughput latency stability"}}<option value="{{.}}" {{if eq . $task.Mode}}selected{{end}}>{{tunerLabel .}}</option>{{end}}</select></label>
+<label>下载（Mbps）<input type="number" name="download" min="1" max="1000000" required value="{{or $task.Download ""}}" placeholder="500"></label>
+<label>上传（Mbps）<input type="number" name="upload" min="1" max="1000000" required value="{{or $task.Upload ""}}" placeholder="100"></label>
+<label>VPN RTT（ms）<input type="number" name="rtt" min="1" max="60000" required value="{{or $task.RTT ""}}" placeholder="160"></label>
+<label>预计并发连接数<input type="number" name="clients" min="1" max="1000000" required value="{{or $task.Clients ""}}" placeholder="20"></label>
+</div><p role="alert"></p><footer><button type="button" class="secondary">取消</button><button name="action" value="preview_tuner">采样并预览</button></footer>
+</form></dialog>{{end}}</div>
+{{else if .Present}}<p class="tuner-status">已检测到 Tuner。请在节点另行授权诊断和预览。</p>{{end}}
 {{end}}{{end}}
 <div class="node-facts"><div class="agent-fact"><strong>Agent</strong> <div class="agent-version"><code>{{or .Version "—"}}</code></div></div>
 <span>最后心跳 {{with .Last}}<time title="{{$.StampTZ .}}">{{$.ShortStamp .}}</time>{{else}}<code>—</code>{{end}}</span>

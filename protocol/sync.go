@@ -88,6 +88,7 @@ type Heartbeat struct {
 	Clock      *Clock
 	Ocserv     *OcservSetup `json:",omitempty"`
 	First      *FirstStatus `json:",omitempty"`
+	Tuner      *TunerStatus `json:",omitempty"`
 	// 待部署时不采集。其他情况下 nil 表示本轮失败，空数组表示采集成功且无人在线。
 	Online         []OnlineUser
 	Partial        bool
@@ -143,6 +144,7 @@ type Command struct {
 	Upgrade       string     `json:",omitempty"`
 	InstallOcserv string     `json:",omitempty"`
 	Configure     *Configure `json:",omitempty"`
+	Tuner         *TunerTask `json:",omitempty"`
 	Action        ocserv.Action
 	TTL           int `json:"ttl_seconds"`
 }
@@ -151,11 +153,13 @@ type Result struct {
 	ID, Code string
 	// 断网期间已进入正常采集时，包信息随回执补报，不把节点切回待部署。
 	Installed *OcservSetup `json:",omitempty"`
+	Report    *TunerReport `json:",omitempty"`
 }
 
 func (r Result) Valid() bool {
 	switch r.Code {
 	case "success", "failed", "unknown", "expired", "rejected", "changed", "query_failed",
+		"signature_invalid", "recovery_missing", "tuner_busy", "tuner_failed", "tuner_invalid",
 		"digest_mismatch", "existing_install", "dependency_failed", "download_failed",
 		"invalid_config", "template_mismatch", "certificate_invalid", "passwd_invalid", "hook_invalid",
 		"forwarding_disabled", "port_unavailable", "route_unavailable", "pool_conflict", "test_config_failed",

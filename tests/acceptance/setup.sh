@@ -85,6 +85,9 @@ install -m644 candidate.sha256 "$dir/SHA256SUMS"
 asset=/var/www/pilot/GentleKingson/ocserv-pkg/releases/download/$(<ocserv-asset)
 install -d -m755 "$(dirname "$asset")"
 install -m644 /dev/null "$asset"
+tuner=/var/www/pilot/GentleKingson/ocserv-tuner/releases/download/v0.2.2
+install -d -m755 "$tuner"
+install -m644 tuner/* "$tuner/"
 if [[ -f package.rpm ]]; then
     evr=${current/-rc./-0.rc.}
     if [[ $evr == "$current" ]]; then evr+=-1; fi

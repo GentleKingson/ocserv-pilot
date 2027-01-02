@@ -1,0 +1,1 @@
+ocservpilot ALL=(root) NOPASSWD: /usr/bin/ocpilot-agent privileged tuner-ocserv

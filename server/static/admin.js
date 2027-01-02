@@ -642,7 +642,10 @@ function editNode(id, name) {
   const form = register.querySelector("form");
   form.elements.id.value = id;
   form.elements.name.value = name;
-  if (form.elements.bootstrap) form.elements.bootstrap.value = "";
+  if (form.elements.bootstrap) {
+    form.elements.bootstrap.value = form.elements.tuner_scope.value = "";
+    form.elements.tuner_install.checked = false;
+  }
   $("#register-title").textContent = id ? `重命名节点 #${id}` : "添加节点";
   form.elements.action.value = id ? "rename" : "create";
   form.elements.action.textContent = id ? "保存" : "添加节点";
@@ -694,19 +697,23 @@ document.addEventListener("click", event => {
     const dialog = document.getElementById(open.getAttribute("aria-controls"));
     // 断点切换会搬动节点详情。已打开的原生弹窗一旦被搬动就会退出模态。
     open.closest(".node-board").append(dialog);
-    routeMode(dialog.querySelector("form"));
+    if (dialog.querySelector("[name=routes]")) routeMode(dialog.querySelector("form"));
     dialog.showModal();
   }
   if (!submitting && event.target.matches(".first-dialog .secondary")) event.target.closest("dialog").close();
 });
 document.addEventListener("change", event => {
-  if (event.target.matches(".first-dialog select")) routeMode(event.target.form);
+  if (event.target.matches(".first-dialog select") && event.target.form.elements.routes) routeMode(event.target.form);
 });
 document.addEventListener("cancel", event => {
   if (submitting && event.target.matches(".first-dialog")) event.preventDefault();
 }, true);
 
-function showToken(text, action, latestVersion, bootstrap) {
+function showToken(text, action, latestVersion, data) {
+  const bootstrap = data.get("bootstrap");
+  const scope = data.get("tuner_scope");
+  const tuner = (data.has("tuner_install") ? "--allow-tuner-install " : "") +
+    (scope ? "--allow-tuner " : "") + (scope === "transport" ? "--dedicated-host " : "");
   const [details, command] = token.querySelectorAll("pre");
   details.textContent = text;
   const match = /^node_id: ([1-9]\d*)\ntoken: ([\w-]{43})$/.exec(text);
@@ -714,15 +721,16 @@ function showToken(text, action, latestVersion, bootstrap) {
   const configure = bootstrap === "configure";
   const install = bootstrap === "install" || configure;
   token.querySelector("strong").textContent = install ? `新主机命令（授权首装 ocserv ${token.dataset.ocserv}${configure ? " 与首次配置" : ""}）`
-    : bootstrap ? "新主机命令（仅安装 Agent）" : action === "create" && !latestVersion
+    : bootstrap ? "新主机命令（仅安装 Agent）" : action === "create" && !latestVersion && !tuner
     ? "Agent 命令（查询失败，使用中心版本）" : "Agent 命令";
+  if (tuner) token.querySelector("strong").textContent += " · 含 Tuner 授权";
   const origin = location.origin;
   // 参数通过标准输入交给 Bash，避免 sudo 记录 Token。
   if (match && /^\d+\.\d+\.\d+(-rc\.[1-9]\d*)?$/.test(version) && /^https:\/\/[a-zA-Z0-9.\-:\[\]_]+$/.test(origin)) {
     const flag = action === "rotate" ? "--update-token" : install ? `--allow-ocserv-install --ocserv-version ${token.dataset.ocserv}${configure ? " --allow-ocserv-configure" : ""} --token`
       : bootstrap ? "--allow-ocserv-install --token" : "--token";
     const url = `https://raw.githubusercontent.com/GentleKingson/ocserv-pilot/v${version}/install.sh`;
-    command.textContent = `{ printf '%s\\n' 'set -- agent --version ${version} --server "${origin}" --node-id ${match[1]} ${flag} ${match[2]}'; curl -fsSL ${url} || echo 'exit 1'; } | sudo bash`;
+    command.textContent = `{ printf '%s\\n' 'set -- agent --version ${version} --server "${origin}" --node-id ${match[1]} ${tuner}${flag} ${match[2]}'; curl -fsSL ${url} || echo 'exit 1'; } | sudo bash`;
   }
   command.parentElement.hidden = $("#copy-command").hidden = !command.textContent;
   token.showModal();
@@ -734,7 +742,7 @@ async function confirmAction(button, message) {
   const upgrade = button.value === "upgrade";
   const install = button.value === "install_ocserv";
   confirm.textContent = upgrade ? "确认升级" : install ? "确认安装" : button.textContent;
-  confirm.classList.toggle("destructive", !upgrade && !install && !["reload", "unban", "start_ocserv", "enable_ocserv"].includes(button.value));
+  confirm.classList.toggle("destructive", !upgrade && !install && !["reload", "unban", "start_ocserv", "enable_ocserv", "install_tuner"].includes(button.value));
   const target = document.createElement("strong");
   target.textContent = button.form.dataset.nodeName;
   const impact = dialog.querySelector("p");
@@ -775,7 +783,7 @@ document.addEventListener("submit", async event => {
   refreshing?.abort();
   refreshing = null;
   try {
-    if (operations && !preview && !button.dataset.confirm) return;
+    if (operations && !preview && !button.dataset.confirm && button.value !== "diagnose_tuner") return;
     const warning = first ? button.dataset.confirm : operations && !["upgrade", "install_ocserv"].includes(button.value)
       ? `将${button.dataset.confirm}。命令 60 秒内有效，提交后可在操作记录中查看结果。`
       : {
@@ -786,16 +794,16 @@ document.addEventListener("submit", async event => {
         confirm: `将绑定到新数据库 ID ${data.get("epoch")}。中心保留历史数据，停止接收旧数据库的上报。`,
       }[button.value];
     if (warning && !await confirmAction(button, warning)) return;
-    if (first && !preview) data.set("confirmed", "yes");
+    if (first && warning) data.set("confirmed", "yes");
     if (preview) form.querySelector(".first-fields").inert = true;
     if (editing) {
       register.querySelector(".secondary").disabled = true;
       form.elements.name.readOnly = true;
-      if (form.elements.bootstrap) form.elements.bootstrap.disabled = true;
+      if (form.elements.bootstrap) form.querySelector(".enrollment").inert = true;
     }
     button.disabled = true;
     error.textContent = "";
-    // 首启操作留在节点页；其他操作交给浏览器导航一次。
+    // 首启和调优留在节点页；其他操作交给浏览器导航一次。
     const res = await fetch(operations ? "/operations" : "/nodes", {
       method: "POST", body: data, redirect: first ? "follow" : "manual",
     });
@@ -819,7 +827,7 @@ document.addEventListener("submit", async event => {
     if (button.value === "rename") {
       feedback(`已重命名节点 #${data.get("id")}`);
     } else if (text) {
-      showToken(text, button.value, res.headers.get("X-Agent-Version"), data.get("bootstrap"));
+      showToken(text, button.value, res.headers.get("X-Agent-Version"), data);
     } else {
       feedback(button.value === "revoke" ? `已吊销 ${node} 的 Token` : `已为 ${node} 确认新数据库 ID`);
     }
@@ -832,7 +840,7 @@ document.addEventListener("submit", async event => {
     if (editing) {
       register.querySelector(".secondary").disabled = false;
       form.elements.name.readOnly = false;
-      if (form.elements.bootstrap) form.elements.bootstrap.disabled = false;
+      if (form.elements.bootstrap) form.querySelector(".enrollment").inert = false;
     }
     if (error.textContent) error.scrollIntoView({ block: "nearest" });
     if ((!operations || first) && !token?.open && !error.textContent) refresh();

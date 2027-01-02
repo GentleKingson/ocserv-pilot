@@ -9,6 +9,7 @@ case "$1" in
         rm -rf "/var/lib/ocservpilot/$role"
         if [ "$role" = agent ]; then
             rm -f /etc/ocservpilot/ocserv-install.json /etc/ocservpilot/ocserv-configure.json
+            rm -f /etc/sudoers.d/ocservpilot-tuner /etc/ocservpilot/ocserv-tuner.json
             rm -f /var/lib/ocservpilot/upgrade-result
             rm -rf /var/spool/ocservpilot/disconnect
             if [ "${OCP_AGENT_CLEANUP:-}" != yes ]; then

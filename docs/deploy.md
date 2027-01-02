@@ -11,6 +11,7 @@
 | 新主机 | [仅接入 Agent](install.md#新主机先接入-agent) · [从控制台首装 ocserv](install.md#从控制台首装-ocserv) · [首次配置与启动](install.md#首次配置与启动) · [在节点本机首装](install.md#在节点本机首装-ocserv) |
 | 手动部署 DEB 或 RPM | [准备发布包](#准备发布包) → [手动部署中心](server.md) → [手动接入节点](node.md) |
 | 接入已有环境 | [使用已有反向代理](server.md#配置-https-反向代理) · [串联已有断线脚本](node.md#串联已有断线脚本) |
+| 性能调优 | [授权安装 Tuner、快速诊断与只读预览](install.md#诊断与预览性能调优) |
 | 升级、排错与下线 | [升级服务](upgrade.md) · [诊断与排错](troubleshooting.md) · [卸载与清除数据](uninstall.md) |
 | 运行与数据参考 | [命令与路径](reference.md) · [核对流量](reference.md#核对流量) · [数据保留](reference.md#数据保留) |
 | 源码构建与发布 | [从源码打包与许可](source.md) · [隔离验收与发布流程](../tests/acceptance/README.md) |

@@ -34,6 +34,7 @@ read -r _ target base_image < <(awk -v d="$DIST" 'NF==3 && $1==d' "$here/images"
 cp install.sh deploy/disconnect-hook "$work/"
 cp deploy/sudoers/ocservpilot "$work/sudoers"
 cp dist/SHA256SUMS "$work/candidate.sha256"
+bash "$here/tuner-input.sh" "$work"
 if [[ $target == el* ]]; then
     if ! command -v rpm >/dev/null; then
         sudo -n apt-get update -o APT::Update::Error-Mode=any

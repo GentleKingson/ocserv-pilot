@@ -958,6 +958,82 @@ func TestOcservFirstStart(t *testing.T) {
 	}
 }
 
+func TestTunerPreview(t *testing.T) {
+	db, err := OpenDB(filepath.Join(t.TempDir(), "server.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	n := NewNodes(db)
+	id, token, err := n.Create("edge")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := protocol.Heartbeat{Identity: protocol.Identity{NodeID: id, EpochID: uuid.NewString()}, Ready: true,
+		Version: "v1.2.3", NodeTime: 10, Online: []protocol.OnlineUser{}}
+	beat := func(count int) protocol.Receipt {
+		t.Helper()
+		var ack protocol.Receipt
+		if err := n.heartbeat(t.Context(), "Bearer "+token, h, &ack); err != nil || len(ack.Commands) != count || len(ack.Confirmed) != len(h.Results) {
+			t.Fatal(ack, err)
+		}
+		return ack
+	}
+	form := url.Values{"id": {"1"}, "epoch": {h.EpochID}, "action": {"install_tuner"}, "version": {protocol.TunerRelease}, "confirmed": {"yes"}}
+	queue := func(want error) {
+		t.Helper()
+		if err := n.enqueue(form); err != want {
+			t.Fatalf("%s: got %v, want %v", form.Get("action"), err, want)
+		}
+	}
+	beat(0)
+	queue(badInput) // 旧 Agent。
+	h.Tuner = &protocol.TunerStatus{Service: true, Present: true}
+	beat(0)
+	queue(badInput) // 服务权限不能安装。
+	form = url.Values{"id": {"1"}, "epoch": {h.EpochID}, "action": {"preview_tuner"}, "version": {protocol.TunerRelease},
+		"module": {"ocserv"}, "mode": {"latency"}, "download": {"500"}, "upload": {"100"}, "rtt": {"160"}, "clients": {"20"}}
+	queue(badInput) // 恢复文件不全。
+	h.Tuner = &protocol.TunerStatus{Service: true, Present: true, RecoveryFiles: true}
+	beat(0)
+	form.Set("module", "transport")
+	queue(badInput)
+	form.Set("module", "ocserv")
+	queue(nil)
+	form.Set("action", "reload")
+	queue(badInput)
+	saved := h.Tuner
+	h.Tuner = nil
+	beat(0) // 排队后撤权。
+	h.Tuner = saved
+	cmd := beat(1).Commands[0]
+	if task := cmd.Tuner; task == nil || !task.Valid() || task.Mode != "latency" || task.Download != 500 || task.Upload != 100 || task.RTT != 160 || task.Clients != 20 {
+		t.Fatal(cmd)
+	}
+	h.Ready = false
+	h.Tuner = &protocol.TunerStatus{Service: true, Present: true, RecoveryFiles: true, RunningID: cmd.ID}
+	beat(0)
+	h.Ready, h.Tuner = true, saved
+	h.Results = []protocol.Result{{ID: cmd.ID, Code: "success"}}
+	if err := n.heartbeat(t.Context(), "Bearer "+token, h, new(protocol.Receipt)); err != invalid {
+		t.Fatal("缺少报告仍被确认", err)
+	}
+	h.Results[0].Report = &protocol.TunerReport{Recovery: true, Digest: strings.Repeat("a", 64), Budget: 8192,
+		Items: []protocol.TunerItem{{Key: "dpd", State: "change", Before: "90", Candidate: "30", Risk: "medium", Activation: "reload"}}}
+	beat(0)
+	h.Results[0].Report.Items[0].Candidate = "60"
+	beat(0) // 回执丢失再发，不能覆盖原报告。
+	p := page{Path: "/nodes", Now: time.Now()}
+	if err := p.loadNodes(n); err != nil || len(p.Nodes) != 1 || p.Nodes[0].Tuning.Report == nil || p.Nodes[0].Tuning.Groups()[0].Items[0].Candidate != "30" {
+		t.Fatal(p.Nodes, err)
+	}
+	p = page{Path: "/nodes", Now: time.Unix(p.Nodes[0].Tuning.Created+300, 0)}
+	if err := p.loadNodes(n); err != nil || p.Nodes[0].Tuning.Report != nil || !strings.Contains(p.Nodes[0].Tuning.Status, "过期") {
+		t.Fatal(p.Nodes, err)
+	}
+	queue(nil)
+}
+
 func TestWaitingNodeRates(t *testing.T) {
 	db, err := OpenDB(filepath.Join(t.TempDir(), "server.db"))
 	if err != nil {

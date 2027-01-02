@@ -31,6 +31,7 @@ cp tests/acceptance/{guest.py,setup.sh,tunnel.sh} install.sh deploy/disconnect-h
 cp deploy/sudoers/ocservpilot "$work/input/sudoers"
 cp dist/SHA256SUMS "$work/input/candidate.sha256"
 bash tests/acceptance/rpm-input.sh "$work/input" "$target"
+bash tests/acceptance/tuner-input.sh "$work/input"
 
 cd "$work"
 echo "[$DIST/$ARCH] image"

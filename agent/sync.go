@@ -193,7 +193,8 @@ func (c *reporter) heartbeats(ctx context.Context, beats, extra <-chan protocol.
 		version = info.Main.Version
 	}
 	var clock *protocol.Clock
-	var log, resultLog, firstLog errorWindow
+	var log, resultLog, firstLog, tunerLog errorWindow
+	var tunerID string
 	var done chan struct{}
 	defer func() {
 		if done != nil {
@@ -206,6 +207,7 @@ func (c *reporter) heartbeats(ctx context.Context, beats, extra <-chan protocol.
 			return
 		case <-done:
 			done = nil
+			tunerID = ""
 		case h := <-beats:
 			select {
 			case e := <-extra:
@@ -222,6 +224,14 @@ func (c *reporter) heartbeats(ctx context.Context, beats, extra <-chan protocol.
 				first, err := c.firstStatus(&h)
 				firstLog.report("读取 ocserv 首启状态失败", err)
 				h.First = first
+				if h.Ocserv == nil && h.Online != nil && !h.Partial {
+					s, err := tunerStatus(c.id.NodeID, c.server)
+					tunerLog.report("读取调优授权失败", err)
+					if s != nil {
+						s.RunningID = tunerID
+						h.Tuner = s
+					}
+				}
 			}
 			start := time.Now()
 			h.Identity, h.Version, h.NodeTime, h.Clock = c.id, version, start.Unix(), clock
@@ -236,20 +246,26 @@ func (c *reporter) heartbeats(ctx context.Context, beats, extra <-chan protocol.
 					resultLog.report("命令结果待核对", nil)
 				}
 				if err == nil && h.Ready && len(ack.Commands) > 0 {
+					for _, cmd := range ack.Commands {
+						if cmd.Tuner != nil {
+							tunerID = cmd.ID
+						}
+					}
 					done = make(chan struct{})
 					go func(finished chan struct{}) {
 						defer close(finished)
 						refresh := false
 						for _, cmd := range ack.Commands {
 							if cmd.InstallOcserv != "" && (h.Ocserv == nil || h.Ocserv.InstallTarget != cmd.InstallOcserv) ||
-								cmd.Configure != nil && !h.AllowsConfigure(cmd.Configure.Step, cmd.Configure.Ref) {
+								cmd.Configure != nil && !h.AllowsConfigure(cmd.Configure.Step, cmd.Configure.Ref) ||
+								cmd.Tuner != nil && !h.Tuner.Allows(cmd.Tuner.Step, cmd.Tuner.Module) {
 								cmd.TTL = 0 // 本轮未声明对应能力，仍按 UUID 记录拒绝或返回已执行结果。
 							}
 							refresh = refresh || cmd.Action.Kind == "unban"
 							if err := c.execute(ctx, start, cmd); err != nil {
 								slog.Error("处理命令失败", "error", err)
 							}
-							if cmd.Configure != nil {
+							if cmd.Configure != nil || cmd.Tuner != nil {
 								select {
 								case resample <- struct{}{}:
 								default:
