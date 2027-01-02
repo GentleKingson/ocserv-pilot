@@ -11,6 +11,7 @@ for pkg in ocservpilot-{agent,server}; do
     done
     cp "dist/${pkg}_${CURRENT}_$ARCH.deb" "$work/"
 done
+cp agent/ocserv.sha256 "$work/"
 cd "$work"
 [[ $OCSERV =~ ^([0-9]+\.[0-9]+\.[0-9]+)(-([1-9][0-9]*))?$ ]]
 release=${BASH_REMATCH[1]}-${BASH_REMATCH[3]:-1}
@@ -19,7 +20,7 @@ file=ocserv_$release.${target}_$ARCH.deb
 fetch() { curl -fsSL --max-time 180 "$base/$1" -o "$2"; }
 fetch_deb() {
     local hash
-    hash=$(awk -v f="$1" '$2==f {print $1}' SHA256SUMS)
+    hash=$(awk -v f="$1" '$2==f {print $1}' "${5:-SHA256SUMS}")
     [[ $hash =~ ^[0-9a-f]{64}$ ]]
     fetch "$1" "$2"
     echo "$hash  $2" | sha256sum -c -
@@ -35,5 +36,5 @@ if [[ $BASELINE != "$CURRENT" ]]; then
 fi
 printf '%s %s\n' "$BASELINE" "$CURRENT" >versions
 base=https://github.com/GentleKingson/ocserv-pkg/releases/download/$OCSERV
-fetch SHA256SUMS SHA256SUMS
-fetch_deb "$file" package.deb ocserv "$version"
+fetch_deb "$file" package.deb ocserv "$version" ocserv.sha256
+printf '%s/%s\n' "$OCSERV" "$file" >ocserv-asset

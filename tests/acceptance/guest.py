@@ -7,6 +7,7 @@ import json
 import os
 import pwd
 import re
+import secrets
 import select
 import shutil
 import socket
@@ -17,6 +18,7 @@ import traceback
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from pathlib import Path
 
 BIN = "/usr/bin/ocpilot"
@@ -206,13 +208,7 @@ def password_session(command, *, installer=False, mismatch=False, timeout=180):
     return output.decode()
 
 
-def install(old, current):
-    stage("install")
-    for pkg in (AGENT, SERVER):
-        run(*install_cmd(pkg, old))
-        assert installed(pkg, old) and state(pkg, "ActiveState") == "inactive"
-        assert state(pkg, "UnitFileState") == "disabled"
-        assert os.path.realpath(BIN) == (AGENT_BIN if pkg == AGENT else SERVER_BIN)
+def check_container_sudo():
     if RPM and Path("/run/.containerenv").exists():
         # EL 9 上 root 执行 sudo -l -U 也可能先经过 PAM。
         command = [AGENT_BIN, "privileged", "collect"]
@@ -235,6 +231,193 @@ def install(old, current):
                 shadow.chmod(0o400)
                 run(*probe)
                 stage(label + "-recovered")
+
+
+def bootstrap():
+    if not __debug__ or Path.cwd() != Path("/root") or CONFIG.exists() or CONF.exists():
+        sys.exit(2)
+    stage("bootstrap")
+    _, current = Path("versions").read_text().split()
+    asset = Path("ocserv-asset").read_text().strip()
+    target = Path("/var/www/pilot/GentleKingson/ocserv-pkg/releases/download") / asset
+    token = secrets.token_urlsafe(32)
+    version = asset.split("/")[0]
+    args = (f"set -- agent --version {current} --server {BASE} --node-id 1 "
+            f"--allow-ocserv-install --ocserv-version {version} --token {token}\n")
+    script = args + Path("install.sh").read_text()
+    # 包管理器完成后立即中断，尚未来得及记录安装日志或发布配置。
+    manager = "dnf" if RPM else "apt-get"
+    interrupt = f'{manager}() {{ command {manager} "$@" || return $?; exit 77; }}\n'
+    proc = sp.run("bash", input=interrupt + script, text=True, capture_output=True, timeout=240)
+    assert proc.returncode == 77 and installed(AGENT, current)
+    policy = Path("/etc/sudoers.d/ocservpilot-install")
+    record = CONFIG.with_name("ocserv-install.json")
+    manifest = CONFIG.with_name(".agent-install.json")
+    assert token not in manifest.read_text()
+
+    def refuse_resume(changed):
+        proc = sp.run("bash", input=changed, text=True, capture_output=True, timeout=30)
+        assert proc.returncode != 0 and not policy.exists() and not record.exists()
+        assert CONFIG.read_bytes() == Path("/usr/share/ocservpilot-agent/agent.json").read_bytes()
+
+    refuse_resume(script.replace("--node-id 1 ", "--node-id 2 ", 1))
+    refuse_resume(script.replace(f"--ocserv-version {version} ", "", 1))
+    saved_manifest = manifest.rename(manifest.with_suffix(".saved"))
+    refuse_resume(script)  # 手动装包也有初始模板，但没有接入记录。
+    saved_manifest.replace(manifest)
+    assert token not in run("bash", data=script, timeout=240)
+    check_container_sudo()
+    pid = state(AGENT, "MainPID")
+    assert pid != "0" and not CONF.exists()
+    assert policy.read_bytes() == Path("/usr/share/ocservpilot-agent/sudoers-install").read_bytes()
+    ready = dict(server=BASE, node_id=1, version=version, state="ready")
+    assert json.loads(record.read_text()) == ready
+    # 直接卸包也必须撤销尚未使用的许可。清除隔离夹具后再走一次完整安装。
+    run("env", "HOOK_DETACHED=yes", *REMOVE, AGENT)
+    assert not policy.exists() and json.loads(record.read_text()) == dict(ready, state="revoked")
+    run(*PURGE_AGENT, data="PURGE\n", timeout=180)
+    assert not record.exists() and not manifest.exists() and not CONFIG.exists()
+    assert token not in run("bash", data=script, timeout=240)
+    assert json.loads(record.read_text()) == ready and json.loads(manifest.read_text())["files"]
+    command = ["runuser", "-u", ACCOUNT, "--", "sudo", "-n", AGENT_BIN, "privileged", "install-ocserv"]
+
+    def submit(task, *, deny=False, **extra):
+        body = dict(ID=task, Version=version, Deadline=time.monotonic_ns() + 30_000_000_000, **extra)
+        result = sp.run(command, input=json.dumps(body), text=True, capture_output=True, timeout=20)
+        assert (result.returncode != 0) == deny
+
+    def finish(task, expected):
+        def finished():
+            data = json.loads(record.read_text())
+            if data.get("id") == task and data["state"] not in ("preparing", "installing"):
+                return data["state"]
+        assert wait(finished, seconds=900) == expected
+        wait(lambda: state("ocservpilot-ocserv-install", "LoadState") == "not-found")
+
+    task = str(uuid.uuid4())
+    submit(task, deny=True, URL="https://example.org")
+    # 模拟许可丢失、节点不符和写包中断。即使使用新 UUID 也不能重装。
+    saved = record.with_suffix(".saved")
+    record.rename(saved)
+    submit(task, deny=True)
+    for invalid in (dict(ready, node_id=2), dict(ready, state="installing", id=str(uuid.uuid4()))):
+        record.write_text(json.dumps(invalid))
+        submit(task, deny=True)
+        assert json.loads(record.read_text()) == invalid
+    saved.replace(record)
+    directory = os.open(CONFIG.parent, os.O_DIRECTORY)
+    try:
+        fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        rejected([AGENT_BIN, "ocserv-install-worker", task, version, str(time.monotonic_ns() + 30_000_000_000)], "已锁定")
+    finally:
+        os.close(directory)
+    assert json.loads(record.read_text()) == ready
+    # 首装前出现旧配置时必须原样保留。用一次性夹具单独走阻断分支。
+    saved.write_bytes(record.read_bytes())
+    CONF.parent.mkdir()
+    CONF.write_text("max-clients = 17\n")
+    submit(task)
+    finish(task, "blocked")
+    assert CONF.read_text() == "max-clients = 17\n"
+    submit(str(uuid.uuid4()), deny=True)
+    CONF.unlink()
+    CONF.parent.rmdir()
+    saved.chmod(0o644)
+    saved.replace(record)
+    task = str(uuid.uuid4())
+    target.write_bytes(b"corrupt")
+    submit(task)
+    finish(task, "failed")
+    assert "SHA-256" in run("journalctl", "-q", "-u", "ocservpilot-ocserv-install", "-o", "cat")
+    assert not CONF.exists()
+    submit(task, deny=True)
+    stage("bootstrap-install")
+    shutil.copyfile("package.rpm" if RPM else "package.deb", target)
+    if not RPM:
+        with open("/var/cache/apt/archives/lock", "a") as lock:
+            fcntl.lockf(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            task = str(uuid.uuid4())
+            submit(task)
+            finish(task, "failed")
+            assert not CONF.exists()
+    # 同一候选二进制运行临时中心，不占用后续升级验收的正式中心数据库。
+    stage("bootstrap-console")
+    work = Path("/run/bootstrap-center")
+    work.mkdir(mode=0o700)
+    shutil.chown(work, user="nobody")
+    config = work / "server.json"
+    config.write_text(json.dumps(dict(database=str(work / "server.db"))))
+    config.chmod(0o644)
+    Path("password").write_text(secrets.token_urlsafe(32) + "\n")
+    password_session(f"runuser -u nobody -- {AGENT_BIN} admin reset-password -config {config}")
+    center = ["systemd-run", "--collect", "--unit=bootstrap-center", "--uid=nobody", AGENT_BIN, "server", "-config", config]
+    run(*center)
+    session = login()
+    token = node_token(dict(csrf=session, action="create", name="blank", bootstrap="install"))
+    update = f"set -- agent --version {current} --server {BASE} --node-id 1 --update-token {token}\n"
+    assert token not in run("bash", data=update + Path("install.sh").read_text())
+    wait(lambda: 'id="install-1"' in request("/nodes"))
+    epoch = sql("agent", "SELECT epoch_id FROM meta")[0][0]
+    # 保留数据卸载后装回同一版本，失败后可重试的许可也必须撤销。
+    stage("bootstrap-reinstall")
+    failed = json.loads(record.read_text())
+    run("bash", "install.sh", "uninstall", "agent", timeout=180)
+    assert not policy.exists() and json.loads(record.read_text()) == dict(failed, state="revoked")
+    run(*install_cmd(AGENT, current))
+    service("start", AGENT)
+    wait(lambda: 'id="install-1"' not in request("/nodes"))
+    assert "ocserv 未安装" in request("/nodes") and not policy.exists()
+    assert sql("agent", "SELECT epoch_id FROM meta") == [[epoch]]
+    assert "[跳过] ocserv 未安装" in run(AGENT_BIN, "doctor", "agent", timeout=25)
+    submit(str(uuid.uuid4()), deny=True)
+    # 旧版卸载可能遗留可重试记录，但没有额外 sudoers，不能宣告可安装。
+    record.write_text(json.dumps(failed))
+    rejected([AGENT_BIN, "doctor", "agent"], "ocservpilot-install")
+    wait(lambda: "ocserv 待核实" in request("/nodes"))
+    assert 'id="install-1"' not in request("/nodes")
+    # 恢复隔离夹具的授权，继续验证成功任务和断网补报。
+    run("install", "-m0440", "/usr/share/ocservpilot-agent/sudoers-install", policy)
+    service("restart", AGENT)
+    pid = state(AGENT, "MainPID")
+    wait(lambda: 'id="install-1"' in request("/nodes"))
+    page = request("/operations", dict(csrf=session, action="install_ocserv", id=1, epoch=epoch, version=version))
+    task = re.search(r'data-id="([0-9a-f-]{36})"', page)[1]
+    wait(lambda: sql("agent", "SELECT result FROM commands WHERE id=?", task) == [["installing"]], interval=0.3)
+    service("stop", "bootstrap-center")
+    finish(task, "success")
+    assert state("ocserv", "ActiveState") == "inactive" and state("ocserv", "UnitFileState") == "disabled"
+    assert CONF.is_file() and state(AGENT, "MainPID") == pid
+    receipt = record.read_bytes()
+    stage("bootstrap-recovery")
+    service("restart", AGENT)
+    wait(lambda: sql("agent", "SELECT id,result,confirmed FROM commands") == [[task, "success", 0]])
+    run(*center)
+    login()
+    wait(lambda: sql("agent", "SELECT id,result,confirmed FROM commands") == [[task, "success", 1]])
+    assert "ocserv 已安装，待配置" in request("/nodes") and "软件包已核实" in request("/operations")
+    service("stop", "bootstrap-center")
+    shutil.rmtree(work)
+    script = args.split("--token")[0] + f"--token {token}\n" + Path("install.sh").read_text()
+    assert token not in run("bash", data=script)
+    submit(task, deny=True)
+    submit(str(uuid.uuid4()), deny=True)
+    assert record.read_bytes() == receipt and token.encode() not in receipt
+    assert token not in run("journalctl", "-q", "-o", "cat", "-u", AGENT, "-u", "ocservpilot-ocserv-install")
+    run("runuser", "-u", ACCOUNT, "--", "sudo", "-K")
+    run("bash", "install.sh", "uninstall", "agent", timeout=180)
+    assert record.read_bytes() == receipt and not policy.exists()
+    run(*PURGE_AGENT, data="PURGE\n", timeout=180)
+    assert not record.exists() and not policy.exists() and not CONFIG.exists() and CONF.exists()
+
+
+def install(old, current):
+    stage("install")
+    for pkg in (AGENT, SERVER):
+        run(*install_cmd(pkg, old))
+        assert installed(pkg, old) and state(pkg, "ActiveState") == "inactive"
+        assert state(pkg, "UnitFileState") == "disabled"
+        assert os.path.realpath(BIN) == (AGENT_BIN if pkg == AGENT else SERVER_BIN)
+    check_container_sudo()
     service("enable", SERVER)
     password_session(f"runuser -u {SERVER} -- {BIN} admin reset-password", timeout=90)
     service("start", SERVER)
@@ -911,6 +1094,7 @@ def acceptance(action):
         stage("recovery")
         for pkg in (SERVER, AGENT):
             assert state(pkg, "ActiveState") == "active" and state(pkg, "UnitFileState") == "enabled"
+        assert state("ocserv", "ActiveState") == "inactive" and state("ocserv", "UnitFileState") == "disabled"
         service("start", "ocserv")
         ((last,),) = sql("server", "SELECT last_heartbeat FROM nodes WHERE id=1")
         wait(lambda: sql("server", "SELECT 1 FROM nodes WHERE id=1 AND last_heartbeat > ?", last))

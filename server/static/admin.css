@@ -393,7 +393,10 @@ th.node-actions { border-top-right-radius: 10px }
 .rename-note { display: none; color: var(--muted); margin-bottom: 20px; font-size: 13px }
 #register:has([value=rename]) { margin: 0 0 0 auto; width: min(400px,100%); height: 100dvh; max-height: 100dvh; border-radius: 0 }
 #register:has([value=rename]) .rename-note { display: block }
-#register input { height: 42px }
+#register :is(input,select) { height: 42px }
+#register .enrollment { margin-top: 16px }
+#register:has([value=rename]) .enrollment,.enrollment small { display: none }
+.enrollment:has([value=yes]:checked) .manual,.enrollment:has([value=install]:checked) .permit { display: block; margin-top: 8px }
 #register [role=alert] { margin-top: 12px }
 @media (min-width: 1100px) {
   .node-board:has(> .epoch-detail) { grid-template-columns: minmax(0,1fr) clamp(316px,30%,380px) }
@@ -659,7 +662,8 @@ progress::-moz-progress-bar { background: var(--link) }
   #connections .speed.down::before { content: '↓ ' }
   #connections .connection-actions { grid-area: 1/3/3/4 }
   .connection-actions :is(.inspect,.menu) { min-height: 44px; width: 44px }
-  #connections #noMatch:not([hidden]),#connections td.empty { display: block }
+  #connections :is(#noMatch,#waiting):not([hidden]),#connections td.empty { display: block }
+  #connections #waiting td.empty { max-width: none; white-space: normal }
 }
 .audits .expand[aria-expanded=true] { font-weight: 600 }
 .audit-detail { border-left: 3px solid var(--link); padding-left: 12px }

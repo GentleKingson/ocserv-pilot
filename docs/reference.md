@@ -16,6 +16,7 @@
 | `hook disconnect` | `/etc/ocservpilot/disconnect-hook` 调用，以原子重命名写入本地断线队列 |
 | `privileged collect`、`privileged execute` | Agent 通过 `sudo -n` 采集 `occtl` 数据或执行重载、解封、断开连接 |
 | `privileged upgrade` | Agent 通过 `sudo -n` 校验升级请求并启动固定临时单元 `ocservpilot-agent-upgrade` |
+| `privileged install-ocserv` | 仅限[授权的新主机](install.md#从控制台首装-ocserv)，从标准输入校验任务 ID、版本和单调截止时间，启动 `ocservpilot-ocserv-install` |
 | `upgrade-download` | 临时升级服务以 `root` 在私有目录调用，校验 GitHub 不可变发布并下载 `SHA256SUMS` 与本机格式的 Agent 包 |
 | `server-upgrade-download` | 中心独立升级服务以 `root` 在私有目录调用，校验并下载本机格式的 Server 包 |
 
@@ -36,6 +37,8 @@
 | `/var/lib/ocservpilot/agent/` | `ocservpilot:ocservpilot` | `0700` |
 | `/var/spool/ocservpilot/disconnect/` | `root:ocservpilot` | `0770` |
 | `/etc/sudoers.d/ocservpilot` | `root:root` | `0440` |
+| `/etc/sudoers.d/ocservpilot-install` | `root:root` | `0440`（可选首装授权） |
+| `/etc/ocservpilot/ocserv-install.json` | `root:root` | `0644`（可选首装许可与回执，不含 Token） |
 | `/usr/lib/systemd/system/ocservpilot-{server,agent}.service` | `root:root` | `0644` |
 
 ## 周期与阈值
@@ -43,12 +46,13 @@
 | 项目 | 周期或判定条件 |
 | --- | --- |
 | 消费断线队列 | Agent 启动时立即执行一次，此后每 2 秒扫描一次 |
+| [空机接入](install.md#新主机先接入-agent) | 启动时及每 60 秒检查包与服务。确认等待部署时暂停连接、服务及封禁采集，心跳和历史同步照常，不判采集异常或缺样 |
 | 在线采样、心跳、命令领取、速率汇总、实时页面刷新 | 每 10 秒（Agent 启动时在消费断线队列后立即采样一次） |
 | 节点离线与采集异常 | 距最后有效心跳满 30 秒判为「离线」；心跳正常但连接快照满 30 秒未更新或本轮采集失败判为「采集异常」 |
 | 同步小时流量与连接日志 | 启动后立即同步一次，此后每 60 秒；每轮最多连续发送 10 批（每批上限各 100 条） |
 | 采集服务状态与封禁列表 | 启动时及此后每 60 秒；执行含 `unban` 的命令批次后即时补采封禁列表；满 90 秒未更新标为过期 |
 | 消失连接异常结算 | 连续至少 3 次完整采样未找到该连接，且距首次消失已满 60 秒（采样失败或不完整快照不计为消失） |
-| 运维命令有效期 | 自中心创建起 60 秒（含传输与排队）；远程升级在临时单元接管后保留 15 分钟确认窗口 |
+| 运维命令有效期 | 自中心创建起 60 秒内须启动（含传输与排队）；已下发的 Agent 升级和 ocserv 首装自创建起观察 15 分钟，超时不强停包事务 |
 | 清理过期记录 | Server 启动时及此后每 24 小时；Agent 每 24 小时 |
 
 同步失败时，Agent 保留待传批次按周期重试；若中心或网关返回 HTTP `429`、`502`、`503`、`504` 与 `Retry-After`，历史同步在等待期内自动退避。

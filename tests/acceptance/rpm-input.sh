@@ -15,8 +15,9 @@ asset() {
     echo "$hash  $input/$2" | sha256sum -c -
 }
 base=https://github.com/GentleKingson/ocserv-pkg/releases/download/$OCSERV
-fetch SHA256SUMS "$work/sums"
+cp agent/ocserv.sha256 "$work/sums"
 asset "ocserv-$OCSERV.$target.$machine.rpm" package.rpm
+printf '%s/ocserv-%s.%s.%s.rpm\n' "$OCSERV" "$OCSERV" "$target" "$machine" >"$input/ocserv-asset"
 for version in "$CURRENT" "$BASELINE"; do
     [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$ ]]
     evr=${version/-rc./-0.rc.}

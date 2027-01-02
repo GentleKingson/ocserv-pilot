@@ -50,9 +50,46 @@ curl -fsSL https://raw.githubusercontent.com/GentleKingson/ocserv-pilot/main/ins
 2. 核对中心地址、节点 ID 及[主配置路径](#配置断线-hook)，在节点主机粘贴执行。
 3. 脚本检查 `occtl`、写入 `/etc/ocservpilot/agent.json`（`root:ocservpilot 0640`）、配置断线 Hook 并启动 `ocservpilot-agent`。回到控制台「节点」页，看到「最后心跳」更新即表示接入成功。
 
+### 新主机先接入 Agent
+
+主分支支持在未安装 `ocserv` 的主机上先启动 Agent。使用包含此功能的发布包，先升级中心；旧版或未注入打包版本的控制台没有这些选项。**若要从控制台安装 ocserv，首次接入前请直接按[控制台首装](#从控制台首装-ocserv)操作。**
+
+1. 确认主机没有其他路径或自定义服务运行的 `ocserv`。在「添加节点」选择「新主机，仅安装 Agent」，复制命令到节点主机执行。命令带 `--allow-ocserv-install`，不带 `--ocserv-version`，不会授予中心安装软件的权限。脚本和 Agent 均锁定为中心版本。不要附加 `OCSERV_CONF`。
+2. 脚本核对包状态、常用程序与配置路径、进程和 `ocserv.service`。发现已有安装、残留或查询失败时停止，请先核对现场。通过后脚本写入 Agent 配置并启动服务，不创建或改写 `ocserv` 配置。中断后可用同一命令继续。
+3. 在「节点」确认「最后心跳」更新、状态为「在线 · ocserv 未安装」。Agent 每 10 秒发心跳，每分钟复查包和服务。装好软件包但服务尚未启动时，页面显示「已安装，未启动」，展开节点可核对系统、架构和包版本。等待期间连接数显示「—」，不参与速率汇总。
+4. 在节点上安装和配置 `ocserv`，启用 `use-occtl = true` 并[配置断线 Hook](node.md#配置断线-hook)。校验配置后启动 `ocserv.service`，无需重装或重启 Agent。首次有效采样入库后，该数据库永久进入常规监控，以后停服仍报采集异常。
+
+### 从控制台首装 ocserv
+
+主分支提供此可选入口，须使用包含首装功能的同版中心、安装脚本和 Agent 包。**只装一次 `ocserv-pkg` 的 `1.6.1-3` 和系统依赖，不启动 VPN，不设置开机自启。** 已有节点、手动安装 Agent、更新 Token 和升级均不追加许可。
+
+在新节点上准备好可用的 APT 索引或 DNF 软件源。支持 Debian 12/13、Ubuntu 22.04/24.04、Rocky Linux 和 AlmaLinux 9/10 的 amd64、arm64。EL 请先准备 EPEL、CRB。Agent 不添加软件源；请勿同时手工装包或升级。
+
+1. 确认没有自定义安装的 `ocserv`。在「节点 → 添加节点」选择「新主机，允许首次安装 ocserv」。核对命令带有 `--allow-ocserv-install --ocserv-version 1.6.1-3`，在新主机上执行，不要附加 `OCSERV_CONF`。
+2. 脚本检查空机后，为 `ocservpilot` 账户增加一条精确的 sudo 授权，把许可绑定到中心地址、节点 ID 和版本。看到「一次性首装许可」和「Agent 已启动」后，等待「最后心跳」更新。此时尚未安装 `ocserv`。
+3. 展开节点详情，核对系统、架构和目标版本，点击「安装 ocserv」，再次确认节点名称和版本后点击「确认安装」。前往「运维 → 操作记录」查看进度。安装与 Agent 升级不能同时提交。
+4. 操作记录显示「成功 · 软件包已核实」，节点显示「ocserv 已安装，待配置」。请在节点上核对证书、认证和网络，启用 `use-occtl = true` 并[配置断线 Hook](node.md#配置断线-hook)，再自行启动服务。Agent 会自动开始采集。
+
+### 在节点本机首装 ocserv
+
+也可以在完成上节第 1、2 步后，直接在节点主机执行以下命令，跳过网页提交。两种方式共用一次许可，本机发起的任务不写入中心操作记录。
+
+```sh
+python3 -I -c 'import json,time,uuid; print(json.dumps(dict(ID=str(uuid.uuid4()), Version="1.6.1-3", Deadline=time.monotonic_ns()+60000000000)))' | sudo /usr/bin/ocpilot-agent privileged install-ocserv
+```
+
+命令只等待临时服务启动。Agent 从固定的 GitHub 发布下载本机包，核对内置 SHA-256、包名、版本和架构，预取依赖并再次确认主机仍为空机。在节点主机查看回执与服务状态：
+
+```sh
+sudo cat /etc/ocservpilot/ocserv-install.json
+systemctl show ocserv.service -p ActiveState -p UnitFileState
+```
+
+`state` 为 `success` 且服务为 `inactive`、`disabled` 时，软件包已装好。软件包会写入默认配置，RPM 还可能生成自签名证书。请自行核对证书、认证、网络和断线 Hook，再启动服务。其他状态见[首装排错](troubleshooting.md#核对-ocserv-首装结果)。
+
 ### 版本选择与 Token 轮换
 
-添加节点时，正式版中心查询 GitHub 最新正式版，候选版（RC）中心从最近 100 条发布中选取发布时间最新的 RC；查询超过 3 秒或失败时，弹窗会标明回退为中心当前版本。命令中的脚本标签与 `--version` 均锁定为所选版本。
+接入已有 `ocserv` 时，正式版中心查询 GitHub 最新正式版，候选版（RC）中心从最近 100 条发布中选取发布时间最新的 RC；查询超过 3 秒或失败时，弹窗会标明回退为中心当前版本。命令中的脚本标签与 `--version` 均锁定为所选版本。
 
 在控制台轮换 Token 后旧值立即失效。新命令改用 `--update-token` 与中心版本，只更新凭据并重启 Agent，不会升级软件包或改变数据库 ID。双端版本不一致时，可将命令中的脚本标签与 `--version` 一并改为节点已装版本，或[手动修改配置文件更新 Token](troubleshooting.md#token-丢失或认证失败)。
 
@@ -75,6 +112,8 @@ sudo OCSERV_CONF=/etc/ocserv/custom.conf bash
 语法检查未通过时原配置不变。`occtl reload` 失败时脚本自动还原备份；若期间有人并发编辑了配置，脚本会停止还原以防覆盖改动。
 
 ## 重复执行与中断恢复
+
+选择「允许首次安装 ocserv」时，脚本在安装 Agent 包前将中心地址、节点 ID、Agent 版本和 ocserv 版本写入 `/etc/ocservpilot/.agent-install.json`，不记录 Token。若装包后配置仍是初始模板，请重跑原命令。脚本会重新检查空机和安装记录；记录缺失、参数不符或已有 Agent 数据库时不会签发许可。
 
 首次安装期间，脚本创建 `/etc/ocservpilot/.<角色>-installing` 记录进度，服务成功启动后删除该目录。重复执行同一命令的处理规则如下：
 

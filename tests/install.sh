@@ -205,6 +205,33 @@ PY
 if node=8 render_agent >"$work/new" 2>"$work/error"; then exit 1; fi
 [[ ! -s $work/new && $(<"$work/error") == '中心地址或节点 ID 不同，拒绝覆盖' ]]
 
+# 空机选项不能改造已有节点；续装不改凭据，轮换不改变原接入方式。
+(
+    bootstrap=yes
+    mode=--token
+    if render_agent >"$work/new" 2>"$work/error"; then exit 1; fi
+    grep -q '已有节点不能改为空机' "$work/error"
+    installed=''
+    if render_agent >"$work/new" 2>"$work/error"; then exit 1; fi
+    grep -q '不支持空机接入' "$work/error"
+    config=deploy/config/agent.json
+    render_agent >"$work/blank.json"
+    config=$work/blank.json
+    installed=yes
+    secret=$(printf 'A%.0s' {1..43})
+    [[ -z $(render_agent) ]]
+    mode=--update-token
+    bootstrap=''
+    render_agent >"$work/new"
+    python3 -I - "$config" "$work/new" <<'PY'
+import json, sys
+with open(sys.argv[1]) as f, open(sys.argv[2]) as g:
+    old, new = json.load(f), json.load(g)
+assert old['bootstrap'] is True and old['token'] != new['token']
+assert new == dict(old, token='A'*43)
+PY
+)
+
 # 模拟外部 reload 失败，检查真实文件和备份。
 conf=$work/ocserv.conf
 echo 'use-occtl = true' >"$conf"
@@ -312,6 +339,14 @@ for args in 'uninstall server' 'uninstall agent --force' 'uninstall agent --purg
     if (main $args) 2>"$work/error"; then exit 1; fi
     grep -q '用法：install.sh uninstall agent' "$work/error"
 done
+for args in 'server' 'agent --update-token invalid' 'agent --allow-ocserv-install' 'agent --token invalid'; do
+    if (main $args --allow-ocserv-install) 2>"$work/error"; then exit 1; fi
+    grep -Eq '仅限 Agent|空机接入须使用' "$work/error"
+done
+for args in 'server' 'agent' 'agent --allow-ocserv-install --ocserv-version 1.6.1-3' 'agent --allow-ocserv-install --ocserv-version latest'; do
+    if (main $args --ocserv-version 1.6.1-3) 2>"$work/error"; then exit 1; fi
+    grep -q -- '--ocserv-version' "$work/error"
+done
 
 # 只替代外部服务和包管理器，使用真实配置文件、迁移和只读 SQLite 检查。
 agent_tools >"$work/agent.py"
@@ -409,6 +444,33 @@ tools['uninstall'](info, False)
 assert conf.read_bytes() == b'use-occtl = true\n\nmax-clients = 23\n'
 assert state == 'config-files' and not active and event.exists() and db.exists()
 conn.close()
+
+# 无主配置时，必须同时有空机接入记录和明确的未安装证据。
+conf.unlink()
+state, active = 'installed', True
+tools['config'] = root / 'blank.json'
+missing = subprocess.CompletedProcess([], 1, '', 'dpkg-query: no packages found matching ocserv\n')
+unit = subprocess.CompletedProcess([], 0, 'LoadState=not-found\nActiveState=inactive\n', '')
+def blank_run(*args, **kwargs):
+    if args[:3] == ('systemctl', 'show', 'ocserv.service'):
+        return unit
+    return run(*args, **kwargs)
+tools['run'] = blank_run
+with patch('os.path.lexists', return_value=False), patch.object(Path, 'glob', return_value=[]), patch('subprocess.run') as query:
+    for reply in (subprocess.CompletedProcess([], 0, 'installed 1.6.1', ''),
+                  subprocess.CompletedProcess([], 0, 'config-files 1.6.1', ''), subprocess.CompletedProcess([], 1, '', 'db error')):
+        query.return_value = reply
+        try:
+            tools['uninstall'](info, False)
+            raise AssertionError('accepted installed package or failed query')
+        except SystemExit as e:
+            assert '包状态' in str(e) and active
+    query.return_value = missing
+    tools['check_blank']()
+    query.return_value = subprocess.CompletedProcess([], 0, 'not-installed ', '')
+    tools['uninstall'](info, False)
+    assert state == 'config-files' and not active and not conf.exists() and db.exists()
+tools['run'] = run
 
 # 只能删除已记录且内容未变的备份。未记录和事后被编辑的文件都要留下。
 tools.update(etc=root, data=root / 'data' / 'agent', manifest=root / 'record', owner=root / 'owner', remove_account=lambda: None)

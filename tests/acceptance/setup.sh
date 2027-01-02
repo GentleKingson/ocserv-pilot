@@ -15,17 +15,16 @@ elif [[ -f package.rpm ]]; then
     if rpm -q ocserv; then exit 1; fi
     [[ $(rpm -qp package.rpm) == "ocserv-$3.$(uname -m)" ]]
     dnf -y install epel-release
-    dnf -y --enablerepo=crb --setopt=install_weak_deps=False install ./package.rpm \
+    dnf -y --enablerepo=crb --setopt=install_weak_deps=False install dnf-plugins-core \
         sudo openconnect nginx openssl ca-certificates iproute python3 util-linux /usr/sbin/alternatives \
         shadow-utils policycoreutils procps-ng diffutils findutils gawk tar caddy /usr/bin/curl
-    [[ $(rpm -q ocserv) == "ocserv-$3.$(uname -m)" ]]
+    dnf config-manager --set-enabled crb
     if [[ $4 == vm ]]; then echo '127.0.0.1 github.com' >>/etc/hosts; fi
 else
     [[ $VERSION_CODENAME == "$1" && $(dpkg --print-architecture) == "$2" ]]
     export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l
     if dpkg-query -W ocserv; then exit 1; fi
-    apt-get install -y --no-remove --no-install-recommends ./package.deb curl sudo openconnect nginx openssl ca-certificates iproute2 python3
-    [[ $(dpkg-query -W -f='${Version}' ocserv) == "$3" ]]
+    apt-get install -y --no-remove --no-install-recommends curl sudo openconnect nginx openssl ca-certificates iproute2 python3
 fi
 if [[ $4 == vm ]]; then
     [[ -f package.rpm && $(getenforce) == Enforcing ]]
@@ -64,8 +63,6 @@ else
     install -m644 ca.crt /usr/local/share/ca-certificates/pilot.crt
     update-ca-certificates
 fi
-install -m600 tls.key /etc/ocserv/
-install -m644 tls.crt ca.crt /etc/ocserv/
 cat >/etc/nginx/conf.d/pilot.conf <<'EOF'
 server {
     listen 8443 ssl;
@@ -85,6 +82,9 @@ dir=/var/www/pilot$release/download/v$current
 install -d -m755 "$dir"
 install -m644 install.sh /var/www/pilot/install.sh
 install -m644 candidate.sha256 "$dir/SHA256SUMS"
+asset=/var/www/pilot/GentleKingson/ocserv-pkg/releases/download/$(<ocserv-asset)
+install -d -m755 "$(dirname "$asset")"
+install -m644 /dev/null "$asset"
 if [[ -f package.rpm ]]; then
     evr=${current/-rc./-0.rc.}
     if [[ $evr == "$current" ]]; then evr+=-1; fi
@@ -113,6 +113,14 @@ systemctl restart nginx
 [[ $(curl -fsS --max-time 10 -w '%{remote_ip}' -o downloaded.sha256 \
     "https://github.com$release/download/v$current/SHA256SUMS") == 127.0.0.1 ]]
 cmp candidate.sha256 downloaded.sha256
+python3 -c 'import guest; guest.bootstrap()' >&3
+if [[ -f package.rpm ]]; then
+    [[ $(rpm -q ocserv) == "ocserv-$3.$(uname -m)" ]]
+else
+    [[ $(dpkg-query -W -f='${Version}' ocserv) == "$3" ]]
+fi
+install -m600 tls.key /etc/ocserv/
+install -m644 tls.crt ca.crt /etc/ocserv/
 openssl rand -hex 20 > password
 openssl rand -hex 20 > vpn-password
 openssl rand -hex 6 > username

@@ -97,8 +97,7 @@ func doctor(ctx context.Context, role string) (err error) {
 		return err
 	}
 	if role == "agent" {
-		if err := errors.Join(checkPath(ocserv.OcctlPath(), 0, 0, 0755),
-			checkPath(ocserv.Spool, 0, cred.Gid, os.ModeDir|0770),
+		if err := errors.Join(checkPath(ocserv.Spool, 0, cred.Gid, os.ModeDir|0770),
 			checkPath("/etc/ocservpilot/disconnect-hook", 0, 0, 0755),
 			checkPath("/usr/share/ocservpilot-agent/upgrade-agent", 0, 0, 0755),
 			checkPath("/etc/sudoers.d/ocservpilot", 0, 0, 0440)); err != nil {
@@ -107,7 +106,20 @@ func doctor(ctx context.Context, role string) (err error) {
 		if err := exec.CommandContext(ctx, "/usr/sbin/visudo", "-c").Run(); err != nil {
 			return fmt.Errorf("visudo -c: %w", err)
 		}
-		for _, action := range []string{"collect", "execute", "upgrade"} {
+		actions := []string{"collect", "execute", "upgrade"}
+		_, policyErr := os.Lstat("/etc/sudoers.d/ocservpilot-install")
+		hasPolicy := !errors.Is(policyErr, os.ErrNotExist)
+		if err := agent.CheckInstallPolicy(hasPolicy); err != nil {
+			return err
+		}
+		if hasPolicy {
+			if err := errors.Join(checkPath("/etc/sudoers.d/ocservpilot-install", 0, 0, 0440),
+				checkPath("/etc/ocservpilot/ocserv-install.json", 0, 0, 0644)); err != nil {
+				return err
+			}
+			actions = append(actions, "install-ocserv")
+		}
+		for _, action := range actions {
 			if err := exec.CommandContext(ctx, "/usr/bin/sudo", "-n", "-l", "-U", name, binaryPath, "privileged", action).Run(); err != nil {
 				return fmt.Errorf("未确认 privileged %s 授权: %w", action, err)
 			}
@@ -165,6 +177,32 @@ func serviceChecks(ctx context.Context, role, path string, cfg *agent.Config) er
 			fmt.Println("[告警] 扣除半程延迟后时钟偏差超过 30 秒")
 		}
 	}
+	spoolErr := unix.Access(ocserv.Spool, unix.R_OK|unix.W_OK|unix.X_OK)
+	if spoolErr != nil {
+		spoolErr = fmt.Errorf("断线队列 %s: %w", ocserv.Spool, spoolErr)
+	}
+	var waiting bool
+	if err := db.QueryRow(`SELECT waiting_for_ocserv FROM meta`).Scan(&waiting); err != nil {
+		return errors.Join(centerErr, err, spoolErr)
+	}
+	if waiting {
+		setup, err := agent.ProbeSetup(ctx)
+		if err != nil {
+			return errors.Join(centerErr, err, spoolErr)
+		}
+		if setup != nil {
+			if setup.PackageVersion == "" {
+				fmt.Println("[跳过] ocserv 未安装，跳过 occtl 和 TUN 检查")
+			} else {
+				fmt.Printf("[跳过] ocserv %s 尚未启动，跳过 users 和 TUN 检查\n", setup.PackageVersion)
+				err = checkPath(ocserv.OcctlPath(), 0, 0, 0755)
+			}
+			return errors.Join(centerErr, err, spoolErr)
+		}
+	}
+	if err := checkPath(ocserv.OcctlPath(), 0, 0, 0755); err != nil {
+		return errors.Join(centerErr, err, spoolErr)
+	}
 	users, err := agent.SampleUsers(ctx)
 	if err != nil {
 		err = fmt.Errorf("users 采集或解析失败: %w", err)
@@ -180,10 +218,6 @@ func serviceChecks(ctx context.Context, role, path string, cfg *agent.Config) er
 		if err == nil {
 			fmt.Printf("[通过] %d 条在线连接身份字段与 TUN 计数可读\n", len(users))
 		}
-	}
-	spoolErr := unix.Access(ocserv.Spool, unix.R_OK|unix.W_OK|unix.X_OK)
-	if spoolErr != nil {
-		spoolErr = fmt.Errorf("断线队列 %s: %w", ocserv.Spool, spoolErr)
 	}
 	return errors.Join(centerErr, err, spoolErr)
 }

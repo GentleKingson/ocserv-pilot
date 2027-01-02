@@ -75,6 +75,35 @@ func TestCommandRecovery(t *testing.T) {
 	checkRows(t, &ledger{db: c.db}, "commands WHERE confirmed=1", 2)
 }
 
+func TestOcservInstallRecovery(t *testing.T) {
+	_, c, _ := setupSync(t)
+	c.canUpgrade = true
+	cmd := protocol.Command{Identity: c.id, ID: uuid.NewString(), TTL: 1, InstallOcserv: protocol.OcservRelease}
+	if err := c.execute(t.Context(), time.Now().Add(-time.Minute), cmd); err != nil {
+		t.Fatal(err)
+	}
+	cmd.ID = uuid.NewString()
+	cmd.Action.Kind = "reload"
+	if err := c.execute(t.Context(), time.Now(), cmd); err != nil {
+		t.Fatal(err)
+	}
+	cmd.ID = uuid.NewString()
+	if _, err := c.db.Exec(`INSERT INTO commands(id,node_id,epoch_id,result) VALUES(?,?,?,'installing')`, cmd.ID, c.id.NodeID, c.id.EpochID); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.recoverCommands(); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.execute(t.Context(), time.Now(), cmd); err != nil {
+		t.Fatal(err)
+	}
+	var h protocol.Heartbeat
+	if err := c.results(&h); err != nil || len(h.Results) != 2 || h.Results[0].Code != "rejected" || h.Results[1].Code != "expired" {
+		t.Fatal(h.Results, err)
+	}
+	checkRows(t, &ledger{db: c.db}, "commands WHERE result='installing' AND confirmed=0", 1)
+}
+
 func TestUpgradeRecovery(t *testing.T) {
 	center, c, _ := setupSync(t)
 	id := uuid.NewString()

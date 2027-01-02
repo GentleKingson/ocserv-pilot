@@ -116,10 +116,15 @@
 <h2 id="register-title">添加节点</h2>
 <p class="rename-note">只修改显示名称，节点 ID 和 Token 保持不变。</p>
 <label>节点名称<input name="name" required autofocus maxlength="64" placeholder="例如：tokyo-edge-01"></label>
+{{if and packaged release}}<div class="enrollment">
+<label>接入方式<select name="bootstrap"><option value="">接入已有 ocserv</option><option value="yes">新主机，仅安装 Agent</option><option value="install">新主机，允许首次安装 ocserv</option></select></label>
+<small class="manual">请确认主机没有自定义安装的 ocserv。接入后需手动安装和配置 ocserv。</small>
+<small class="permit">请确认主机没有自定义安装的 ocserv。执行接入命令将授权中心首装 ocserv {{ocservRelease}}，需在节点详情中另行确认安装。</small>
+</div>{{end}}
 <p role="alert"></p>
 <footer><button class="secondary" type="button">取消</button><button name="action" value="create">添加节点</button></footer>
 </form></dialog>
-<dialog id="token" data-version="{{release}}">
+<dialog id="token" data-version="{{release}}" data-ocserv="{{ocservRelease}}">
 <h2>保存节点 Token</h2>
 <p class="notice">仅展示一次，关闭后无法找回。请妥善保存，手动配置时填入 agent.json。</p>
 <pre></pre>
@@ -152,11 +157,11 @@
 {{end}}
 </body></html>{{end}}
 
-{{define "overview"}}
+{{define "overview"}}{{$waiting := .WaitingOnly}}
 <section class="metrics overview" data-refresh="metrics">
 <a href="/nodes"><span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h18v7H3z M3 14h18v7H3z M7 6.5h1M7 17.5h1"/></svg> 在线节点</span><b>{{.Online}} <small>/ {{len .Nodes}}</small></b></a>
-<a href="/online"><span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M2 21q0-7 7-7t7 7 M17 4q6 3 0 7m1 4q4 1 4 6"/></svg> 在线用户</span><b>{{.Users}}</b></a>
-<a href="/online"><span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7 0l4-4a5 5 0 0 0-7-7l-2 2 M14 11a5 5 0 0 0-7 0l-4 4a5 5 0 0 0 7 7l2-2"/></svg> 活跃连接</span><b>{{.Connections}}</b></a>
+<a href="/online"><span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M2 21q0-7 7-7t7 7 M17 4q6 3 0 7m1 4q4 1 4 6"/></svg> 在线用户</span><b>{{if $waiting}}—{{else}}{{.Users}}{{end}}</b></a>
+<a href="/online"><span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7 0l4-4a5 5 0 0 0-7-7l-2 2 M14 11a5 5 0 0 0-7 0l-4 4a5 5 0 0 0 7 7l2-2"/></svg> 活跃连接</span><b>{{if $waiting}}—{{else}}{{.Connections}}{{end}}</b></a>
 <div><span class="up"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21V3l-7 7m7-7 7 7"/></svg> 上传速率</span><b>{{if .ValidRates}}{{template "value" (printf "%s/s" (rate .Up))}}{{else}}—{{end}}</b></div>
 <div><span class="down"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18l-7-7m7 7 7-7"/></svg> 下载速率</span><b>{{if .ValidRates}}{{template "value" (printf "%s/s" (rate .Down))}}{{else}}—{{end}}</b></div>
 </section>
@@ -189,6 +194,7 @@
 <tr data-state="{{if or (eq .State "部分数据") (eq .State "采集异常")}}异常{{else}}{{.State}}{{end}}"{{if .ServiceStale}} data-service-stale{{end}}>
 <td class="node-name"><button class="plain expand node-toggle" id="node-{{.ID}}" aria-controls="epoch-{{.ID}}" aria-expanded="false"><span>{{.Name}} <small>#{{.ID}}</small></span></button></td>
 <td class="node-state"><div class="node-status">{{template "state" .}}
+{{if .InstallStatus}}<a href="/operations">{{.InstallStatus}}</a>{{else}}{{with .Ocserv}}<small>{{template "setup" .}}</small>{{end}}{{end}}
 {{if .ServiceStale}}<span class="tag partial">服务状态未更新</span>{{else if .RecentRestart}}<span class="tag partial">近期重启</span>{{end}}
 {{if and .Clock .Clock.Warning}}<span class="tag partial">时钟偏差过高</span>{{end}}
 {{if .Pending}}<span class="tag partial">数据库待确认 {{len .Pending}}</span>{{end}}
@@ -223,7 +229,20 @@
 <input type="hidden" name="id" value="{{$node.ID}}"><input type="hidden" name="epoch" value="{{.}}">
 待确认 <code>{{.}}</code><button id="confirm-{{$node.ID}}-{{.}}" name="action" value="confirm" data-title="确认新数据库 ID？">确认新数据库 ID</button></form>
 {{end}}
-{{if .Authorized}}
+{{if .Ocserv}}{{with .Ocserv}}
+<div class="service-heading">{{if $node.InstallStatus}}{{$node.InstallStatus}}{{else}}{{template "setup" .}}{{end}}</div>
+<div class="node-facts"><span>系统 <code>{{.Platform}} · {{.Arch}}</code></span>
+{{with .PackageVersion}}<span>软件包版本 <code>{{.}}</code></span>{{end}}
+{{if $node.InstallStatus}}<a href="/operations">查看安装记录</a>
+{{else if $node.InstallTarget}}<span>目标版本 <code>{{$node.InstallTarget}}</code></span>
+<form action="/operations" method="post" data-node-name="{{nodeLabel $node.Name $node.ID}}">{{template "csrf" $.CSRF}}{{template "target" $node}}
+<input type="hidden" name="version" value="{{$node.InstallTarget}}">
+<button id="install-{{$node.ID}}" name="action" value="install_ocserv" aria-haspopup="dialog" data-title="首次安装 ocserv？" data-confirm="ocserv {{$node.InstallTarget}}">安装 ocserv</button></form>
+{{else if eq .State "blocked"}}<p>请在节点上核对首装许可、软件包和配置残留。<a href="/operations">查看操作记录</a></p>
+{{else if .PackageVersion}}<p>请在节点上核对证书和认证，启用 use-occtl 并配置断线 Hook。启动 ocserv 后，Agent 会自动开始采集。</p>
+{{else if .InstallTarget}}<p>请先处理{{if $node.Pending}}待确认的数据库 ID{{else}}Agent 升级任务{{end}}。</p>
+{{else}}<p>请在节点上安装 ocserv，启用 use-occtl 并配置断线 Hook。启动 ocserv 后，Agent 会自动开始采集。</p>{{end}}</div>
+{{end}}{{else if .Authorized}}
 {{$old := or .ServiceStale (.Offline $.Now)}}
 <div class="service-heading">ocserv 运行状态<small>{{if .StatusAt.IsZero}}等待上报{{else}}{{if $old}}上次成功{{else}}更新于{{end}} <time title="{{$.StampTZ .StatusAt.Unix}}">{{$.Relative .StatusAt.Unix}}</time>{{end}}</small></div>
 {{if .ServiceStale}}<p class="service-note">心跳正常，服务状态未更新。请检查 occtl 和 Agent 日志。</p>
@@ -246,13 +265,14 @@
 {{else}}<tr><td colspan="6" class="empty">尚未添加任何节点</td></tr>{{end}}
 <tr id="no-nodes" hidden><td colspan="6" class="empty">没有符合该状态的节点</td></tr>
 </tbody></table></div></div>{{end}}
-{{define "state"}}<span class="tag {{if .Fresh}}{{if .Partial}}partial{{else}}fresh{{end}}{{else if .Stale}}danger{{else if .Authorized}}waiting{{end}}">{{.State}}</span>{{end}}
+{{define "setup"}}ocserv {{if .RunningID}}安装中{{else if eq .State "blocked"}}待核实{{else if eq .State "installed"}}已安装，待配置{{else if .PackageVersion}}已安装，未启动{{else}}未安装{{end}}{{end}}
+{{define "state"}}<span class="tag {{if or .Fresh .Ocserv}}{{if .Partial}}partial{{else}}fresh{{end}}{{else if .Stale}}danger{{else if .Authorized}}waiting{{end}}">{{.State}}</span>{{end}}
 
 {{define "online"}}
-<section class="connection-list"><div class="row"><h2 id="connection-list-title" tabindex="-1">{{.Connections}} 条连接 · {{.Users}} 位用户</h2>
+<section class="connection-list"><div class="row"><h2 id="connection-list-title" tabindex="-1">{{if .WaitingOnly}}暂无连接数据{{else}}{{.Connections}} 条连接 · {{.Users}} 位用户{{end}}</h2>
 <select id="connection-order" aria-label="连接排序"><option value="-1">默认排序</option></select></div>
 <details class="snapshots" hidden><summary></summary>
-<div data-refresh="snapshots">{{range .Nodes}}{{if or (not .Fresh) .Partial}}<span class="snapshot" data-node="{{.ID}}" data-state="{{.State}}">{{nodeLabel .Name .ID}} {{template "state" .}} {{if not .OnlineAt.IsZero}}上次采样 <time title="{{$.StampTZ .OnlineAt.Unix}}">{{$.ShortStamp .OnlineAt.Unix}}</time>{{end}}</span>{{end}}{{end}}</div></details>
+<div data-refresh="snapshots">{{range .Nodes}}{{if and (not .Ocserv) (or (not .Fresh) .Partial)}}<span class="snapshot" data-node="{{.ID}}" data-state="{{.State}}">{{nodeLabel .Name .ID}} {{template "state" .}} {{if not .OnlineAt.IsZero}}上次采样 <time title="{{$.StampTZ .OnlineAt.Unix}}">{{$.ShortStamp .OnlineAt.Unix}}</time>{{end}}</span>{{end}}{{end}}</div></details>
 <div class="scroll"><table id="connections"><thead><tr>
 <th><button class="sort">用户名</button></th><th><button class="sort">客户端 IP</button></th><th><button class="sort">VPN IP</button></th><th><button class="sort">时长</button></th><th><button class="sort">已上传</button></th><th><button class="sort">已下载</button></th><th><button class="sort">上传速率</button></th><th><button class="sort">下载速率</button></th><th><button class="sort">节点</button></th><th>操作</th></tr></thead><tbody data-refresh="connections">
 {{range .Nodes}}{{$node:=.}}{{range .Online}}
@@ -276,5 +296,6 @@
 <button class="plain warn" name="action" value="disconnect" data-title="断开连接？" data-confirm="断开 {{.Username}} 的连接（PID {{.PID}}）">断开连接</button>
 {{if not $node.Partial}}<button class="plain warn" name="action" value="user" data-title="断开该用户全部连接？" data-confirm="断开 {{.Username}} 当前的全部连接">断开该用户全部连接</button>{{end}}</form>{{end}}</div></td></tr>
 {{end}}{{end}}
-<tr id="noMatch"><td colspan="10" class="empty">{{if not .Nodes}}尚未添加任何节点 · <a href="/nodes">添加节点 →</a>{{else if not .Connections}}当前无活跃连接{{else if or .Incomplete (ne .Online (len .Nodes))}}无匹配连接（部分节点数据暂不可用）{{else}}无匹配连接{{end}}</td></tr>
+<tr id="waiting" {{if not .WaitingOnly}}hidden{{end}}><td colspan="10" class="empty">等待 ocserv 启动后采集连接</td></tr>
+<tr id="noMatch" {{if .WaitingOnly}}hidden{{end}}><td colspan="10" class="empty">{{if not .Nodes}}尚未添加任何节点 · <a href="/nodes">添加节点 →</a>{{else if not .Connections}}当前无活跃连接{{else if or .Incomplete (ne .Online (len .Nodes))}}无匹配连接（部分节点数据暂不可用）{{else}}无匹配连接{{end}}</td></tr>
 </tbody></table></div></section>{{end}}

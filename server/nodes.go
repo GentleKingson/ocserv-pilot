@@ -53,7 +53,7 @@ type serviceStatus struct {
 
 // 只有连续收到的同一世代样本才能比较。普通心跳和解封后的补采不推进基线。
 func (s *Snapshot) updateService(now time.Time, status *serviceStatus) {
-	if s.Offline(now) {
+	if s.Offline(now) || s.Ocserv != nil {
 		s.WaitingSince = now
 		s.FailureDelta, s.RestartedAt = nil, time.Time{}
 	}
@@ -121,25 +121,46 @@ func (n *Nodes) Create(name string) (int64, string, error) {
 
 func (n *Nodes) Rotate(id int64) (string, error) {
 	token, hash := issue()
-	if err := n.db.QueryRow(`UPDATE nodes SET token_hash=? WHERE id=? RETURNING id`, hash, id).Scan(&id); err != nil {
+	if err := n.changeToken(id, hash); err != nil {
 		return "", err
 	}
 	return token, nil
 }
 
 func (n *Nodes) Revoke(id int64) error {
+	return n.changeToken(id, nil)
+}
+
+func (n *Nodes) changeToken(id int64, hash []byte) error {
 	ctx := context.Background()
 	conn, err := n.db.Conn(ctx)
 	if err != nil {
 		return err
 	}
 	defer conn.Close()
-	if err := conn.QueryRowContext(ctx, `UPDATE nodes SET token_hash=NULL,last_heartbeat=NULL WHERE id=? RETURNING id`, id).Scan(&id); err != nil {
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := tx.QueryRow(`UPDATE nodes SET token_hash=?1,last_heartbeat=CASE WHEN ?1 IS NOT NULL THEN last_heartbeat END WHERE id=?2 RETURNING id`, hash, id).Scan(&id); err != nil {
+		return err
+	}
+	// 停止投递及重发。已启动的单元仍可在新凭据生效后补报结果。
+	if _, err := tx.Exec(`UPDATE commands SET expires_at=unixepoch() WHERE node_id=? AND result IS NULL
+ AND expires_at>unixepoch() AND json_extract(action,'$.InstallOcserv') IS NOT NULL`, id); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
 		return err
 	}
 	n.mu.Lock()
-	delete(n.latest, id)
-	delete(n.pendingRates, id)
+	if hash == nil || n.latest[id].Ocserv != nil {
+		delete(n.latest, id)
+	}
+	if hash == nil {
+		delete(n.pendingRates, id)
+	}
 	n.mu.Unlock()
 	return nil
 }

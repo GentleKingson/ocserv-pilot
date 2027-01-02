@@ -50,6 +50,34 @@ type Clock struct{ Offset, RTT float64 }
 
 func (c Clock) Warning() bool { return math.Abs(c.Offset)-c.RTT/2 > 30 }
 
+const OcservRelease = "1.6.1-3"
+
+// OcservSetup 只在新主机首次启动 ocserv 前上报，未安装时版本为空。
+type OcservSetup struct {
+	Platform, Arch, PackageVersion string
+	InstallTarget                  string `json:",omitempty"`
+	RunningID                      string `json:",omitempty"`
+	State                          string `json:",omitempty"`
+}
+
+// ExpectedVersion 将批准的发行标签映射到本机包管理器报告的版本。
+func (s OcservSetup) ExpectedVersion() string {
+	if s.Arch != "amd64" && s.Arch != "arm64" {
+		return ""
+	}
+	distro, version, _ := strings.Cut(s.Platform, " ")
+	major, _, _ := strings.Cut(version, ".")
+	switch {
+	case distro == "debian" && (version == "12" || version == "13"):
+		return OcservRelease + "~deb" + version
+	case distro == "ubuntu" && (version == "22.04" || version == "24.04"):
+		return OcservRelease + "~ubuntu" + version
+	case (distro == "rocky" || distro == "almalinux") && (major == "9" || major == "10"):
+		return OcservRelease + ".el" + major
+	}
+	return ""
+}
+
 type Heartbeat struct {
 	Identity
 	CanUpgrade bool     `json:",omitempty"`
@@ -58,7 +86,8 @@ type Heartbeat struct {
 	NodeTime   int64
 	Version    string
 	Clock      *Clock
-	// nil 表示本轮失败，空数组表示采集成功且无人在线。
+	Ocserv     *OcservSetup `json:",omitempty"`
+	// 待部署时不采集。其他情况下 nil 表示本轮失败，空数组表示采集成功且无人在线。
 	Online         []OnlineUser
 	Partial        bool
 	DetailsOmitted bool            `json:",omitempty"`
@@ -109,17 +138,23 @@ type Receipt struct {
 
 type Command struct {
 	Identity
-	ID      string
-	Upgrade string `json:",omitempty"`
-	Action  ocserv.Action
-	TTL     int `json:"ttl_seconds"`
+	ID            string
+	Upgrade       string `json:",omitempty"`
+	InstallOcserv string `json:",omitempty"`
+	Action        ocserv.Action
+	TTL           int `json:"ttl_seconds"`
 }
 
-type Result struct{ ID, Code string }
+type Result struct {
+	ID, Code string
+	// 断网期间已进入正常采集时，包信息随回执补报，不把节点切回待部署。
+	Installed *OcservSetup `json:",omitempty"`
+}
 
 func (r Result) Valid() bool {
 	switch r.Code {
-	case "success", "failed", "unknown", "expired", "rejected", "changed", "query_failed":
+	case "success", "failed", "unknown", "expired", "rejected", "changed", "query_failed",
+		"digest_mismatch", "existing_install", "dependency_failed", "download_failed":
 		return true
 	}
 	return false

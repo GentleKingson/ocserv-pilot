@@ -58,6 +58,7 @@ CONTROL
         if [ "$role" = agent ]; then
             printf 'Depends: sudo, ca-certificates\nSuggests: ocserv\n' >>"$root/DEBIAN/control"
             install -m644 deploy/sudoers/ocservpilot "$root/usr/share/$pkg/sudoers"
+            install -m644 deploy/sudoers/ocservpilot-install "$root/usr/share/$pkg/sudoers-install"
             install -m755 deploy/upgrade-agent "$root/usr/share/$pkg/upgrade-agent"
             install -Dm755 deploy/disconnect-hook "$root/etc/ocservpilot/disconnect-hook"
         else

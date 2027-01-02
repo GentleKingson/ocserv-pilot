@@ -25,9 +25,12 @@ type upgradeRequest struct {
 	Deadline    int64
 }
 
-func decodeUpgrade(data []byte, current string, now int64) (upgradeRequest, error) {
+func decodePackageRequest(data []byte, current string, now int64, install bool) (upgradeRequest, error) {
 	var req upgradeRequest
 	invalid := errors.New("升级请求无效")
+	if install {
+		invalid = errors.New("ocserv 首装请求无效")
+	}
 	d := json.NewDecoder(bytes.NewReader(data))
 	if tok, err := d.Token(); err != nil || tok != json.Delim('{') {
 		return req, invalid
@@ -43,8 +46,12 @@ func decodeUpgrade(data []byte, current string, now int64) (upgradeRequest, erro
 	}
 	tok, err := d.Token()
 	id, parseErr := uuid.Parse(req.ID)
+	validVersion := protocol.NewerRelease(req.Version, current)
+	if install {
+		validVersion = req.Version == ocservRelease
+	}
 	if err != nil || tok != json.Delim('}') || d.Decode(new(any)) != io.EOF ||
-		parseErr != nil || id == uuid.Nil || id.String() != req.ID || !protocol.NewerRelease(req.Version, current) ||
+		parseErr != nil || id == uuid.Nil || id.String() != req.ID || !validVersion ||
 		req.Deadline <= now || req.Deadline-now > int64(time.Minute) {
 		return req, invalid
 	}
@@ -53,7 +60,14 @@ func decodeUpgrade(data []byte, current string, now int64) (upgradeRequest, erro
 
 // Upgrade 只等待固定名称的独立单元启动，不随 Agent 停服终止升级。
 func Upgrade() error {
+	return startPackageUnit(false)
+}
+
+func startPackageUnit(install bool) error {
 	if os.Geteuid() != 0 {
+		if install {
+			return errors.New("ocserv 首装入口要求 root")
+		}
 		return errors.New("升级入口要求 root")
 	}
 	input := make(chan []byte, 1)
@@ -70,17 +84,29 @@ func Upgrade() error {
 		if err != nil {
 			return err
 		}
-		req, err := decodeUpgrade(data, releaseVersion, now)
+		req, err := decodePackageRequest(data, releaseVersion, now, install)
 		if err != nil {
 			return err
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), min(10*time.Second, time.Duration(req.Deadline-now)))
 		defer cancel()
-		cmd := exec.CommandContext(ctx, "/usr/bin/systemd-run", "--collect", "--unit=ocservpilot-agent-upgrade",
-			"--service-type=exec", "/usr/share/ocservpilot-agent/upgrade-agent", req.ID, req.Version, strconv.FormatInt(req.Deadline, 10))
+		unit := "ocservpilot-agent-upgrade"
+		args := []string{"/usr/share/ocservpilot-agent/upgrade-agent"}
+		if install {
+			if _, err := installPermit(req.ID); err != nil {
+				return err
+			}
+			unit = "ocservpilot-ocserv-install"
+			args = []string{"/usr/bin/ocpilot-agent", "ocserv-install-worker"}
+		}
+		args = append(args, req.ID, req.Version, strconv.FormatInt(req.Deadline, 10))
+		cmd := exec.CommandContext(ctx, "/usr/bin/systemd-run", append([]string{"--collect", "--unit=" + unit, "--service-type=exec"}, args...)...)
 		cmd.Dir, cmd.Env = "/", []string{"PATH=/usr/bin:/bin", "LC_ALL=C"}
 		return cmd.Run()
 	case <-time.After(time.Second):
+		if install {
+			return errors.New("ocserv 首装请求超时")
+		}
 		return errors.New("升级请求超时")
 	}
 }

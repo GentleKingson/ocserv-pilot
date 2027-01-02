@@ -402,13 +402,36 @@ func TestAdmin(t *testing.T) {
 		}
 		return ack
 	}
+	if !strings.Contains(request("/online", nil, 200).Body.String(), "当前无活跃连接") {
+		t.Fatal("missing empty state before first heartbeat")
+	}
+	beat()
+	if !strings.Contains(request("/nodes", nil, 200).Body.String(), "采集异常") {
+		t.Fatal("missing sample without deployment state must still alert")
+	}
+	h.Ocserv = &protocol.OcservSetup{Platform: "debian 12", Arch: "amd64"}
+	beat()
+	if body := request("/nodes", nil, 200).Body.String(); !strings.Contains(body, "ocserv 未安装") ||
+		strings.Contains(body, `id="count-1"`) || strings.Contains(body, `data-state="异常"`) || strings.Contains(body, "服务状态未更新") {
+		t.Fatal("waiting node must be online without a connection count or sampling alarms")
+	}
+	if body := request("/", nil, 200).Body.String(); !strings.Contains(body, "在线用户</span><b>—") || strings.Contains(body, "部分节点离线") {
+		t.Fatal("missing data must not be reported as zero users or a failure")
+	}
+	if body := request("/online", nil, 200).Body.String(); !strings.Contains(body, "暂无连接数据") || strings.Contains(body, `class="snapshot"`) {
+		t.Fatal("waiting node must not appear as an outdated sample")
+	}
+	h.Ocserv = &protocol.OcservSetup{Platform: "debian 12", Arch: "amd64", PackageVersion: "1.6.1-3~deb12"}
+	beat()
+	if body := request("/operations", nil, 200).Body.String(); !strings.Contains(body, "ocserv 已安装，未启动") || strings.Contains(body, `id="reload-1"`) {
+		t.Fatal("ocserv operations exposed before startup")
+	}
+	request("/operations", url.Values{"action": {"reload"}, "id": {"1"}, "epoch": {h.EpochID}, "csrf": {csrf[1]}}, 400)
+	h.Ocserv = nil
 	for i, user := range []string{"A", "a", "A"} {
 		h.Online = append(h.Online, protocol.OnlineUser{SessionID: uuid.NewString(), User: ocserv.User{PID: 10 + i, Username: user, State: "connected", Device: "tun0", ConnectedAt: 10}})
 	}
 	h.Bans = json.RawMessage(`[{"IP":"invalid"},{"IP":"2001:0DB8::1"},{"IP":7},{"IP":"192.0.2.1"}]`)
-	if !strings.Contains(request("/online", nil, 200).Body.String(), "当前无活跃连接") {
-		t.Fatal("missing empty state before first heartbeat")
-	}
 	h.Status = json.RawMessage(`{"raw_up_since":1,"uptime":0,"Total authentication failures":326,"IPs in ban list":0}`)
 	h.Online[0].Detail = &ocserv.ConnectionDetail{UserAgent: "client <script>", DTLS: "AES-256-GCM", LimitTX: "2.0 MB/s"}
 	beat()
@@ -624,6 +647,13 @@ func TestAdmin(t *testing.T) {
 	if fallback.Header().Get("X-Agent-Version") != "" || !strings.HasPrefix(fallback.Body.String(), "node_id: 2\ntoken: ") {
 		t.Fatal("release lookup failure must preserve token issuance and use the center version")
 	}
+	before := lookups.Load()
+	for _, mode := range []string{"yes", "install"} {
+		form.Set("bootstrap", mode)
+		if res := request("/nodes", form, 200); res.Header().Get("X-Agent-Version") != "" || lookups.Load() != before {
+			t.Fatal("new hosts must use the matching installer and Agent version")
+		}
+	}
 	if err = setPassword(db, []byte("new password")); err != nil {
 		t.Fatal(err)
 	}
@@ -703,6 +733,182 @@ func TestDecimalUnits(t *testing.T) {
 		if got := units(value); got != want {
 			t.Errorf("units(%v) = %q, want %q", value, got, want)
 		}
+	}
+}
+
+func TestOcservInstallCommand(t *testing.T) {
+	db, err := OpenDB(filepath.Join(t.TempDir(), "server.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	n := NewNodes(db)
+	id, token, err := n.Create("blank")
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := releaseVersion
+	defer func() { releaseVersion = previous }()
+	releaseVersion = "1.2.3"
+	h := protocol.Heartbeat{Identity: protocol.Identity{NodeID: id, EpochID: uuid.NewString()}, NodeTime: 1, Version: "v1.2.2", CanUpgrade: true}
+	install := url.Values{"id": {"1"}, "epoch": {h.EpochID}, "action": {"install_ocserv"}, "version": {"1.6.1-3"}}
+	upgrade := url.Values{"id": {"1"}, "epoch": {h.EpochID}, "action": {"upgrade"}, "version": {releaseVersion}}
+	beat := func(want int) protocol.Receipt {
+		t.Helper()
+		var ack protocol.Receipt
+		if err := n.heartbeat(t.Context(), "Bearer "+token, h, &ack); err != nil || len(ack.Commands) != want {
+			t.Fatal(ack, err)
+		}
+		return ack
+	}
+	queue := func(form url.Values, want error) {
+		t.Helper()
+		if err := n.enqueue(form); err != want {
+			t.Fatalf("%s: %v, want %v", form.Get("action"), err, want)
+		}
+	}
+	beat(0)
+	queue(install, badInput)
+	blank := protocol.OcservSetup{Platform: "debian 13", Arch: "amd64", InstallTarget: "1.6.1-3"}
+	h.Ocserv = &blank
+	beat(0)
+	queue(install, nil)
+	queue(install, badInput)
+	queue(upgrade, badInput)
+	beat(0) // 未就绪。
+	token, err = n.Rotate(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	queue(install, badInput)
+	h.Ready = true
+	beat(0) // 旧凭据期间创建的任务已失效。
+	queue(upgrade, nil)
+	queue(install, badInput)
+	h.Results = []protocol.Result{{ID: beat(1).Commands[0].ID, Code: "failed"}}
+	beat(0)
+	h.Results = nil
+	queue(install, nil)
+	h.Ocserv = &protocol.OcservSetup{Platform: "debian 13", Arch: "amd64"}
+	beat(0)
+	h.Ocserv = &protocol.OcservSetup{Platform: "debian 13", Arch: "arm64", InstallTarget: "1.6.1-3"}
+	beat(0)
+	h.Ocserv = &blank
+	cmd := beat(1).Commands[0]
+	if cmd.InstallOcserv != "1.6.1-3" || cmd.Upgrade != "" || cmd.Action != (ocserv.Action{}) || cmd.ID != beat(1).Commands[0].ID {
+		t.Fatal(cmd)
+	}
+	h.Ocserv = &protocol.OcservSetup{Platform: "debian 13", Arch: "amd64", RunningID: cmd.ID}
+	beat(0)
+	queue(upgrade, badInput)
+	if _, err := db.Exec(`UPDATE commands SET created_at=unixepoch()-901,expires_at=unixepoch()-841 WHERE id=?`, cmd.ID); err != nil {
+		t.Fatal(err)
+	}
+	h.Ocserv = &protocol.OcservSetup{Platform: "debian 13", Arch: "amd64", State: "installed", PackageVersion: "1.6.1-3~deb13"}
+	beat(0) // 仅包版本相符不能证明任务成功。
+	var pending bool
+	if err := db.QueryRow(`SELECT result IS NULL FROM commands WHERE id=?`, cmd.ID).Scan(&pending); err != nil || !pending {
+		t.Fatal(pending, err)
+	}
+	h.Results = []protocol.Result{{ID: cmd.ID, Code: "success"}}
+	for _, mismatch := range []protocol.OcservSetup{
+		{Platform: "debian 13", Arch: "amd64", State: "installed", PackageVersion: "1.6.1-3~deb12"},
+		{Platform: "debian 13", Arch: "arm64", State: "installed", PackageVersion: "1.6.1-3~deb13"},
+	} {
+		installed := h.Ocserv
+		h.Ocserv = &mismatch
+		if len(beat(0).Confirmed) != 0 {
+			t.Fatal("accepted inconsistent receipt")
+		}
+		h.Ocserv = installed
+	}
+	// 离线期间已手动启动服务。正常采样不能替代包信息，也不应回到待部署。
+	h.Ocserv = nil
+	h.Online = []protocol.OnlineUser{}
+	if len(beat(0).Confirmed) != 0 {
+		t.Fatal("accepted success without package evidence")
+	}
+	h.Results[0].Installed = &protocol.OcservSetup{Platform: "debian 13", Arch: "amd64", PackageVersion: "1.6.1-3~deb13"}
+	for range 2 {
+		if ids := beat(0).Confirmed; len(ids) != 1 || ids[0] != cmd.ID {
+			t.Fatal("lost late receipt", ids)
+		}
+	}
+	if s := n.Latest(id); s.Ocserv != nil || s.Online == nil || s.CollectionFailed {
+		t.Fatal("late receipt interrupted sampling")
+	}
+	var code string
+	if err := db.QueryRow(`SELECT result FROM commands WHERE id=?`, cmd.ID).Scan(&code); err != nil || code != "success" {
+		t.Fatal(code, err)
+	}
+	queue(install, badInput)
+	h.Results, h.Online, h.Ocserv = nil, nil, &blank
+	beat(0)
+	queue(install, nil)
+	other := h
+	other.EpochID = uuid.NewString()
+	if err := n.heartbeat(t.Context(), "Bearer "+token, other, &protocol.Receipt{}); err != wrongEpoch {
+		t.Fatal(err)
+	}
+	beat(0) // 出现待确认世代后，停止下发已入队的首装任务。
+	if err := n.Confirm(id, other.EpochID); err != nil {
+		t.Fatal(err)
+	}
+	h = other
+	beat(0)
+	queue(install, badInput) // 旧页面的世代已失效。
+	install.Set("epoch", h.EpochID)
+	queue(install, nil)
+	if err := n.Revoke(id); err != nil {
+		t.Fatal(err)
+	}
+	queue(install, badInput)
+	if err := n.heartbeat(t.Context(), "Bearer "+token, h, &protocol.Receipt{}); err != unauthorized {
+		t.Fatal(err)
+	}
+}
+
+func TestWaitingNodeRates(t *testing.T) {
+	db, err := OpenDB(filepath.Join(t.TempDir(), "server.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	n := NewNodes(db)
+	for _, name := range []string{"waiting", "active"} {
+		id, token, err := n.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h := protocol.Heartbeat{Identity: protocol.Identity{NodeID: id, EpochID: uuid.NewString()}, NodeTime: 1, Version: "test"}
+		if name == "waiting" {
+			// 先遇到一次探测故障。确认待部署后要移除之前的缺样记录。
+			if err := n.heartbeat(t.Context(), "Bearer "+token, h, &protocol.Receipt{}); err != nil {
+				t.Fatal(err)
+			}
+			h.Ocserv = &protocol.OcservSetup{Platform: "ubuntu 24.04", Arch: "arm64"}
+			h.Online = []protocol.OnlineUser{}
+			if err := n.heartbeat(t.Context(), "Bearer "+token, h, &protocol.Receipt{}); err != invalid {
+				t.Fatal("accepted both waiting and a valid snapshot", err)
+			}
+			h.Online = nil
+		} else {
+			h.Online = []protocol.OnlineUser{{SessionID: uuid.NewString(), User: ocserv.User{PID: 7, Username: "alice", State: "connected", Device: "tun0", ConnectedAt: 1}, RateValid: true, UpRate: 31, DownRate: 74}}
+		}
+		if err := n.heartbeat(t.Context(), "Bearer "+token, h, &protocol.Receipt{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now := time.Now().Add(6 * time.Second)
+	p := page{Now: now}
+	if err := p.loadNodes(n); err != nil || p.Online != 2 || p.Users != 1 || p.Connections != 1 || p.NodeIssues() != 0 || p.WaitingOnly() {
+		t.Fatal("mixed node totals", p.Online, p.Users, p.Connections, p.NodeIssues(), err)
+	}
+	if err := n.sampleRates(now); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := n.recentRates(now); err != nil || len(got) != 1 || got[0].Partial || got[0].Up != 31 || got[0].Down != 74 {
+		t.Fatal("waiting node polluted rates", got, err)
 	}
 }
 

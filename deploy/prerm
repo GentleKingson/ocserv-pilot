@@ -14,13 +14,18 @@ if [ "$pkg" = ocservpilot-agent ]; then
         echo '确认所有配置与串联脚本已解除 Hook 引用后设置 HOOK_DETACHED=yes' >&2
         exit 1
     fi
-elif [ -d /etc/ocservpilot ]; then
+fi
+# install.sh 卸载 Agent 时已持有同一把锁。
+if [ -d /etc/ocservpilot ] && [ "$pkg:${OCP_AGENT_CLEANUP:-}" != ocservpilot-agent:yes ]; then
     exec 9</etc/ocservpilot
-    flock -n 9 || { echo '安装目录已锁定，无法卸载 Server' >&2; exit 1; }
+    flock -n 9 || { echo "安装目录已锁定，无法卸载 $pkg" >&2; exit 1; }
 fi
 systemctl disable --now "$pkg.service"
 if [ "$pkg" = ocservpilot-agent ]; then
-    rm -f /etc/sudoers.d/ocservpilot
+    if [ -f /etc/ocservpilot/ocserv-install.json ]; then
+        /usr/bin/ocpilot-agent ocserv-install-revoke
+    fi
+    rm -f /etc/sudoers.d/ocservpilot /etc/sudoers.d/ocservpilot-install
 else
     systemctl stop "$pkg-upgrade.socket" "$pkg-upgrade@*.service"
     rm -f /run/ocservpilot-server-upgrade.result

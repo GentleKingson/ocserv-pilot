@@ -24,9 +24,10 @@ import (
 var releaseVersion string // 由 Agent 打包时注入，不从 Git 标签推断升级能力。
 
 type Config struct {
-	Server string `json:"server"`
-	NodeID int64  `json:"node_id"`
-	Token  string `json:"token"`
+	Server    string `json:"server"`
+	NodeID    int64  `json:"node_id"`
+	Token     string `json:"token"`
+	Bootstrap bool   `json:"bootstrap,omitempty"`
 }
 
 type reporter struct {
@@ -235,6 +236,9 @@ func (c *reporter) heartbeats(ctx context.Context, beats, extra <-chan protocol.
 						defer close(finished)
 						refresh := false
 						for _, cmd := range ack.Commands {
+							if cmd.InstallOcserv != "" && (h.Ocserv == nil || h.Ocserv.InstallTarget != cmd.InstallOcserv) {
+								cmd.TTL = 0 // 本轮未声明首装能力，仍按 UUID 记录拒绝或返回已执行结果。
+							}
 							refresh = refresh || cmd.Action.Kind == "unban"
 							if err := c.execute(ctx, start, cmd); err != nil {
 								slog.Error("处理命令失败", "error", err)

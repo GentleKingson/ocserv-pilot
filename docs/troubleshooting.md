@@ -27,6 +27,8 @@ sudo cat "/usr/share/$pkg/configured"
 
 诊断总时限为 20 秒。输出仅含 `[通过]`、`[告警]` 或 `[跳过]` 时退出码为 `0`；出现 `[失败]` 或超时则退出码为 `1`。`doctor agent` 不会注册新世代、刷新心跳或领取命令，可随时重复执行。
 
+[空机接入](install.md#新主机先接入-agent)后，诊断仍检查权限、队列和中心认证。确认未安装时跳过 `occtl` 和 TUN；已安装但尚未启动时仍核对 `occtl` 路径，跳过在线采样和 TUN。包与服务状态不一致时，请先检查包管理器和 `systemctl status ocserv.service`。已进入常规监控的节点不跳过这些检查。
+
 服务启动失败时，在对应主机查看最近 50 行日志。
 
 在中心主机查看 Server 日志：
@@ -42,6 +44,28 @@ sudo journalctl -u ocservpilot-agent -n 50 --no-pager
 ```
 
 ## 常见故障排查
+
+### 核对 ocserv 首装结果
+
+若节点详情没有「安装 ocserv」，先核对首次接入时是否选择[允许首次安装](install.md#从控制台首装-ocserv)、心跳是否在线、有无待确认的数据库 ID 或未结束的升级任务。Agent 只在确认服务账户有 `privileged install-ocserv` 授权后开放入口。`doctor agent` 会检查许可与额外 sudoers 是否一致；若重装后仍有 `ready` 或 `failed` 记录但授权已移除，请按[手动接入](node.md)配置 ocserv，不要手改许可或补写 sudoers。
+
+「已下发」表示中心已发出命令，「安装中」表示 Agent 已确认临时服务在运行。轮换或吊销 Token 会停止投递，已启动的安装仍会继续。若 15 分钟后显示「状态未知」，请勿重复提交。网络恢复后 Agent 按原命令 ID 补报，中心核对同一节点、数据库 ID、平台、架构和包版本后才确认成功。
+
+在节点主机查看任务回执和临时服务日志，将 `id` 与「运维 → 操作记录」中的完整命令 ID 比对：
+
+```sh
+sudo cat /etc/ocservpilot/ocserv-install.json
+sudo journalctl -u ocservpilot-ocserv-install -n 30 --no-pager
+```
+
+| `state` | 处理方式 |
+| --- | --- |
+| `ready` | 尚未开始。若提示安装目录已锁定，先等升级或卸载结束，再核对授权和节点身份 |
+| `revoked` | 卸载 Agent 时已撤销许可。重装 Agent 不会恢复授权；若保留任务 ID 和失败原因，它们属于撤销前的最后一次尝试 |
+| `failed` | 未进入包事务。核对下载、软件源、依赖和包锁；摘要不符时先核对上游构建，切勿绕过校验。排除问题并确认仍为空机后，从节点详情重新提交或重跑本机首装命令，生成新的任务 ID |
+| `preparing`、`installing` | 正在准备或写包。若单元已消失且没有最终回执，按结果未知处理 |
+| `blocked`、`unknown` | 检测到已有环境、无法确认空机或包事务结果不明。核对系统日志、`dpkg-query -s ocserv` 或 `rpm -qi ocserv` 和 `systemctl status ocserv.service`，保留现场，不手改许可或自动重装 |
+| `success` | 已核实包与服务状态，许可已用完。即使手动卸包也不会重新授权 |
 
 ### 断线后未生成连接日志
 

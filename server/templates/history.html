@@ -1,4 +1,4 @@
-{{define "nodeFilter"}}<label>节点<select name="node"><option value="">全部节点</option>{{if .InvalidNode}}<option selected value="{{.InvalidNode}}">无效节点 #{{.InvalidNode}}</option>{{end}}{{range .Nodes}}<option value="{{.ID}}" {{if eq $.Node .ID}}selected{{end}}>{{nodeLabel .Name .ID}}</option>{{end}}</select></label>{{end}}
+{{define "nodeFilter"}}<label>节点<select name="node"><option value=""{{if .WaitingOnly}} data-waiting{{end}}>全部节点</option>{{if .InvalidNode}}<option selected value="{{.InvalidNode}}">无效节点 #{{.InvalidNode}}</option>{{end}}{{range .Nodes}}<option value="{{.ID}}" {{if .Ocserv}}data-waiting {{end}}{{if eq $.Node .ID}}selected{{end}}>{{nodeLabel .Name .ID}}</option>{{end}}</select></label>{{end}}
 {{define "history"}}
 {{$audits := eq .Path "/audits"}}
 <form class="filters{{if $audits}} audit-filters{{end}}" autocomplete="off">

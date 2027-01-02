@@ -35,6 +35,8 @@ OcservPilot 集中展示多台 `ocserv` 节点的在线连接、实时速率与�
 - 中心主机已将域名解析到本机，TCP 80 和 443 端口可供 Caddy 签发证书。[同机部署](docs/deploy.md#同机部署)时，先确认 `ocserv` 未占用这两个端口。
 - 节点主机已在宿主机启动 `ocserv` 并启用 `use-occtl = true`，能够通过 HTTPS 访问中心域名。VPN 账号、认证与证书仍由原节点自行管理。
 
+主分支另支持[新主机先接入 Agent](docs/install.md#新主机先接入-agent)。这需要中心、安装脚本和 Agent 都支持空机接入，旧版本仍须先启动 `ocserv`。
+
 ### 2. 安装中心
 
 在中心主机的交互终端执行以下命令，将 `pilot.example.com` 换成你的域名：

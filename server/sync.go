@@ -121,6 +121,14 @@ func (n *Nodes) heartbeat(ctx context.Context, auth string, h protocol.Heartbeat
 	if h.NodeID <= 0 || !validID(h.EpochID) || h.NodeTime <= 0 || h.Version == "" || h.Clock != nil && h.Clock.RTT < 0 {
 		return invalid
 	}
+	if setup := h.Ocserv; setup != nil {
+		if setup.Platform == "" || len(setup.Platform) > 64 || setup.Arch != "amd64" && setup.Arch != "arm64" || len(setup.PackageVersion) > 128 ||
+			len(setup.InstallTarget) > 64 || setup.RunningID != "" && !validID(setup.RunningID) ||
+			setup.State != "" && setup.State != "blocked" && setup.State != "installed" ||
+			h.Online != nil || h.Partial || h.DetailsOmitted || h.Status != nil || h.Bans != nil {
+			return invalid
+		}
+	}
 	status, err := parseService(h)
 	if err != nil {
 		return err
@@ -131,6 +139,10 @@ func (n *Nodes) heartbeat(ctx context.Context, auth string, h protocol.Heartbeat
 	}
 	for _, r := range h.Results {
 		if !validID(r.ID) || !r.Valid() {
+			return invalid
+		}
+		if p := r.Installed; p != nil && (h.Ocserv != nil || r.Code != "success" || len(p.Platform) > 64 ||
+			len(p.PackageVersion) > 128 || p.ExpectedVersion() == "" || p.InstallTarget != "" || p.RunningID != "" || p.State != "") {
 			return invalid
 		}
 	}
@@ -200,10 +212,16 @@ func (n *Nodes) heartbeat(ctx context.Context, auth string, h protocol.Heartbeat
 		partial: h.Partial || valid < len(h.Online)}
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	h.Results = nil
+	if h.Ocserv != nil {
+		// 待部署节点没有速率样本，也不影响其他节点的完整性。
+		delete(n.pendingRates, h.NodeID)
+		n.latest[h.NodeID] = Snapshot{Heartbeat: h, Received: now}
+		return nil
+	}
 	q := n.pendingRates[h.NodeID]
 	q.older, q.newer = q.newer, sample
 	n.pendingRates[h.NodeID] = q
-	h.Results = nil
 	s := n.latest[h.NodeID]
 	s.updateService(now, status)
 	s.CollectionFailed = h.Online == nil

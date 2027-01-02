@@ -3,6 +3,7 @@ package agent
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -38,7 +39,68 @@ func (c *reporter) finishUpgrade(path string) error {
 	return err
 }
 
+func (c *reporter) installRecord() (installRecordData, error) {
+	p, err := readInstallRecord()
+	if err == nil && (p.NodeID != c.id.NodeID || strings.TrimSuffix(p.Server, "/") != c.server) {
+		err = errors.New("首装许可不属于当前中心或节点")
+	}
+	return p, err
+}
+
+// 先查临时服务，再读原子回执，避免把恰好结束的任务误判为中断。
+func (c *reporter) finishInstall(h *protocol.Heartbeat) error {
+	var id string
+	err := c.db.QueryRow(`SELECT id FROM commands WHERE node_id=? AND epoch_id=? AND result='installing'`, c.id.NodeID, c.id.EpochID).Scan(&id)
+	if err == sql.ErrNoRows {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "/usr/bin/systemctl", "show", "ocservpilot-ocserv-install.service", "-p", "ActiveState", "--value").Output()
+	state := strings.TrimSpace(string(out))
+	if err != nil || state == "" {
+		h.Ready = false
+		slog.Error("无法核实 ocserv 首装单元状态", "error", err)
+		return nil
+	}
+	if state != "inactive" && state != "failed" {
+		h.Ready = false
+		if h.Ocserv != nil {
+			h.Ocserv.InstallTarget, h.Ocserv.State, h.Ocserv.RunningID = "", "", id
+		}
+		return nil
+	}
+	code := "unknown"
+	record, err := c.installRecord()
+	if err != nil {
+		slog.Error("读取 ocserv 首装回执失败", "error", err)
+	} else if record.ID == id {
+		switch record.State {
+		case "success":
+			code = "success"
+		case "blocked":
+			code = "existing_install"
+		case "failed", "revoked": // 带原任务 ID 的撤销记录保留上次失败原因。
+			code = "failed"
+			switch record.Reason {
+			case "digest_mismatch", "dependency_failed", "download_failed":
+				code = record.Reason
+			}
+		}
+	}
+	_, err = c.db.Exec(`UPDATE commands SET result=? WHERE id=? AND result='installing'`, code, id)
+	return err
+}
+
 func (c *reporter) results(h *protocol.Heartbeat) error {
+	if h.Ready {
+		if err := c.finishInstall(h); err != nil {
+			return err
+		}
+	}
 	if h.CanUpgrade && h.Ready {
 		var pending bool
 		if err := c.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM commands WHERE result='upgrading')`).Scan(&pending); err != nil {
@@ -55,7 +117,7 @@ func (c *reporter) results(h *protocol.Heartbeat) error {
 	}
 	// 执行批次结束后仍为空的结果表示落盘失败，按未知回报，禁止重执行。
 	rows, err := c.db.Query(`SELECT id,coalesce(result,'unknown') FROM commands
-        WHERE node_id=? AND epoch_id=? AND confirmed=0 AND result IS NOT 'upgrading' AND (result IS NOT NULL OR ?)
+        WHERE node_id=? AND epoch_id=? AND confirmed=0 AND result IS NOT 'upgrading' AND result IS NOT 'installing' AND (result IS NOT NULL OR ?)
         ORDER BY rowid DESC LIMIT ?`, c.id.NodeID, c.id.EpochID, h.Ready, protocol.BatchSize)
 	if err != nil {
 		return err
@@ -68,7 +130,32 @@ func (c *reporter) results(h *protocol.Heartbeat) error {
 		}
 		h.Results = append(h.Results, r)
 	}
-	return rows.Err()
+	if err := rows.Err(); err != nil || h.Ocserv != nil || len(h.Results) == 0 || !h.CanUpgrade {
+		return err
+	}
+	// 断网期间管理员可能已经启动服务，普通采样心跳不再带待部署信息。
+	record, err := c.installRecord()
+	if err != nil || record.State != "success" {
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			slog.Error("读取 ocserv 首装回执失败", "error", err)
+		}
+		return nil
+	}
+	for i, result := range h.Results {
+		if result.ID != record.ID || result.Code != "success" {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		setup, err := probePackage(ctx, false)
+		if err != nil {
+			slog.Error("补报首装结果时无法核实包版本", "error", err)
+		} else if setup.PackageVersion == setup.ExpectedVersion() {
+			h.Results[i].Installed = setup
+		}
+		break
+	}
+	return nil
 }
 
 func (c *reporter) confirmResults(sent []protocol.Result, ids []string) error {
@@ -98,6 +185,8 @@ func (c *reporter) execute(ctx context.Context, start time.Time, cmd protocol.Co
 	var marker any
 	if cmd.Upgrade != "" {
 		marker = "upgrading"
+	} else if cmd.InstallOcserv != "" {
+		marker = "installing"
 	}
 	res, err := c.db.ExecContext(ctx, `INSERT INTO commands(id,node_id,epoch_id,result) VALUES(?,?,?,?) ON CONFLICT(id) DO NOTHING`, cmd.ID, c.id.NodeID, c.id.EpochID, marker)
 	if err != nil {
@@ -112,9 +201,9 @@ func (c *reporter) execute(ctx context.Context, start time.Time, cmd protocol.Co
 		return err
 	}
 	code := "rejected"
-	if cmd.TTL >= 1 && cmd.TTL <= 60 && (cmd.Upgrade == "" || c.canUpgrade) {
+	if cmd.TTL >= 1 && cmd.TTL <= 60 && (marker == nil || c.canUpgrade) {
 		code = invoke(ctx, start.Add(time.Duration(cmd.TTL)*time.Second), cmd)
-		if code == "upgrading" {
+		if code == "upgrading" || code == "installing" {
 			return nil // 独立服务写入结果，重启后仍按原 UUID 回报。
 		}
 	}
@@ -134,7 +223,13 @@ func invoke(parent context.Context, deadline time.Time, task protocol.Command) s
 	verb := "execute"
 	until := now + int64(remaining)
 	var request any = ocserv.Execution{Action: task.Action, Deadline: until}
-	if task.Upgrade != "" {
+	if task.InstallOcserv != "" {
+		if task.Upgrade != "" || task.Action != (ocserv.Action{}) || task.InstallOcserv != ocservRelease {
+			return "rejected"
+		}
+		verb = "install-ocserv"
+		request = upgradeRequest{ID: task.ID, Version: task.InstallOcserv, Deadline: until}
+	} else if task.Upgrade != "" {
 		if task.Action != (ocserv.Action{}) || !protocol.NewerRelease(task.Upgrade, releaseVersion) {
 			return "rejected"
 		}
@@ -153,6 +248,12 @@ func invoke(parent context.Context, deadline time.Time, task protocol.Command) s
 	cmd.Stdin = bytes.NewReader(data)
 	cmd.WaitDelay = time.Second
 	out, err := cmd.Output()
+	if verb == "install-ocserv" {
+		if err != nil {
+			slog.Error("启动 ocserv 首装服务失败，等待核对回执", "error", err)
+		}
+		return "installing"
+	}
 	if verb == "upgrade" {
 		if err != nil && ctx.Err() == nil {
 			slog.Error("启动升级服务失败", "error", err)

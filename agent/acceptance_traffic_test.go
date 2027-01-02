@@ -15,7 +15,7 @@ func TestAcceptanceTraffic(t *testing.T) {
 	ctx := t.Context()
 	now := time.Now().UTC()
 	midnight := now.Truncate(24*time.Hour).AddDate(0, 0, -8).Unix()
-	l, err := startLedger(c.db, now.Unix())
+	l, err := startLedger(c.db, now.Unix(), false)
 	if err != nil {
 		t.Fatal(err)
 	}

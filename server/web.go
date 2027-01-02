@@ -155,14 +155,15 @@ func latestAgentVersion(ctx context.Context) (string, error) {
 }
 
 var pages = template.Must(template.New("").Funcs(template.FuncMap{
-	"static":    func() string { return staticBase },
-	"nodeLabel": func(name string, id int64) string { return fmt.Sprintf("%s #%d", name, id) },
-	"release":   func() string { return releaseVersion },
-	"build":     func() buildInfo { return consoleVersion },
-	"packaged":  func() bool { return buildVersion != "" },
-	"parts":     strings.Fields,
-	"ipv4":      ocserv.IPv4Address,
-	"size":      func(v int64) string { return units(float64(v)) }, "rate": units,
+	"static":        func() string { return staticBase },
+	"nodeLabel":     func(name string, id int64) string { return fmt.Sprintf("%s #%d", name, id) },
+	"release":       func() string { return releaseVersion },
+	"ocservRelease": func() string { return protocol.OcservRelease },
+	"build":         func() buildInfo { return consoleVersion },
+	"packaged":      func() bool { return buildVersion != "" },
+	"parts":         strings.Fields,
+	"ipv4":          ocserv.IPv4Address,
+	"size":          func(v int64) string { return units(float64(v)) }, "rate": units,
 	"percent": func(n, total int64) string { return fmt.Sprintf("%.1f%%", 100*float64(n)/float64(total)) },
 	"reason": func(code string) string {
 		switch code {
@@ -351,7 +352,7 @@ func (n *Nodes) admin(w http.ResponseWriter, r *http.Request) error {
 			if action == "rename" {
 				return n.db.QueryRow(`UPDATE nodes SET name=? WHERE id=? RETURNING id`, name, id).Scan(&id)
 			}
-			if releaseVersion != "" {
+			if releaseVersion != "" && form.Get("bootstrap") == "" {
 				version, lookupErr := latestAgentVersion(r.Context())
 				if lookupErr != nil {
 					slog.Warn("查询 Agent 版本失败，沿用中心版本", "error", lookupErr)
@@ -413,6 +414,7 @@ type nodeView struct {
 	Pending                      []string
 	ServiceStale, RecentRestart  bool
 	UpgradeTarget, UpgradeStatus string
+	InstallTarget, InstallStatus string
 	Snapshot
 }
 
@@ -505,6 +507,17 @@ func (p page) Relative(stamp int64) string {
 
 func (p *page) History() bool { return p.Path == "/traffic" || p.Path == "/audits" }
 
+func (p *page) WaitingOnly() bool {
+	waiting := false
+	for _, node := range p.Nodes {
+		if node.Fresh {
+			return false
+		}
+		waiting = waiting || node.Ocserv != nil
+	}
+	return waiting
+}
+
 // 等待心跳、待接入和已吊销的节点不计为采集异常。
 func (p *page) NodeIssues() int {
 	count := 0
@@ -539,19 +552,27 @@ func (p *page) PeriodTotal() *volume {
 
 func (p *page) loadNodes(n *Nodes) error {
 	upgrades := make(map[int64]string)
+	installs := make(map[int64]string)
 	if p.Path == "/nodes" {
-		active, err := n.read.Query(`SELECT node_id,sent FROM commands JOIN node_epochs USING(node_id,epoch_id)
+		active, err := n.read.Query(`SELECT node_id,sent,json_extract(action,'$.InstallOcserv') IS NOT NULL FROM commands JOIN node_epochs USING(node_id,epoch_id)
  WHERE state='current' AND result IS NULL AND created_at>unixepoch()-900 AND (sent OR expires_at>unixepoch())
- AND json_extract(action,'$.Upgrade') IS NOT NULL`)
+ AND coalesce(json_extract(action,'$.Upgrade'),json_extract(action,'$.InstallOcserv')) IS NOT NULL`)
 		if err != nil {
 			return err
 		}
 		defer active.Close()
 		for active.Next() {
 			var id int64
-			var sent bool
-			if err := active.Scan(&id, &sent); err != nil {
+			var sent, install bool
+			if err := active.Scan(&id, &sent, &install); err != nil {
 				return err
+			}
+			if install {
+				installs[id] = "首装排队中"
+				if sent {
+					installs[id] = "首装已下发"
+				}
+				continue
 			}
 			upgrades[id] = "等待升级"
 			if sent {
@@ -587,7 +608,14 @@ func (p *page) loadNodes(n *Nodes) error {
 			v.Snapshot = s
 		}
 		v.UpgradeStatus = upgrades[v.ID]
-		if p.Path == "/nodes" && v.UpgradeStatus == "" && !v.Offline(p.Now) {
+		v.InstallStatus = installs[v.ID]
+		if v.Ocserv != nil && v.Ocserv.RunningID != "" && !v.Offline(p.Now) {
+			v.InstallStatus = "ocserv 安装中"
+		}
+		if p.Path == "/nodes" && v.UpgradeStatus == "" && v.InstallStatus == "" && !v.Offline(p.Now) {
+			if len(v.Pending) == 0 {
+				v.InstallTarget = installTarget(v.Ocserv)
+			}
 			v.UpgradeTarget = upgradeTarget(v.Heartbeat)
 			if !v.CanUpgrade && protocol.NewerRelease(releaseVersion, v.Version) {
 				v.UpgradeStatus = "需手动升级"
@@ -602,6 +630,10 @@ func (p *page) loadNodes(n *Nodes) error {
 			v.State = "等待心跳"
 		case v.Offline(p.Now):
 			v.State, v.Stale = "离线", true
+			v.Ocserv = nil
+		case v.Ocserv != nil:
+			p.Online++
+			v.State = "在线"
 		default:
 			p.Online++
 			if v.StatusAt.IsZero() {

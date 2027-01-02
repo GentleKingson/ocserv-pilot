@@ -19,7 +19,7 @@ func openLedger(t *testing.T, path string, at int64) *ledger {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	l, err := startLedger(db, at)
+	l, err := startLedger(db, at, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,6 +31,45 @@ func checkRows(t *testing.T, l *ledger, query string, want int) {
 	var got int
 	if err := l.db.QueryRow("SELECT count(*) FROM " + query).Scan(&got); err != nil || got != want {
 		t.Fatalf("%s: got %d want %d: %v", query, got, want, err)
+	}
+}
+
+func TestBootstrapFirstSample(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "agent.db")
+	db, err := OpenDB(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	l, err := startLedger(db, 100, true)
+	if err != nil || !l.waiting {
+		t.Fatal("new node should wait", err)
+	}
+	if _, err := db.Exec(`CREATE TRIGGER blocked BEFORE UPDATE OF waiting_for_ocserv ON meta
+ BEGIN SELECT RAISE(ABORT,'blocked'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.sample(time.Unix(120, 0), nil); err == nil || !l.waiting {
+		t.Fatal("failed first sample left waiting mode", err)
+	}
+	checkRows(t, l, "meta WHERE waiting_for_ocserv=1 AND first_snapshot_at IS NULL", 1)
+	if _, err := db.Exec(`DROP TRIGGER blocked`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	l = openLedger(t, path, 130)
+	if !l.waiting || l.since != 100 {
+		t.Fatal("restarting lost the pending deployment")
+	}
+	if err := l.sample(time.Unix(140, 0), nil); err != nil || l.waiting {
+		t.Fatal("valid empty snapshot should start monitoring", err)
+	}
+	checkRows(t, l, "meta WHERE waiting_for_ocserv=0 AND first_snapshot_at=140", 1)
+	l, err = startLedger(l.db, 160, true)
+	if err != nil || l.waiting {
+		t.Fatal("restart must not re-enable bootstrap", err)
 	}
 }
 

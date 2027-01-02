@@ -49,6 +49,7 @@ sudoedit /etc/ocservpilot/agent.json
 | `server` | 中心 HTTPS 源地址，可带 `1–65535` 端口，不带子路径、查询参数或片段 |
 | `node_id` | 控制台「节点」页的正整数 ID，JSON 中直接写数字 |
 | `token` | 该节点的完整 Token；明文只写入此文件，避开 URL、命令行和日志 |
+| `bootstrap` | 可选，默认 `false`。[空机接入](install.md#新主机先接入-agent)脚本写入 `true`，仅在新数据库首次启动时生效。轮换 Token 时保留原值 |
 
 在节点主机核对配置文件权限与 `sudo` 授权：
 
@@ -59,6 +60,8 @@ sudo -l -U ocservpilot
 ```
 
 `stat` 应输出 `root:ocservpilot 640`，`visudo -c` 校验通过，`sudo -l` 中 `ocservpilot` 的免密入口仅限 `/usr/bin/ocpilot-agent` 的 `privileged collect`、`privileged execute` 和 `privileged upgrade`。请保留随包安装的 `systemd` 和 `sudoers` 配置，以便 Agent 调用受限采集并读取宿主机 TUN 接口计数。
+
+只有通过脚本明确授权[首装 ocserv](install.md#从控制台首装-ocserv)的新主机才额外允许 `privileged install-ocserv`。手动设置 `bootstrap` 不会获得此权限。
 
 ## 配置断线 Hook
 

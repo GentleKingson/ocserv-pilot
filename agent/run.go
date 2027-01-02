@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -36,7 +37,7 @@ func Run(ctx context.Context, db *sql.DB, cfg *Config) error {
 	if info.Sys().(*syscall.Stat_t).Uid != 0 || !ocserv.SafeSpoolMode(info.Mode()) {
 		return errors.New("断线 Spool 权限错误")
 	}
-	l, err := startLedger(db, time.Now().Unix())
+	l, err := startLedger(db, time.Now().Unix(), cfg.Bootstrap)
 	if err != nil {
 		return err
 	}
@@ -45,9 +46,10 @@ func Run(ctx context.Context, db *sql.DB, cfg *Config) error {
 	}
 	daily := time.NewTicker(24 * time.Hour)
 	defer daily.Stop()
-	var spoolLog, sampleLog errorWindow
+	var spoolLog, sampleLog, probeLog errorWindow
 	spool := time.NewTicker(2 * time.Second)
 	defer spool.Stop()
+	start := time.Now()
 	samples := time.NewTicker(10 * time.Second)
 	defer samples.Stop()
 	beats := make(chan protocol.Heartbeat, 1)
@@ -56,16 +58,70 @@ func Run(ctx context.Context, db *sql.DB, cfg *Config) error {
 	var wg sync.WaitGroup
 	defer wg.Wait()
 	wg.Go(func() { client.heartbeats(ctx, beats, extra, refreshBans) })
-	wg.Go(func() { collectService(ctx, extra, refreshBans) })
+	var setup *protocol.OcservSetup
+	var lastRecord installRecordData
+	var nextProbe time.Time
+	startService := sync.OnceFunc(func() { wg.Go(func() { collectService(ctx, extra, refreshBans) }) })
+	if !l.waiting {
+		startService()
+	}
 	cleanupDue := false
-	sample := func() {
+	sample := func(now time.Time) protocol.Heartbeat {
 		var h protocol.Heartbeat
+		if l.waiting {
+			var record installRecordData
+			var permitErr error
+			if cfg.Bootstrap && client.canUpgrade {
+				record, permitErr = client.installRecord()
+				if errors.Is(permitErr, os.ErrNotExist) {
+					permitErr = nil // 仅接入 Agent，没有一次性许可。
+				}
+			}
+			if !now.Before(nextProbe) || record != lastRecord || permitErr != nil {
+				current, probeErr := ProbeSetup(ctx)
+				if probeErr != nil {
+					probeLog.report("检查 ocserv 部署状态失败", probeErr)
+					// 写包期间包数据库和单元可能暂时不一致。只保留系统信息，下一轮重查。
+					if permitErr == nil && record.State == "installing" && setup != nil {
+						h.Ocserv = &protocol.OcservSetup{Platform: setup.Platform, Arch: setup.Arch, State: "blocked"}
+					}
+					return h
+				}
+				setup = current
+				if setup != nil && (permitErr != nil || record.State != "" && record.State != "revoked") {
+					setup.State = "blocked"
+					switch {
+					case permitErr == nil && record.usable() && setup.PackageVersion == "":
+						if _, permitErr = checkBlankHost(*setup); permitErr == nil {
+							// 旧版卸载可能只撤下 sudoers。以服务账户查询实际授权，不执行命令。
+							probe, cancel := context.WithTimeout(ctx, 3*time.Second)
+							permitErr = exec.CommandContext(probe, "/usr/bin/sudo", "-n", "-l", "/usr/bin/ocpilot-agent", "privileged", "install-ocserv").Run()
+							cancel()
+							if permitErr == nil {
+								setup.State, setup.InstallTarget = "", record.Version
+							}
+						}
+					case permitErr == nil && record.State == "success" && setup.PackageVersion != "" && setup.PackageVersion == setup.ExpectedVersion():
+						setup.State = "installed"
+					}
+				}
+				probeLog.report("检查 ocserv 部署状态失败", permitErr)
+				lastRecord = record
+				nextProbe = now.Add(time.Minute)
+			}
+			if setup != nil {
+				current := *setup
+				h.Ocserv = &current
+				return h
+			}
+		}
 		users, err := SampleUsers(ctx)
 		partial := err == ocserv.ErrPartialUsers
 		if err == nil || partial && len(users) > 0 {
 			h.Partial = partial
 			err = l.recordSample(time.Now(), users, !partial)
 			if err == nil {
+				startService()
 				h.Online = l.online
 				// 采样过滤了已结算连接时，仍需保留旧快照的去重依据。
 				if cleanupDue && !partial && len(users) == len(l.online) {
@@ -87,6 +143,10 @@ func Run(ctx context.Context, db *sql.DB, cfg *Config) error {
 			err = ocserv.ErrPartialUsers
 		}
 		sampleLog.report("在线采样异常", err)
+		return h
+	}
+	pushSample := func(now time.Time) {
+		h := sample(now)
 		select {
 		case <-beats:
 		default:
@@ -97,7 +157,7 @@ func Run(ctx context.Context, db *sql.DB, cfg *Config) error {
 	history := time.NewTicker(time.Minute)
 	defer history.Stop()
 	wg.Go(func() { client.history(ctx, history.C) })
-	sample()
+	pushSample(start)
 	for {
 		select {
 		case <-ctx.Done():
@@ -109,8 +169,8 @@ func Run(ctx context.Context, db *sql.DB, cfg *Config) error {
 			if _, err := db.Exec(`DELETE FROM commands WHERE confirmed=1 AND started_at<=unixepoch()-86400`); err != nil {
 				slog.Error("命令清理失败", "error", err)
 			}
-		case <-samples.C:
-			sample()
+		case now := <-samples.C:
+			pushSample(now)
 		}
 	}
 }

@@ -53,6 +53,10 @@ git push origin refs/tags/v0.1.3
 
 ### DEB 和 RPM 生命周期与权限边界
 
+- 在空机安装当前 Agent，装包完成后立即中断。核对原命令能恢复、换节点或去掉首装版本时拒绝。保留数据卸载再重装，核对原数据库 ID 不变、首装许可已撤销、页面没有安装入口，许可与 sudoers 不一致时诊断报错。
+- 容器与虚拟机从 [Agent 内置清单](../../agent/ocserv.sha256) 核对 `ocserv-pkg`，再通过回环 HTTPS 分发。验证非法输入、目录锁、摘要不符、APT 缓存锁与重复请求。
+- 登录临时中心，从控制台提交首装。Agent 记录任务后停止中心，核实真实装包后 Agent PID 不变、`ocserv.service` 未启动且未启用。重启 Agent，再恢复中心，核对原命令 ID 的成功回执从未确认变为已确认，页面显示「已安装，待配置」。清除 Agent 不会删除 ocserv。EL 虚拟机重启后再次检查未自启。
+- 更新清单时同时核对标签构建产物和发布附件的文件名、SHA-256 和包元数据。当前清单对应 [1.6.1-3 标签构建](https://github.com/GentleKingson/ocserv-pkg/actions/runs/53102924625)，不能直接用下载站的 `SHA256SUMS` 替代。
 - 首装后确认服务未自动启动；以服务账户初始化密码、启动中心、经 HTTPS 登录并创建节点；启动 Agent 绑定世代后，在独立 `client` 网络命名空间用 OpenConnect 建立隧道并双向传输 ≥512 KiB 数据，核对 TUN 计数、断线 Hook 环境变量、Spool 权限、正负差额结算和双端同步结果。
 - 校验运行中覆盖安装被 `preinst` 拒绝且原进程 PID 不变。首版验证停服同版本重装；后续版本从上一正式版制造离线积压数据后，按先 Server、后 Agent 顺序升级到候选包，核对配置、自启状态、数据库文件、节点世代与离线补传结果。
 - 校验未传 `HOOK_DETACHED=yes` 或未解除 Hook 时拒绝卸载，以及保留数据卸载重装后的历史连续性；从控制台提交按会话断开命令，核对连接断开、`privileged execute` 审计日志与状态回传；扫描 `journald`、中心数据库和 Nginx 日志确认无密码与明文 Token 泄漏，并测试两角色独立 `apt purge`。

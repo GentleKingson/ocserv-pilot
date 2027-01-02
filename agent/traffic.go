@@ -14,14 +14,17 @@ type ledger struct {
 	db            *sql.DB
 	since         int64
 	firstSnapshot *int64
+	waiting       bool
 	last          map[string]time.Time
 	online        []protocol.OnlineUser
 }
 
-func startLedger(db *sql.DB, now int64) (*ledger, error) {
+func startLedger(db *sql.DB, now int64, bootstrap bool) (*ledger, error) {
 	l := &ledger{db: db}
-	err := db.QueryRow(`UPDATE meta SET accounting_since=coalesce(accounting_since,?)
-        RETURNING accounting_since,first_snapshot_at`, now).Scan(&l.since, &l.firstSnapshot)
+	// 仅在本世代首次启动时读取接入选择。之后即使停服或卸包也不重置。
+	err := db.QueryRow(`UPDATE meta SET accounting_since=coalesce(accounting_since,?),
+        waiting_for_ocserv=CASE WHEN accounting_since IS NULL THEN ? ELSE waiting_for_ocserv END
+        RETURNING accounting_since,first_snapshot_at,waiting_for_ocserv`, now, bootstrap).Scan(&l.since, &l.firstSnapshot, &l.waiting)
 	return l, err
 }
 
@@ -135,8 +138,18 @@ func (l *ledger) recordSample(now time.Time, users []Sample, complete bool) erro
 			}
 		}
 	}
+	// 即使只识别出部分连接，也已确认服务投入使用。失败的采集不能改变接入状态。
+	started := l.waiting && (complete || len(users) > 0)
+	if started {
+		if _, err = tx.Exec(`UPDATE meta SET waiting_for_ocserv=0`); err != nil {
+			return err
+		}
+	}
 	if err = tx.Commit(); err != nil {
 		return err
+	}
+	if started {
+		l.waiting = false
 	}
 	if complete && l.firstSnapshot == nil {
 		l.firstSnapshot = &at

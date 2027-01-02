@@ -127,7 +127,7 @@ func TestSyncHistoryOnStart(t *testing.T) {
 	checkRows(t, center, "traffic_hourly WHERE upload_bytes=100 AND download_bytes=7 AND revision=1", 1)
 
 	// 新提交的断线审计留在本地，下一轮定时同步后才清理。
-	l, err := startLedger(c.db, now)
+	l, err := startLedger(c.db, now, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +178,7 @@ func TestSyncHistory(t *testing.T) {
 	ctx := t.Context()
 	now := time.Now().Unix()
 	at := now - now%3600 - 8*86400 + 20
-	l, err := startLedger(c.db, now)
+	l, err := startLedger(c.db, now, false)
 	if err != nil {
 		t.Fatal(err)
 	}

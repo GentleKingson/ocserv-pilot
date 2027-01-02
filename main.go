@@ -129,7 +129,20 @@ func run(ctx context.Context, args []string) error {
 			return errors.New("内部命令参数无效")
 		}
 		return agent.DownloadUpgrade(args[1], args[2], args[3])
+	case "ocserv-install-worker":
+		if len(args) != 4 {
+			return errors.New("内部命令参数无效")
+		}
+		return agent.InstallOcserv(ctx, args[1], args[2], args[3])
+	case "ocserv-install-revoke":
+		if len(args) != 1 {
+			return errors.New("内部命令参数无效")
+		}
+		return agent.RevokeOcservInstall()
 	case "privileged":
+		if len(args) == 2 && args[1] == "install-ocserv" {
+			return agent.StartOcservInstall()
+		}
 		if len(args) == 2 && args[1] == "upgrade" {
 			return agent.Upgrade()
 		}

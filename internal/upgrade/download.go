@@ -26,7 +26,8 @@ func upgradeRedirect(req *http.Request, via []*http.Request) error {
 	return nil
 }
 
-func fetchUpgrade(ctx context.Context, url string, dst io.Writer, limit int64) error {
+// Fetch 只用于程序内固定的 GitHub 地址，限制重定向、耗时和响应大小。
+func Fetch(ctx context.Context, url string, dst io.Writer, limit int64) error {
 	client := http.Client{CheckRedirect: upgradeRedirect, Timeout: 2 * time.Minute}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
@@ -104,7 +105,7 @@ func Download(role, version, current, installed, defaultDB string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	var buf bytes.Buffer
-	if err := fetchUpgrade(ctx, "https://api.github.com/repos/"+repo+"/releases/tags/"+tag, &buf, 1<<20); err != nil {
+	if err := Fetch(ctx, "https://api.github.com/repos/"+repo+"/releases/tags/"+tag, &buf, 1<<20); err != nil {
 		return err
 	}
 	if !validUpgradeRelease(buf.Bytes(), tag) {
@@ -112,7 +113,7 @@ func Download(role, version, current, installed, defaultDB string) error {
 	}
 	base := "https://github.com/" + repo + "/releases/download/" + tag + "/"
 	buf.Reset()
-	if err := fetchUpgrade(ctx, base+"SHA256SUMS", &buf, 64<<10); err != nil {
+	if err := Fetch(ctx, base+"SHA256SUMS", &buf, 64<<10); err != nil {
 		return err
 	}
 	f, err := os.OpenFile(role+filepath.Ext(name), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
@@ -120,7 +121,7 @@ func Download(role, version, current, installed, defaultDB string) error {
 		return err
 	}
 	h := sha256.New()
-	err = fetchUpgrade(ctx, base+name, io.MultiWriter(f, h), 64<<20)
+	err = Fetch(ctx, base+name, io.MultiWriter(f, h), 64<<20)
 	if err = errors.Join(err, f.Close()); err != nil {
 		return err
 	}

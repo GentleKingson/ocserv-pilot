@@ -349,8 +349,10 @@ function connections(root = document) {
       users.add(row.dataset.user);
     }
   }
-  $("#connection-list-title").textContent = `${count} 条连接 · ${users.size} 位用户` + (stale ? ` · 另有 ${stale} 条未更新` : "");
-  root.querySelector("#noMatch").hidden = count + stale > 0;
+  const waiting = node.selectedOptions[0]?.hasAttribute("data-waiting") && !stale;
+  $("#connection-list-title").textContent = waiting ? "暂无连接数据" : `${count} 条连接 · ${users.size} 位用户` + (stale ? ` · 另有 ${stale} 条未更新` : "");
+  root.querySelector("#waiting").hidden = !waiting;
+  root.querySelector("#noMatch").hidden = waiting || count + stale > 0;
   order.value = column < 0 ? "-1" : `${column}:${direction}`;
   table.querySelector("[aria-sort]")?.removeAttribute("aria-sort");
   if (column < 0) return;
@@ -640,6 +642,7 @@ function editNode(id, name) {
   const form = register.querySelector("form");
   form.elements.id.value = id;
   form.elements.name.value = name;
+  if (form.elements.bootstrap) form.elements.bootstrap.value = "";
   $("#register-title").textContent = id ? `重命名节点 #${id}` : "添加节点";
   form.elements.action.value = id ? "rename" : "create";
   form.elements.action.textContent = id ? "保存" : "添加节点";
@@ -675,17 +678,20 @@ if (token) {
   });
 }
 
-function showToken(text, action, latestVersion) {
+function showToken(text, action, latestVersion, bootstrap) {
   const [details, command] = token.querySelectorAll("pre");
   details.textContent = text;
   const match = /^node_id: ([1-9]\d*)\ntoken: ([\w-]{43})$/.exec(text);
   const version = latestVersion || token.dataset.version;
-  token.querySelector("strong").textContent = action === "create" && !latestVersion
+  const install = bootstrap === "install";
+  token.querySelector("strong").textContent = install ? `新主机命令（授权首装 ocserv ${token.dataset.ocserv}）`
+    : bootstrap ? "新主机命令（仅安装 Agent）" : action === "create" && !latestVersion
     ? "Agent 命令（查询失败，使用中心版本）" : "Agent 命令";
   const origin = location.origin;
   // 参数通过标准输入交给 Bash，避免 sudo 记录 Token。
   if (match && /^\d+\.\d+\.\d+(-rc\.[1-9]\d*)?$/.test(version) && /^https:\/\/[a-zA-Z0-9.\-:\[\]_]+$/.test(origin)) {
-    const flag = action === "rotate" ? "--update-token" : "--token";
+    const flag = action === "rotate" ? "--update-token" : install ? `--allow-ocserv-install --ocserv-version ${token.dataset.ocserv} --token`
+      : bootstrap ? "--allow-ocserv-install --token" : "--token";
     const url = `https://raw.githubusercontent.com/GentleKingson/ocserv-pilot/v${version}/install.sh`;
     command.textContent = `{ printf '%s\\n' 'set -- agent --version ${version} --server "${origin}" --node-id ${match[1]} ${flag} ${match[2]}'; curl -fsSL ${url} || echo 'exit 1'; } | sudo bash`;
   }
@@ -697,17 +703,18 @@ async function confirmAction(button, message) {
   dialog.querySelector("h2").textContent = button.dataset.title;
   const confirm = dialog.querySelector("[value=ok]");
   const upgrade = button.value === "upgrade";
-  confirm.textContent = upgrade ? "确认升级" : button.textContent;
-  confirm.classList.toggle("destructive", !upgrade && !["reload", "unban"].includes(button.value));
+  const install = button.value === "install_ocserv";
+  confirm.textContent = upgrade ? "确认升级" : install ? "确认安装" : button.textContent;
+  confirm.classList.toggle("destructive", !upgrade && !install && !["reload", "unban"].includes(button.value));
   const target = document.createElement("strong");
   target.textContent = button.form.dataset.nodeName;
   const impact = dialog.querySelector("p");
   impact.replaceChildren("节点 ", target, " · ", message);
-  if (upgrade) {
+  if (upgrade || install) {
     const note = document.createElement("span");
     note.className = "upgrade-note";
-    note.append("Agent 重启期间暂停采集，ocserv 照常运行。", document.createElement("br"),
-      "60 秒内未开始升级，命令自动失效。");
+    note.append(install ? "将安装软件包及系统依赖，不启动 VPN，也不设开机自启。" : "Agent 重启期间暂停采集，ocserv 照常运行。",
+      document.createElement("br"), `60 秒内未开始${install ? "安装" : "升级"}，命令自动失效。`);
     impact.append(note);
   }
   dialog.returnValue = "";
@@ -738,10 +745,11 @@ document.addEventListener("submit", async event => {
   refreshing = null;
   try {
     if (operations && !button.dataset.confirm) return;
-    const warning = operations && button.value !== "upgrade"
+    const warning = operations && !["upgrade", "install_ocserv"].includes(button.value)
       ? `将${button.dataset.confirm}。命令 60 秒内有效，提交后可在操作记录中查看结果。`
       : {
         upgrade: button.dataset.confirm,
+        install_ocserv: button.dataset.confirm,
         rotate: `将生成新 Token，旧 Token 会立即失效。`,
         revoke: `将立即失去上报权限，需轮换 Token 才能恢复。`,
         confirm: `将绑定到新数据库 ID ${data.get("epoch")}。中心保留历史数据，停止接收旧数据库的上报。`,
@@ -750,6 +758,7 @@ document.addEventListener("submit", async event => {
     if (editing) {
       register.querySelector(".secondary").disabled = true;
       form.elements.name.readOnly = true;
+      if (form.elements.bootstrap) form.elements.bootstrap.disabled = true;
     }
     button.disabled = true;
     error.textContent = "";
@@ -771,7 +780,7 @@ document.addEventListener("submit", async event => {
     if (button.value === "rename") {
       feedback(`已重命名节点 #${data.get("id")}`);
     } else if (text) {
-      showToken(text, button.value, res.headers.get("X-Agent-Version"));
+      showToken(text, button.value, res.headers.get("X-Agent-Version"), data.get("bootstrap"));
     } else {
       feedback(button.value === "revoke" ? `已吊销 ${node} 的 Token` : `已为 ${node} 确认新数据库 ID`);
     }
@@ -783,6 +792,7 @@ document.addEventListener("submit", async event => {
     if (editing) {
       register.querySelector(".secondary").disabled = false;
       form.elements.name.readOnly = false;
+      if (form.elements.bootstrap) form.elements.bootstrap.disabled = false;
     }
     if (error.textContent) error.scrollIntoView({ block: "nearest" });
     if (!operations && !token?.open && !error.textContent) refresh();

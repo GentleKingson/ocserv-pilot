@@ -56,7 +56,7 @@ func (s Snapshot) GroupKey(user string) string {
 }
 
 func (s Snapshot) targets(f url.Values, now time.Time) ([]ocserv.Action, error) {
-	if s.Offline(now) || s.EpochID != f.Get("epoch") {
+	if s.Offline(now) || s.Ocserv != nil || s.EpochID != f.Get("epoch") {
 		return nil, badInput
 	}
 	switch f.Get("action") {
@@ -107,17 +107,32 @@ func (n *Nodes) enqueue(f url.Values) error {
 	defer tx.Rollback()
 	now := time.Now()
 	s := n.Latest(id)
-	if f.Get("action") == "upgrade" {
+	if f.Get("action") == "upgrade" || f.Get("action") == "install_ocserv" {
 		target := upgradeTarget(s.Heartbeat)
+		action := map[string]string{"Upgrade": target}
+		install := f.Get("action") == "install_ocserv"
+		if install {
+			target = installTarget(s.Ocserv)
+			if target == "" {
+				return badInput
+			}
+			action = map[string]string{"InstallOcserv": target, "Platform": s.Ocserv.Platform, "Arch": s.Ocserv.Arch}
+		}
 		if target == "" || s.Offline(now) || f.Get("epoch") != s.EpochID || f.Get("version") != target {
 			return badInput
 		}
+		data, err := json.Marshal(action)
+		if err != nil {
+			return err
+		}
 		// 60 秒只限制启动。临时服务接管后，给安装和重启留出 15 分钟。
 		err = tx.QueryRow(`INSERT INTO commands(id,node_id,epoch_id,action,created_at,expires_at)
- SELECT ?,?,?,json_object('Upgrade',?),?,? WHERE NOT EXISTS (
- SELECT 1 FROM commands WHERE node_id=? AND epoch_id=? AND result IS NULL
- AND json_extract(action,'$.Upgrade') IS NOT NULL AND (expires_at>? OR (sent AND created_at+900>?))) RETURNING id`,
-			uuid.NewString(), id, s.EpochID, target, now.Unix(), now.Unix()+60, id, s.EpochID, now.Unix(), now.Unix()).Scan(new(string))
+ SELECT ?1,?2,?3,?4,?5,?5+60 WHERE NOT EXISTS (
+ SELECT 1 FROM commands WHERE node_id=?2 AND epoch_id=?3 AND result IS NULL
+ AND coalesce(json_extract(action,'$.Upgrade'),json_extract(action,'$.InstallOcserv')) IS NOT NULL
+ AND (expires_at>?5 OR (sent AND created_at+900>?5)))
+ AND (NOT ?6 OR NOT EXISTS (SELECT 1 FROM node_epochs WHERE node_id=?2 AND state='pending')) RETURNING id`,
+			uuid.NewString(), id, s.EpochID, string(data), now.Unix(), install).Scan(new(string))
 		if err == sql.ErrNoRows {
 			return badInput
 		}
@@ -156,15 +171,29 @@ func (n *Nodes) enqueue(f url.Values) error {
 }
 
 func exchange(tx *sql.Tx, h protocol.Heartbeat, ack *protocol.Receipt, unbanned map[string]bool) error {
+	var setup protocol.OcservSetup
+	if h.Ocserv != nil {
+		setup = *h.Ocserv
+	}
 	for _, r := range h.Results {
 		var ip string
+		proof := setup
+		if r.Installed != nil {
+			proof = *r.Installed
+		}
+		installed := ""
+		if proof.PackageVersion != "" && proof.PackageVersion == proof.ExpectedVersion() && (r.Installed != nil || proof.State == "installed") && proof.RunningID == "" {
+			installed = protocol.OcservRelease
+		}
 		// 断网期间可能又换了版本。等待期内保留原任务，超时后只确认收件，不认定升级成功。
 		err := tx.QueryRow(`UPDATE commands SET result=CASE
             WHEN ?1='success' AND 'v'||json_extract(action,'$.Upgrade') != ?5 THEN 'unknown' ELSE ?1 END
             WHERE id=?2 AND node_id=?3 AND epoch_id=?4 AND sent=1 AND result IS NULL
             AND (?1 != 'success' OR json_extract(action,'$.Upgrade') IS NULL OR 'v'||json_extract(action,'$.Upgrade')=?5
                  OR created_at+900<=unixepoch())
-            RETURNING coalesce(json_extract(action,'$.IP'),'')`, r.Code, r.ID, h.NodeID, h.EpochID, h.Version).Scan(&ip)
+            AND (?1 != 'success' OR json_extract(action,'$.InstallOcserv') IS NULL OR
+                 (json_extract(action,'$.InstallOcserv')=?6 AND json_extract(action,'$.Platform')=?7 AND json_extract(action,'$.Arch')=?8))
+            RETURNING coalesce(json_extract(action,'$.IP'),'')`, r.Code, r.ID, h.NodeID, h.EpochID, h.Version, installed, proof.Platform, proof.Arch).Scan(&ip)
 		if err == sql.ErrNoRows {
 			// 重传只确认，不能用上一次解封的结果清掉同 IP 的新封禁。
 			err = tx.QueryRow(`SELECT 1 FROM commands WHERE id=?1 AND node_id=?2 AND epoch_id=?3 AND sent=1
@@ -195,9 +224,13 @@ func exchange(tx *sql.Tx, h protocol.Heartbeat, ack *protocol.Receipt, unbanned 
 	rows, err := tx.Query(`UPDATE commands SET sent=1 WHERE id IN (
  SELECT id FROM commands WHERE node_id=? AND epoch_id=? AND result IS NULL
  AND instr(coalesce(json_extract(action,'$.IP'),''),':')=0
- AND (json_extract(action,'$.Upgrade') IS NULL OR json_extract(action,'$.Upgrade')=?)
+ AND CASE WHEN json_extract(action,'$.InstallOcserv') IS NOT NULL THEN
+     json_extract(action,'$.InstallOcserv')=? AND json_extract(action,'$.Platform')=? AND json_extract(action,'$.Arch')=?
+     AND NOT EXISTS (SELECT 1 FROM node_epochs WHERE node_id=? AND state='pending')
+     WHEN json_extract(action,'$.Upgrade') IS NOT NULL THEN json_extract(action,'$.Upgrade')=? ELSE ? END
  AND expires_at BETWEEN ? AND ? ORDER BY expires_at,rowid LIMIT ?)
- RETURNING id,action,expires_at-?,coalesce(json_extract(action,'$.Upgrade'),'')`, h.NodeID, h.EpochID, upgradeTarget(h), base+1, base+60, protocol.BatchSize, base)
+ RETURNING id,action,expires_at-?,coalesce(json_extract(action,'$.Upgrade'),''),coalesce(json_extract(action,'$.InstallOcserv'),'')`,
+		h.NodeID, h.EpochID, installTarget(h.Ocserv), setup.Platform, setup.Arch, h.NodeID, upgradeTarget(h), h.Ocserv == nil, base+1, base+60, protocol.BatchSize, base)
 	if err != nil {
 		return err
 	}
@@ -205,7 +238,7 @@ func exchange(tx *sql.Tx, h protocol.Heartbeat, ack *protocol.Receipt, unbanned 
 	for rows.Next() {
 		c := protocol.Command{Identity: h.Identity}
 		var data string
-		if err = rows.Scan(&c.ID, &data, &c.TTL, &c.Upgrade); err != nil {
+		if err = rows.Scan(&c.ID, &data, &c.TTL, &c.Upgrade, &c.InstallOcserv); err != nil {
 			return err
 		}
 		if err = json.Unmarshal([]byte(data), &c.Action); err != nil {
@@ -216,8 +249,15 @@ func exchange(tx *sql.Tx, h protocol.Heartbeat, ack *protocol.Receipt, unbanned 
 	return rows.Err()
 }
 
+func installTarget(s *protocol.OcservSetup) string {
+	if s != nil && s.State == "" && s.RunningID == "" && s.PackageVersion == "" && s.InstallTarget == protocol.OcservRelease && s.ExpectedVersion() != "" {
+		return s.InstallTarget
+	}
+	return ""
+}
+
 func upgradeTarget(h protocol.Heartbeat) string {
-	if h.CanUpgrade && protocol.NewerRelease(releaseVersion, h.Version) {
+	if h.CanUpgrade && (h.Ocserv == nil || h.Ocserv.RunningID == "") && protocol.NewerRelease(releaseVersion, h.Version) {
 		return releaseVersion
 	}
 	return ""
@@ -225,25 +265,29 @@ func upgradeTarget(h protocol.Heartbeat) string {
 
 type commandView struct {
 	ocserv.Action
-	Upgrade         string
-	ID, Name        string
-	NodeID, Created int64
+	Upgrade, InstallOcserv string
+	ID, Name               string
+	NodeID, Created        int64
 	commandOutcome
 }
 
 type commandOutcome struct{ Status, Detail, Tone string }
 
 var outcomes = map[string]commandOutcome{
-	"success":      {"成功", "", "fresh"},
-	"failed":       {"失败", "occtl 执行失败", "danger"},
-	"expired":      {"已过期", "", ""},
-	"changed":      {"已跳过", "目标连接已变化", "danger"},
-	"query_failed": {"失败", "无法复核目标连接", "danger"},
-	"rejected":     {"已拒绝", "参数或有效期无效", "danger"},
-	"unknown":      {"状态未知", "请人工核对节点状态", "partial"},
-	"pending":      {"排队中", "", "waiting"},
-	"sent":         {"已下发", "等待结果", "waiting"},
-	"retired":      {"已失效", "节点世代已变更", ""},
+	"success":           {"成功", "", "fresh"},
+	"failed":            {"失败", "occtl 执行失败", "danger"},
+	"expired":           {"已过期", "", ""},
+	"changed":           {"已跳过", "目标连接已变化", "danger"},
+	"query_failed":      {"失败", "无法复核目标连接", "danger"},
+	"rejected":          {"已拒绝", "参数或有效期无效", "danger"},
+	"unknown":           {"状态未知", "请人工核对节点状态", "partial"},
+	"pending":           {"排队中", "", "waiting"},
+	"sent":              {"已下发", "等待结果", "waiting"},
+	"retired":           {"已失效", "节点世代已变更", ""},
+	"digest_mismatch":   {"失败", "软件包摘要不符，请核对来源", "danger"},
+	"download_failed":   {"失败", "请检查软件下载和磁盘空间", "danger"},
+	"dependency_failed": {"失败", "请检查包锁、软件源和依赖", "danger"},
+	"existing_install":  {"已阻止", "请核对已有安装和配置残留", "danger"},
 }
 
 func (p *page) operations(db *sql.DB, query url.Values) error {
@@ -255,8 +299,8 @@ func (p *page) operations(db *sql.DB, query url.Values) error {
 			return badInput
 		}
 	}
-	rows, err := db.Query(`SELECT c.id,c.node_id,n.name,c.created_at,c.action,coalesce(json_extract(c.action,'$.Upgrade'),''),coalesce(c.result,CASE
- WHEN c.sent AND e.state='current' AND json_extract(c.action,'$.Upgrade') IS NOT NULL AND c.created_at+900>unixepoch() THEN 'sent'
+	rows, err := db.Query(`SELECT c.id,c.node_id,n.name,c.created_at,c.action,coalesce(c.result,CASE
+ WHEN c.sent AND e.state='current' AND coalesce(json_extract(c.action,'$.Upgrade'),json_extract(c.action,'$.InstallOcserv')) IS NOT NULL AND c.created_at+900>unixepoch() THEN 'sent'
  WHEN c.sent AND (c.expires_at<=unixepoch() OR e.state='retired') THEN 'unknown'
  WHEN e.state='retired' THEN 'retired' WHEN c.expires_at<=unixepoch() THEN 'expired'
  WHEN c.sent THEN 'sent' ELSE 'pending' END)
@@ -276,13 +320,28 @@ func (p *page) operations(db *sql.DB, query url.Values) error {
 		}
 		var v commandView
 		var data, code string
-		if err = rows.Scan(&v.ID, &v.NodeID, &v.Name, &v.Created, &data, &v.Upgrade, &code); err != nil {
+		if err = rows.Scan(&v.ID, &v.NodeID, &v.Name, &v.Created, &data, &code); err != nil {
 			return err
 		}
-		if err = json.Unmarshal([]byte(data), &v.Action); err != nil {
+		if err = json.Unmarshal([]byte(data), &v); err != nil {
 			return err
 		}
 		v.commandOutcome = outcomes[code]
+		if v.InstallOcserv != "" {
+			switch code {
+			case "sent":
+				v.Detail = "等待节点确认"
+				for _, node := range p.Nodes {
+					if node.ID == v.NodeID && node.Ocserv != nil && node.Ocserv.RunningID == v.ID {
+						v.Status, v.Detail = "安装中", "等待安装回执"
+					}
+				}
+			case "failed":
+				v.Detail = "请检查节点首装日志"
+			case "success":
+				v.Detail = "软件包已核实"
+			}
+		}
 		if v.Upgrade != "" {
 			switch code {
 			case "sent":
