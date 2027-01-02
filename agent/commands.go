@@ -19,7 +19,19 @@ import (
 )
 
 func (c *reporter) recoverCommands() error {
-	_, err := c.db.Exec(`UPDATE commands SET result='unknown' WHERE result IS NULL`)
+	// root 可能已原子写完回执，而 Agent 在提交 SQLite 结果前退出。
+	var completed any
+	if c.canUpgrade {
+		p, err := readConfigurePermit()
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			slog.Error("恢复首启任务时无法核实回执", "error", err)
+		} else if err == nil && p.NodeID == c.id.NodeID && p.Epoch == c.id.EpochID && strings.TrimSuffix(p.Server, "/") == c.server &&
+			(p.State == "preview" || p.State == "started" || p.State == "enabled") {
+			completed = p.ID
+		}
+	}
+	_, err := c.db.Exec(`UPDATE commands SET result=CASE WHEN id=? AND node_id=? AND epoch_id=? THEN 'success' ELSE 'unknown' END
+        WHERE result IS NULL`, completed, c.id.NodeID, c.id.EpochID)
 	return err
 }
 
@@ -201,7 +213,7 @@ func (c *reporter) execute(ctx context.Context, start time.Time, cmd protocol.Co
 		return err
 	}
 	code := "rejected"
-	if cmd.TTL >= 1 && cmd.TTL <= 60 && (marker == nil || c.canUpgrade) {
+	if cmd.TTL >= 1 && cmd.TTL <= 60 && (marker == nil && cmd.Configure == nil || c.canUpgrade) {
 		code = invoke(ctx, start.Add(time.Duration(cmd.TTL)*time.Second), cmd)
 		if code == "upgrading" || code == "installing" {
 			return nil // 独立服务写入结果，重启后仍按原 UUID 回报。
@@ -223,7 +235,14 @@ func invoke(parent context.Context, deadline time.Time, task protocol.Command) s
 	verb := "execute"
 	until := now + int64(remaining)
 	var request any = ocserv.Execution{Action: task.Action, Deadline: until}
-	if task.InstallOcserv != "" {
+	if task.Configure != nil {
+		if task.Upgrade != "" || task.InstallOcserv != "" || task.Action != (ocserv.Action{}) || !task.Configure.Valid() {
+			return "rejected"
+		}
+		verb = "configure-ocserv"
+		request = configureRequest{Identity: task.Identity, ID: task.ID, Deadline: until, Action: *task.Configure}
+		deadline = time.Now().Add(40 * time.Second) // root 另按原始单调时限检查开始时间。
+	} else if task.InstallOcserv != "" {
 		if task.Upgrade != "" || task.Action != (ocserv.Action{}) || task.InstallOcserv != ocservRelease {
 			return "rejected"
 		}

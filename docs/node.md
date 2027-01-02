@@ -61,7 +61,7 @@ sudo -l -U ocservpilot
 
 `stat` 应输出 `root:ocservpilot 640`，`visudo -c` 校验通过，`sudo -l` 中 `ocservpilot` 的免密入口仅限 `/usr/bin/ocpilot-agent` 的 `privileged collect`、`privileged execute` 和 `privileged upgrade`。请保留随包安装的 `systemd` 和 `sudoers` 配置，以便 Agent 调用受限采集并读取宿主机 TUN 接口计数。
 
-只有通过脚本明确授权[首装 ocserv](install.md#从控制台首装-ocserv)的新主机才额外允许 `privileged install-ocserv`。手动设置 `bootstrap` 不会获得此权限。
+只有通过脚本明确授权[首装 ocserv](install.md#从控制台首装-ocserv)的新主机才额外允许 `privileged install-ocserv`。另行授权[首次配置与启动](install.md#首次配置与启动)后才允许 `privileged configure-ocserv`。手动设置 `bootstrap` 不会获得这些权限。
 
 ## 配置断线 Hook
 

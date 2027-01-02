@@ -25,7 +25,10 @@ if [ "$pkg" = ocservpilot-agent ]; then
     if [ -f /etc/ocservpilot/ocserv-install.json ]; then
         /usr/bin/ocpilot-agent ocserv-install-revoke
     fi
-    rm -f /etc/sudoers.d/ocservpilot /etc/sudoers.d/ocservpilot-install
+    if [ -f /etc/ocservpilot/ocserv-configure.json ]; then
+        /usr/bin/python3 -I /usr/share/ocservpilot-agent/revoke-configure
+    fi
+    rm -f /etc/sudoers.d/ocservpilot /etc/sudoers.d/ocservpilot-install /etc/sudoers.d/ocservpilot-configure
 else
     systemctl stop "$pkg-upgrade.socket" "$pkg-upgrade@*.service"
     rm -f /run/ocservpilot-server-upgrade.result

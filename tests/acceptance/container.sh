@@ -61,7 +61,7 @@ podman build --pull=always --build-arg "BASE=$base_image" -t "$image" "$here"
 stage boot
 podman run -d --name "$name" --systemd=always --cgroupns=private \
     --add-host=github.com:127.0.0.1 --env NO_PROXY=github.com,localhost,127.0.0.1 --env no_proxy=github.com,localhost,127.0.0.1 \
-    --network=bridge --device=/dev/net/tun --cap-add=NET_ADMIN,NET_RAW,SYS_ADMIN \
+    --network=bridge --sysctl net.ipv4.ip_forward=1 --device=/dev/net/tun --cap-add=NET_ADMIN,NET_RAW,SYS_ADMIN \
     --security-opt=apparmor=unconfined "$image" >/dev/null
 inside() { podman exec "$name" "$@"; }
 inside timeout 90 bash -ec '

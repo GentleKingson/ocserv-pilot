@@ -8,7 +8,7 @@
 | 任务 | 章节 |
 | --- | --- |
 | 一键部署 | [安装中心](install.md#安装中心) · [从控制台接入节点](install.md#从控制台接入节点) |
-| 新主机 | [仅接入 Agent](install.md#新主机先接入-agent) · [从控制台首装 ocserv](install.md#从控制台首装-ocserv) · [在节点本机首装](install.md#在节点本机首装-ocserv) |
+| 新主机 | [仅接入 Agent](install.md#新主机先接入-agent) · [从控制台首装 ocserv](install.md#从控制台首装-ocserv) · [首次配置与启动](install.md#首次配置与启动) · [在节点本机首装](install.md#在节点本机首装-ocserv) |
 | 手动部署 DEB 或 RPM | [准备发布包](#准备发布包) → [手动部署中心](server.md) → [手动接入节点](node.md) |
 | 接入已有环境 | [使用已有反向代理](server.md#配置-https-反向代理) · [串联已有断线脚本](node.md#串联已有断线脚本) |
 | 升级、排错与下线 | [升级服务](upgrade.md) · [诊断与排错](troubleshooting.md) · [卸载与清除数据](uninstall.md) |

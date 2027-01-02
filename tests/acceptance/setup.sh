@@ -113,18 +113,18 @@ systemctl restart nginx
 [[ $(curl -fsS --max-time 10 -w '%{remote_ip}' -o downloaded.sha256 \
     "https://github.com$release/download/v$current/SHA256SUMS") == 127.0.0.1 ]]
 cmp candidate.sha256 downloaded.sha256
+openssl rand -hex 20 > vpn-password
+openssl rand -hex 6 > username
+install -Dm755 tunnel.sh /usr/local/bin/pilot-tunnel
+if [[ $4 == vm ]]; then restorecon /usr/local/bin/pilot-tunnel; fi
 python3 -c 'import guest; guest.bootstrap()' >&3
 if [[ -f package.rpm ]]; then
     [[ $(rpm -q ocserv) == "ocserv-$3.$(uname -m)" ]]
 else
     [[ $(dpkg-query -W -f='${Version}' ocserv) == "$3" ]]
 fi
-install -m600 tls.key /etc/ocserv/
-install -m644 tls.crt ca.crt /etc/ocserv/
+install -m644 ca.crt /etc/ocserv/
 openssl rand -hex 20 > password
-openssl rand -hex 20 > vpn-password
-openssl rand -hex 6 > username
-ocpasswd -c /etc/ocserv/passwd "$(cat username)" <vpn-password
 conf=/etc/ocserv/ocserv.conf
 sed -Ei '/^(route|dns|server-cert|server-key|ca-cert|ipv4-network|compression|log-level|ban-points-connection|max-ban-score) =/d' "$conf"
 cat >>"$conf" <<'EOF'
@@ -148,5 +148,3 @@ printf '%s\n' "$REASON" "$ID" "$USERNAME" "$DEVICE" "$IP_REAL" "$IP_REMOTE" "$IP
 exec /etc/ocservpilot/disconnect-hook
 EOF
 chmod 700 /etc/ocserv/capture
-install -Dm755 tunnel.sh /usr/local/bin/pilot-tunnel
-if [[ $4 == vm ]]; then restorecon /usr/local/bin/pilot-tunnel; fi

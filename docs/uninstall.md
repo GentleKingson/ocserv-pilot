@@ -39,6 +39,8 @@ curl -fsSL https://raw.githubusercontent.com/GentleKingson/ocserv-pilot/main/ins
 
 若已授权本机首装，先等 `ocservpilot-ocserv-install` 结束。卸载会将 `ready` 和 `failed` 许可标为 `revoked`，撤下 `/etc/sudoers.d/ocservpilot-install`，保留原任务 ID、失败原因和已完成的安装回执。重新装回 Agent 后，控制台不再提供首装入口。`--purge` 才删除 `/etc/ocservpilot/ocserv-install.json`。两种操作均保留 `ocserv` 包、证书和 VPN 账号。
 
+若已授权首次配置，卸载也会撤下 `/etc/sudoers.d/ocservpilot-configure`，撤销未使用的许可和预览，保留已消费的回执。`--purge` 才删除 `/etc/ocservpilot/ocserv-configure.json`。两种操作都不会把主配置恢复为原厂模板，不删除 `/etc/ocserv/.ocpilot-before-*` 备份，也不取消 `ocserv` 自启。
+
 脚本按 `/etc/ocservpilot/.agent-install.json` 记录的路径查找主配置（无记录时默认 `/etc/ocserv/ocserv.conf`，其他路径可在 `sudo` 后附加 `OCSERV_CONF=/实际路径/ocserv.conf`）。仅当主配置只含唯一一行与项目模板完全一致的 Hook 时才自动剔除，并经 `ocserv --test-config` 校验后原子替换、调用 `occtl reload`。
 
 若存在第三方脚本、`include` 附加配置或分段配置，脚本会停止执行；请先手动解除所有引用并重载 `ocserv`，再附加 `HOOK_DETACHED=yes` 重跑。

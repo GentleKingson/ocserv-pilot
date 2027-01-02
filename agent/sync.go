@@ -185,7 +185,7 @@ func collectService(ctx context.Context, extra chan protocol.Heartbeat, refreshB
 	}
 }
 
-func (c *reporter) heartbeats(ctx context.Context, beats, extra <-chan protocol.Heartbeat, refreshBans chan<- struct{}) {
+func (c *reporter) heartbeats(ctx context.Context, beats, extra <-chan protocol.Heartbeat, refreshBans, resample chan<- struct{}) {
 	version := "(devel)"
 	if releaseVersion != "" {
 		version = "v" + releaseVersion
@@ -193,7 +193,7 @@ func (c *reporter) heartbeats(ctx context.Context, beats, extra <-chan protocol.
 		version = info.Main.Version
 	}
 	var clock *protocol.Clock
-	var log, resultLog errorWindow
+	var log, resultLog, firstLog errorWindow
 	var done chan struct{}
 	defer func() {
 		if done != nil {
@@ -218,6 +218,11 @@ func (c *reporter) heartbeats(ctx context.Context, beats, extra <-chan protocol.
 				log.report("读取命令结果失败", err)
 				continue
 			}
+			if c.canUpgrade {
+				first, err := c.firstStatus(&h)
+				firstLog.report("读取 ocserv 首启状态失败", err)
+				h.First = first
+			}
 			start := time.Now()
 			h.Identity, h.Version, h.NodeTime, h.Clock = c.id, version, start.Unix(), clock
 			ack, err := c.post(ctx, "/agent/heartbeat", h)
@@ -236,12 +241,19 @@ func (c *reporter) heartbeats(ctx context.Context, beats, extra <-chan protocol.
 						defer close(finished)
 						refresh := false
 						for _, cmd := range ack.Commands {
-							if cmd.InstallOcserv != "" && (h.Ocserv == nil || h.Ocserv.InstallTarget != cmd.InstallOcserv) {
-								cmd.TTL = 0 // 本轮未声明首装能力，仍按 UUID 记录拒绝或返回已执行结果。
+							if cmd.InstallOcserv != "" && (h.Ocserv == nil || h.Ocserv.InstallTarget != cmd.InstallOcserv) ||
+								cmd.Configure != nil && !h.AllowsConfigure(cmd.Configure.Step, cmd.Configure.Ref) {
+								cmd.TTL = 0 // 本轮未声明对应能力，仍按 UUID 记录拒绝或返回已执行结果。
 							}
 							refresh = refresh || cmd.Action.Kind == "unban"
 							if err := c.execute(ctx, start, cmd); err != nil {
 								slog.Error("处理命令失败", "error", err)
+							}
+							if cmd.Configure != nil {
+								select {
+								case resample <- struct{}{}:
+								default:
+								}
 							}
 						}
 						if refresh {

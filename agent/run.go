@@ -55,9 +55,10 @@ func Run(ctx context.Context, db *sql.DB, cfg *Config) error {
 	beats := make(chan protocol.Heartbeat, 1)
 	extra := make(chan protocol.Heartbeat, 1)
 	refreshBans := make(chan struct{}, 1)
+	resample := make(chan struct{}, 1)
 	var wg sync.WaitGroup
 	defer wg.Wait()
-	wg.Go(func() { client.heartbeats(ctx, beats, extra, refreshBans) })
+	wg.Go(func() { client.heartbeats(ctx, beats, extra, refreshBans, resample) })
 	var setup *protocol.OcservSetup
 	var lastRecord installRecordData
 	var nextProbe time.Time
@@ -169,6 +170,9 @@ func Run(ctx context.Context, db *sql.DB, cfg *Config) error {
 			if _, err := db.Exec(`DELETE FROM commands WHERE confirmed=1 AND started_at<=unixepoch()-86400`); err != nil {
 				slog.Error("命令清理失败", "error", err)
 			}
+		case <-resample:
+			nextProbe = time.Time{}
+			pushSample(time.Now())
 		case now := <-samples.C:
 			pushSample(now)
 		}

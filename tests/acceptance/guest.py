@@ -73,6 +73,8 @@ def service(action, *names):
 
 
 def dbpath(role):
+    if role == "bootstrap":
+        return Path("/run/bootstrap-center/server.db")
     return Path(f"/var/lib/ocservpilot/{role}/{role}.db")
 
 
@@ -90,7 +92,7 @@ print(json.dumps(db.execute(sys.argv[2], json.load(sys.stdin)).fetchall()))"""
         run(
             "runuser",
             "-u",
-            ACCOUNT if role == "agent" else SERVER,
+            {"agent": ACCOUNT, "server": SERVER, "bootstrap": "nobody"}[role],
             "--",
             "python3",
             "-c",
@@ -342,11 +344,11 @@ def bootstrap():
             assert not CONF.exists()
     # 同一候选二进制运行临时中心，不占用后续升级验收的正式中心数据库。
     stage("bootstrap-console")
-    work = Path("/run/bootstrap-center")
+    work = dbpath("bootstrap").parent
     work.mkdir(mode=0o700)
     shutil.chown(work, user="nobody")
     config = work / "server.json"
-    config.write_text(json.dumps(dict(database=str(work / "server.db"))))
+    config.write_text(json.dumps(dict(database=str(dbpath("bootstrap")))))
     config.chmod(0o644)
     Path("password").write_text(secrets.token_urlsafe(32) + "\n")
     password_session(f"runuser -u nobody -- {AGENT_BIN} admin reset-password -config {config}")
@@ -392,9 +394,10 @@ def bootstrap():
     service("restart", AGENT)
     wait(lambda: sql("agent", "SELECT id,result,confirmed FROM commands") == [[task, "success", 0]])
     run(*center)
-    login()
+    session = login()
     wait(lambda: sql("agent", "SELECT id,result,confirmed FROM commands") == [[task, "success", 1]])
     assert "ocserv 已安装，待配置" in request("/nodes") and "软件包已核实" in request("/operations")
+    bootstrap_vpn(session, epoch)
     service("stop", "bootstrap-center")
     shutil.rmtree(work)
     script = args.split("--token")[0] + f"--token {token}\n" + Path("install.sh").read_text()
@@ -406,8 +409,95 @@ def bootstrap():
     run("runuser", "-u", ACCOUNT, "--", "sudo", "-K")
     run("bash", "install.sh", "uninstall", "agent", timeout=180)
     assert record.read_bytes() == receipt and not policy.exists()
+    assert not Path("/etc/sudoers.d/ocservpilot-configure").exists()
     run(*PURGE_AGENT, data="PURGE\n", timeout=180)
     assert not record.exists() and not policy.exists() and not CONFIG.exists() and CONF.exists()
+    assert not CONFIG.with_name("ocserv-configure.json").exists()
+
+
+def bootstrap_vpn(session, epoch):
+    def post(action, expected="success", **fields):
+        previous = {key for key, in sql("bootstrap", "SELECT id FROM commands")}
+        page = request("/operations", dict(csrf=session, id=1, epoch=epoch, action=action, **fields))
+        task, = set(re.findall(r'data-id="([0-9a-f-]{36})"', page)) - previous
+        query = "SELECT result FROM commands WHERE id=? AND node_id=1 AND epoch_id=? AND result IS NOT NULL"
+        result = wait(lambda: sql("bootstrap", query, task, epoch))
+        assert result == [[expected]], (action, result)
+        return task
+
+    stage("bootstrap-preview")
+    factory = CONF.read_bytes()
+    run("install", "-m600", "tls.key", CONF.parent)
+    run("install", "-m644", "tls.crt", CONF.parent)
+    passwd = CONF.with_name("passwd")
+    run("ocpasswd", "-c", passwd, Path("username").read_text().strip(), data=Path("vpn-password").read_text())
+    passwd.chmod(0o600)
+    forward = Path("/proc/sys/net/ipv4/ip_forward")
+    original = forward.read_text()
+    if original.strip() != "1":
+        forward.write_text("1\n")
+    assert 'id="configure-1"' not in request("/nodes")
+    run("bash", "install.sh", "authorize-configure")
+    wait(lambda: 'id="configure-1"' in request("/nodes"))
+    fields = dict(domain="localhost", certificate="tls", port=443, pool="10.77.0.0/24",
+                  max_clients=16, max_same=2, dns="1.1.1.1", routes="198.51.100.0/24", mode="split")
+    post("preview_ocserv", "certificate_invalid", **dict(fields, domain="mismatch.invalid"))
+    post("preview_ocserv", "port_unavailable", **fields)
+    assert CONF.read_bytes() == factory and state("ocserv", "ActiveState") == "inactive"
+    # 只撤下分发包的 443 监听，继续通过 8443 访问临时中心。
+    releases = Path("/etc/nginx/conf.d/releases.conf")
+    saved = releases.rename(releases.with_suffix(".off"))
+    service("restart", "nginx")
+    preview = post("preview_ocserv", **fields)
+    wait(lambda: re.search(rf'id="start-1"[^>]*data-ref="{preview}"', request("/nodes")))
+    assert CONF.read_bytes() == factory
+    edited = factory + b"\n# local change after preview\n"
+    CONF.write_bytes(edited)
+    post("start_ocserv", "template_mismatch", ref=preview, confirmed="yes")
+    assert CONF.read_bytes() == edited and not list(CONF.parent.glob(".ocpilot-before-*"))
+    assert state("ocserv", "ActiveState") == "inactive" and state("ocserv", "UnitFileState") == "disabled"
+
+    stage("bootstrap-start")
+    CONF.write_bytes(factory)
+    preview = post("preview_ocserv", **fields)
+    wait(lambda: re.search(rf'id="start-1"[^>]*data-ref="{preview}"', request("/nodes")))
+    start = post("start_ocserv", ref=preview, confirmed="yes")
+    backup, = CONF.parent.glob(".ocpilot-before-*")
+    assert backup.read_bytes() == factory and backup.stat().st_mode & 0o777 == 0o600
+    assert state("ocserv", "ActiveState") == "active" and state("ocserv", "UnitFileState") == "disabled"
+    assert 'id="enable-1"' not in request("/nodes")
+    row = connect()
+    sid = transfer_both(row)
+    wait(lambda: re.search(rf'id="enable-1"[^>]*data-ref="{start}"', request("/nodes")))
+    assert state("ocserv", "UnitFileState") == "disabled"
+    stage("bootstrap-enable")
+    post("enable_ocserv", ref=start, confirmed="yes")
+    wait(lambda: "已设置开机自启" in request("/nodes"))
+    assert state("ocserv", "UnitFileState") == "enabled"
+
+    stage("bootstrap-disconnect")
+    service("stop", "client")
+    wait(lambda: sql("agent", "SELECT event_id FROM sessions WHERE session_id=? AND event_id IS NOT NULL", sid))
+    pending = "SELECT 1 FROM session_audits UNION ALL SELECT 1 FROM traffic_hourly WHERE revision != acked_revision"
+    wait(lambda: not list(SPOOL.iterdir()) and not sql("agent", pending), 150)
+    query = "SELECT detail FROM session_audits WHERE node_id=1 AND epoch_id=? AND session_id=? AND username=?"
+    ((detail,),) = sql("bootstrap", query, epoch, sid, row["Username"])
+    audit = json.loads(detail)
+    assert audit["Reason"] == "disconnect" and min(audit["FinalUp"], audit["FinalDown"]) >= 524288
+    assert totals() == [max(audit["Counted" + key], audit["Final" + key]) for key in ("Up", "Down")]
+    hours = "SELECT username,hour_start,upload_bytes,download_bytes,revision FROM traffic_hourly"
+    assert sql("agent", hours + " ORDER BY 1,2") == sql(
+        "bootstrap", hours + " WHERE node_id=1 AND epoch_id=? ORDER BY 1,2", epoch)
+
+    stage("bootstrap-cleanup")
+    service("stop", "ocserv")
+    service("disable", "ocserv")
+    assert state("ocserv", "ActiveState") == "inactive" and state("ocserv", "UnitFileState") == "disabled"
+    CONF.write_bytes(factory)
+    saved.replace(releases)
+    service("restart", "nginx")
+    if original.strip() != "1":
+        forward.write_text(original)
 
 
 def install(old, current):
@@ -718,6 +808,7 @@ def connect():
                 stage("client-" + label)
         raise
     (row,) = occtl("users")
+    user = Path("username").read_text().strip()
     assert row["State"] == "connected" and row["Username"] == user and row["Device"]
     assert (
         row["Remote IP"] == "192.0.2.2"
@@ -780,6 +871,7 @@ def sample(direction):
     stage("traffic-" + direction)
     before = totals()
     row = connect()
+    user = row["Username"]
     pid = row["ID"]
     idx, rx, tx = tun(row)
     transfer(direction)
@@ -857,6 +949,15 @@ def sample(direction):
     assert not occtl("users")
 
 
+def transfer_both(row):
+    transfer("up")
+    transfer("down")
+    query = ("SELECT session_id FROM sessions WHERE pid=? AND username=? AND started_at=? "
+             "AND ended_at IS NULL AND counted_up>=524288 AND counted_down>=524288")
+    ((session,),) = wait(lambda: sql("agent", query, row["ID"], row["Username"], row["raw_connected_at"]))
+    return session
+
+
 def disconnect():
     stage("doctor")
     rejected(["runuser", "-u", ACCOUNT, "--", BIN, "doctor", "agent"], "[失败] 请由本机管理员以 root 运行 doctor")
@@ -868,10 +969,7 @@ def disconnect():
     sudo_journal()
     stage("disconnect")
     before = totals()
-    transfer("up")
-    transfer("down")
-    query = "SELECT session_id FROM sessions WHERE pid=? AND ended_at IS NULL AND counted_up>=524288 AND counted_down>=524288"
-    ((session,),) = wait(lambda: sql("agent", query, row["ID"]))
+    session = transfer_both(row)
 
     def form():
         for block in re.findall(r'<form action="/operations".*?</form>', request("/online"), re.DOTALL):
@@ -1117,7 +1215,6 @@ if __name__ == "__main__":
     if not __debug__ or Path.cwd() != Path("/root"):
         sys.exit(2)
     os.umask(0o077)
-    user = Path("username").read_text().strip()
     action = sys.argv[1]
     if action == "client":
         with socket.create_connection(("198.51.100.1", int(sys.argv[3])), timeout=60) as conn:

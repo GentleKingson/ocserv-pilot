@@ -1,0 +1,29 @@
+# 由持有安装目录锁的 install.sh 或 prerm 以 python3 -I 调用。
+import json, os, stat, sys, tempfile
+from pathlib import Path
+
+permit = Path('/etc/ocservpilot/ocserv-configure.json')
+policy = Path('/etc/sudoers.d/ocservpilot-configure')
+for directory in (permit.parent, policy.parent):
+    attr = directory.lstat()
+    if not stat.S_ISDIR(attr.st_mode) or attr.st_uid != os.geteuid() or attr.st_mode & 0o022:
+        sys.exit(f'目录不受 root 控制：{directory}')
+policy.unlink(missing_ok=True)
+if os.path.lexists(permit):
+    attr = permit.lstat()
+    if (not stat.S_ISREG(attr.st_mode) or attr.st_uid != os.geteuid() or
+            stat.S_IMODE(attr.st_mode) != 0o644 or attr.st_size > 65536):
+        sys.exit('请核对 ocserv-configure.json 类型、属主和权限')
+    record = json.loads(permit.read_bytes())
+    # 首启已开始后，保留原始任务与结果，撤下 sudoers 即禁止后续自启操作。
+    if record['state'] in ('ready', 'preview'):
+        record['state'] = 'revoked'
+        with tempfile.NamedTemporaryFile(dir=permit.parent, mode='w', delete=False) as f:
+            try:
+                json.dump(record, f)
+                f.flush()
+                os.fchmod(f.fileno(), 0o644)
+                os.fsync(f.fileno())
+                os.replace(f.name, permit)
+            finally:
+                Path(f.name).unlink(missing_ok=True)

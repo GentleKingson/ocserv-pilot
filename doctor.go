@@ -107,17 +107,43 @@ func doctor(ctx context.Context, role string) (err error) {
 			return fmt.Errorf("visudo -c: %w", err)
 		}
 		actions := []string{"collect", "execute", "upgrade"}
-		_, policyErr := os.Lstat("/etc/sudoers.d/ocservpilot-install")
-		hasPolicy := !errors.Is(policyErr, os.ErrNotExist)
-		if err := agent.CheckInstallPolicy(hasPolicy); err != nil {
-			return err
-		}
-		if hasPolicy {
-			if err := errors.Join(checkPath("/etc/sudoers.d/ocservpilot-install", 0, 0, 0440),
-				checkPath("/etc/ocservpilot/ocserv-install.json", 0, 0, 0644)); err != nil {
+		for _, opt := range []struct {
+			name  string
+			check func(bool) error
+		}{{"install", agent.CheckInstallPolicy}, {"configure", agent.CheckConfigurePolicy}} {
+			policy := "/etc/sudoers.d/ocservpilot-" + opt.name
+			permit := "/etc/ocservpilot/ocserv-" + opt.name + ".json"
+			file, err := os.Lstat(policy)
+			if err != nil && !errors.Is(err, os.ErrNotExist) {
 				return err
 			}
-			actions = append(actions, "install-ocserv")
+			hasPolicy := err == nil
+			if err := opt.check(hasPolicy); err != nil {
+				return err
+			}
+			if err := checkPath(permit, 0, 0, 0644); err != nil {
+				if !hasPolicy && errors.Is(err, os.ErrNotExist) {
+					continue
+				}
+				return err
+			}
+			if f, err := os.Lstat(permit); err != nil || f.Mode() != 0644 {
+				return fmt.Errorf("%s 要求权限 0644", permit)
+			}
+			if !hasPolicy {
+				continue
+			}
+			if err := checkPath(policy, 0, 0, 0440); err != nil {
+				return err
+			}
+			if file.Mode() != 0440 {
+				return fmt.Errorf("%s 要求权限 0440", policy)
+			}
+			rule, err := os.ReadFile(policy)
+			if err != nil || string(rule) != "ocservpilot ALL=(root) NOPASSWD: /usr/bin/ocpilot-agent privileged "+opt.name+"-ocserv\n" {
+				return fmt.Errorf("%s 授权与预期不符", policy)
+			}
+			actions = append(actions, opt.name+"-ocserv")
 		}
 		for _, action := range actions {
 			if err := exec.CommandContext(ctx, "/usr/bin/sudo", "-n", "-l", "-U", name, binaryPath, "privileged", action).Run(); err != nil {

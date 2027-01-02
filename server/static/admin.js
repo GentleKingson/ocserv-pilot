@@ -678,19 +678,48 @@ if (token) {
   });
 }
 
+function routeMode(form) {
+  const { mode, routes, full_confirmed: confirm } = form.elements;
+  const full = mode.value === "full";
+  routes.disabled = full;
+  routes.required = !full;
+  confirm.required = full;
+  confirm.checked = false;
+  routes.parentElement.hidden = full;
+  confirm.parentElement.hidden = !full;
+}
+document.addEventListener("click", event => {
+  const open = event.target.closest(".first-open");
+  if (open) {
+    const dialog = document.getElementById(open.getAttribute("aria-controls"));
+    // 断点切换会搬动节点详情。已打开的原生弹窗一旦被搬动就会退出模态。
+    open.closest(".node-board").append(dialog);
+    routeMode(dialog.querySelector("form"));
+    dialog.showModal();
+  }
+  if (!submitting && event.target.matches(".first-dialog .secondary")) event.target.closest("dialog").close();
+});
+document.addEventListener("change", event => {
+  if (event.target.matches(".first-dialog select")) routeMode(event.target.form);
+});
+document.addEventListener("cancel", event => {
+  if (submitting && event.target.matches(".first-dialog")) event.preventDefault();
+}, true);
+
 function showToken(text, action, latestVersion, bootstrap) {
   const [details, command] = token.querySelectorAll("pre");
   details.textContent = text;
   const match = /^node_id: ([1-9]\d*)\ntoken: ([\w-]{43})$/.exec(text);
   const version = latestVersion || token.dataset.version;
-  const install = bootstrap === "install";
-  token.querySelector("strong").textContent = install ? `新主机命令（授权首装 ocserv ${token.dataset.ocserv}）`
+  const configure = bootstrap === "configure";
+  const install = bootstrap === "install" || configure;
+  token.querySelector("strong").textContent = install ? `新主机命令（授权首装 ocserv ${token.dataset.ocserv}${configure ? " 与首次配置" : ""}）`
     : bootstrap ? "新主机命令（仅安装 Agent）" : action === "create" && !latestVersion
     ? "Agent 命令（查询失败，使用中心版本）" : "Agent 命令";
   const origin = location.origin;
   // 参数通过标准输入交给 Bash，避免 sudo 记录 Token。
   if (match && /^\d+\.\d+\.\d+(-rc\.[1-9]\d*)?$/.test(version) && /^https:\/\/[a-zA-Z0-9.\-:\[\]_]+$/.test(origin)) {
-    const flag = action === "rotate" ? "--update-token" : install ? `--allow-ocserv-install --ocserv-version ${token.dataset.ocserv} --token`
+    const flag = action === "rotate" ? "--update-token" : install ? `--allow-ocserv-install --ocserv-version ${token.dataset.ocserv}${configure ? " --allow-ocserv-configure" : ""} --token`
       : bootstrap ? "--allow-ocserv-install --token" : "--token";
     const url = `https://raw.githubusercontent.com/GentleKingson/ocserv-pilot/v${version}/install.sh`;
     command.textContent = `{ printf '%s\\n' 'set -- agent --version ${version} --server "${origin}" --node-id ${match[1]} ${flag} ${match[2]}'; curl -fsSL ${url} || echo 'exit 1'; } | sudo bash`;
@@ -705,7 +734,7 @@ async function confirmAction(button, message) {
   const upgrade = button.value === "upgrade";
   const install = button.value === "install_ocserv";
   confirm.textContent = upgrade ? "确认升级" : install ? "确认安装" : button.textContent;
-  confirm.classList.toggle("destructive", !upgrade && !install && !["reload", "unban"].includes(button.value));
+  confirm.classList.toggle("destructive", !upgrade && !install && !["reload", "unban", "start_ocserv", "enable_ocserv"].includes(button.value));
   const target = document.createElement("strong");
   target.textContent = button.form.dataset.nodeName;
   const impact = dialog.querySelector("p");
@@ -732,7 +761,9 @@ document.addEventListener("submit", async event => {
   const data = new URLSearchParams(new FormData(form, button));
   const node = form.dataset.nodeName;
   const editing = register?.open;
-  const error = editing ? register.querySelector("[role=alert]") : $("#error");
+  const preview = form.closest(".first-dialog");
+  const first = preview || form.matches(".first-action");
+  const error = (editing || preview) ? form.querySelector("[role=alert]") : $("#error");
   if (editing && !data.get("name").trim()) {
     error.textContent = "请输入节点名称，不能只填空格。";
     form.elements.name.focus();
@@ -744,8 +775,8 @@ document.addEventListener("submit", async event => {
   refreshing?.abort();
   refreshing = null;
   try {
-    if (operations && !button.dataset.confirm) return;
-    const warning = operations && !["upgrade", "install_ocserv"].includes(button.value)
+    if (operations && !preview && !button.dataset.confirm) return;
+    const warning = first ? button.dataset.confirm : operations && !["upgrade", "install_ocserv"].includes(button.value)
       ? `将${button.dataset.confirm}。命令 60 秒内有效，提交后可在操作记录中查看结果。`
       : {
         upgrade: button.dataset.confirm,
@@ -755,6 +786,8 @@ document.addEventListener("submit", async event => {
         confirm: `将绑定到新数据库 ID ${data.get("epoch")}。中心保留历史数据，停止接收旧数据库的上报。`,
       }[button.value];
     if (warning && !await confirmAction(button, warning)) return;
+    if (first && !preview) data.set("confirmed", "yes");
+    if (preview) form.querySelector(".first-fields").inert = true;
     if (editing) {
       register.querySelector(".secondary").disabled = true;
       form.elements.name.readOnly = true;
@@ -762,10 +795,16 @@ document.addEventListener("submit", async event => {
     }
     button.disabled = true;
     error.textContent = "";
-    // 由浏览器导航一次，避免 fetch 跟随 303 后再次加载操作记录。
+    // 首启操作留在节点页；其他操作交给浏览器导航一次。
     const res = await fetch(operations ? "/operations" : "/nodes", {
-      method: "POST", body: data, redirect: "manual",
+      method: "POST", body: data, redirect: first ? "follow" : "manual",
     });
+    if (first && res.redirected) {
+      if (new URL(res.url).pathname === "/login") return location.replace("/login");
+      preview?.close();
+      feedback("已提交，等待节点回报");
+      return;
+    }
     if (res.type === "opaqueredirect") {
       if (operations) return location.assign("/operations");
       return location.replace("/login");
@@ -789,12 +828,13 @@ document.addEventListener("submit", async event => {
   } finally {
     submitting = false;
     button.disabled = false;
+    if (preview) form.querySelector(".first-fields").inert = false;
     if (editing) {
       register.querySelector(".secondary").disabled = false;
       form.elements.name.readOnly = false;
       if (form.elements.bootstrap) form.elements.bootstrap.disabled = false;
     }
     if (error.textContent) error.scrollIntoView({ block: "nearest" });
-    if (!operations && !token?.open && !error.textContent) refresh();
+    if ((!operations || first) && !token?.open && !error.textContent) refresh();
   }
 });

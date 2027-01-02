@@ -148,7 +148,7 @@ func (n *Nodes) changeToken(id int64, hash []byte) error {
 	}
 	// 停止投递及重发。已启动的单元仍可在新凭据生效后补报结果。
 	if _, err := tx.Exec(`UPDATE commands SET expires_at=unixepoch() WHERE node_id=? AND result IS NULL
- AND expires_at>unixepoch() AND json_extract(action,'$.InstallOcserv') IS NOT NULL`, id); err != nil {
+ AND expires_at>unixepoch() AND coalesce(json_extract(action,'$.InstallOcserv'),json_extract(action,'$.Configure')) IS NOT NULL`, id); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -157,6 +157,9 @@ func (n *Nodes) changeToken(id int64, hash []byte) error {
 	n.mu.Lock()
 	if hash == nil || n.latest[id].Ocserv != nil {
 		delete(n.latest, id)
+	} else if s := n.latest[id]; s.First != nil {
+		s.First = nil
+		n.latest[id] = s
 	}
 	if hash == nil {
 		delete(n.pendingRates, id)

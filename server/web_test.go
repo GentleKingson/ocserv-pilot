@@ -868,6 +868,96 @@ func TestOcservInstallCommand(t *testing.T) {
 	}
 }
 
+func TestOcservFirstStart(t *testing.T) {
+	db, err := OpenDB(filepath.Join(t.TempDir(), "server.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	n := NewNodes(db)
+	id, token, err := n.Create("new")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := protocol.Heartbeat{Identity: protocol.Identity{NodeID: id, EpochID: uuid.NewString()}, Ready: true, Version: "v1.2.3", NodeTime: 10,
+		Ocserv: &protocol.OcservSetup{Platform: "debian 12", Arch: "amd64", PackageVersion: "1.6.1-3~deb12", State: "installed"}}
+	beat := func(count int) protocol.Receipt {
+		t.Helper()
+		var ack protocol.Receipt
+		if err := n.heartbeat(t.Context(), "Bearer "+token, h, &ack); err != nil || len(ack.Commands) != count || len(ack.Confirmed) != len(h.Results) {
+			t.Fatal(ack, err)
+		}
+		h.Results = nil
+		return ack
+	}
+	form := url.Values{"id": {"1"}, "epoch": {h.EpochID}, "action": {"preview_ocserv"}, "domain": {"vpn.example.org"}, "certificate": {"edge"}, "port": {"4443"}, "pool": {"10.77.0.0/24"}, "max_clients": {"16"}, "max_same": {"2"}, "dns": {"1.1.1.1 9.9.9.9"}, "mode": {"split"}, "routes": {"192.0.2.0/24"}}
+	queue := func(want error) {
+		t.Helper()
+		if err := n.enqueue(form); err != want {
+			t.Fatalf("%s: got %v, want %v", form.Get("action"), err, want)
+		}
+	}
+	beat(0)
+	queue(badInput) // 只有首装回执。
+	h.First = &protocol.FirstStatus{State: "ready"}
+	beat(0)
+	form.Set("mode", "full")
+	form.Del("routes")
+	queue(badInput)
+	form.Set("full_confirmed", "yes")
+	queue(nil)
+	queue(badInput)
+	h.First = nil
+	beat(0) // 入队后撤销。
+	h.First = &protocol.FirstStatus{State: "ready"}
+	preview := beat(1).Commands[0]
+	if c := preview.Configure; c == nil || c.Config == nil || !c.Config.FullTunnel || c.Config.Port != 4443 || len(c.Config.DNS) != 2 {
+		t.Fatal(preview)
+	}
+	h.Results = []protocol.Result{{ID: preview.ID, Code: "success"}}
+	h.First = &protocol.FirstStatus{State: "preview", ID: preview.ID, Config: preview.Configure.Config, Exits: []string{"eth0"}}
+	beat(0)
+	form = url.Values{"id": {"1"}, "epoch": {h.EpochID}, "action": {"start_ocserv"}, "ref": {preview.ID}}
+	queue(badInput)
+	form.Set("confirmed", "yes")
+	queue(nil)
+	saved := h.First
+	h.First = &protocol.FirstStatus{State: "ready"}
+	beat(0)
+	h.First = saved
+	start := beat(1).Commands[0]
+	if c := start.Configure; c == nil || c.Ref != preview.ID || c.Step != "start" || c.Config != nil {
+		t.Fatal(start)
+	}
+	h.Ocserv = nil
+	h.Online = []protocol.OnlineUser{}
+	h.Results = []protocol.Result{{ID: start.ID, Code: "success"}}
+	h.First = &protocol.FirstStatus{State: "started", ID: start.ID}
+	beat(0)
+	form.Set("action", "enable_ocserv")
+	form.Set("ref", start.ID)
+	queue(badInput) // 空快照不能证明双向传输。
+	h.First = &protocol.FirstStatus{State: "verified", ID: start.ID}
+	beat(0)
+	queue(nil)
+	form.Set("action", "reload")
+	queue(badInput)
+	enable := beat(1).Commands[0]
+	if c := enable.Configure; c == nil || c.Ref != start.ID || c.Step != "enable" {
+		t.Fatal(enable)
+	}
+	h.Results = []protocol.Result{{ID: enable.ID, Code: "success"}}
+	h.First = &protocol.FirstStatus{State: "enabled", ID: enable.ID}
+	beat(0)
+	queue(nil)
+	form.Set("action", "enable_ocserv")
+	queue(badInput)
+	var p page
+	if err := p.operations(db, nil); err != nil || len(p.Commands) != 4 || p.Commands[1].Configure.Step != "enable" || p.Commands[1].Status != "成功" {
+		t.Fatal(p.Commands, err)
+	}
+}
+
 func TestWaitingNodeRates(t *testing.T) {
 	db, err := OpenDB(filepath.Join(t.TempDir(), "server.db"))
 	if err != nil {

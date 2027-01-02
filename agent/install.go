@@ -155,6 +155,10 @@ func (p *installRecordData) save(dir *os.File, state, reason string) error {
 		}
 	}
 	p.State, p.Reason = state, reason
+	return saveRecord(dir, installRecord, p)
+}
+
+func saveRecord(dir *os.File, path string, p any) error {
 	f, err := os.CreateTemp(dir.Name(), ".ocserv-install-*")
 	if err != nil {
 		return err
@@ -169,7 +173,7 @@ func (p *installRecordData) save(dir *os.File, state, reason string) error {
 	if err = errors.Join(err, f.Close()); err != nil {
 		return err
 	}
-	if err = os.Rename(f.Name(), filepath.Join(dir.Name(), filepath.Base(installRecord))); err != nil {
+	if err = os.Rename(f.Name(), filepath.Join(dir.Name(), filepath.Base(path))); err != nil {
 		return err
 	}
 	return dir.Sync()
@@ -223,9 +227,16 @@ func checkBlankHost(setup protocol.OcservSetup) (ocservPackage, error) {
 			return ocservPackage{}, fmt.Errorf("已有 ocserv 文件或无法核实: %s", path)
 		}
 	}
+	if err := checkNoOcservProcess(); err != nil {
+		return ocservPackage{}, err
+	}
+	return selectOcservPackage(setup)
+}
+
+func checkNoOcservProcess() error {
 	entries, err := os.ReadDir("/proc")
 	if err != nil {
-		return ocservPackage{}, err
+		return err
 	}
 	for _, entry := range entries {
 		if _, err := strconv.Atoi(entry.Name()); err != nil {
@@ -236,13 +247,13 @@ func checkBlankHost(setup protocol.OcservSetup) (ocservPackage, error) {
 			continue // 进程已退出。
 		}
 		if err != nil {
-			return ocservPackage{}, err
+			return err
 		}
 		if strings.TrimSpace(string(name)) == "ocserv" {
-			return ocservPackage{}, errors.New("已有 ocserv 进程")
+			return errors.New("已有 ocserv 进程")
 		}
 	}
-	return selectOcservPackage(setup)
+	return nil
 }
 
 func (pkg ocservPackage) check(ctx context.Context, file string) error {

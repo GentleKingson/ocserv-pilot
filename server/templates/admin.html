@@ -117,9 +117,10 @@
 <p class="rename-note">只修改显示名称，节点 ID 和 Token 保持不变。</p>
 <label>节点名称<input name="name" required autofocus maxlength="64" placeholder="例如：tokyo-edge-01"></label>
 {{if and packaged release}}<div class="enrollment">
-<label>接入方式<select name="bootstrap"><option value="">接入已有 ocserv</option><option value="yes">新主机，仅安装 Agent</option><option value="install">新主机，允许首次安装 ocserv</option></select></label>
+<label>接入方式<select name="bootstrap"><option value="">接入已有 ocserv</option><option value="yes">新主机，仅安装 Agent</option><option value="install">新主机，允许首次安装 ocserv</option><option value="configure">新主机，允许首装与首次配置</option></select></label>
 <small class="manual">请确认主机没有自定义安装的 ocserv。接入后需手动安装和配置 ocserv。</small>
 <small class="permit">请确认主机没有自定义安装的 ocserv。执行接入命令将授权中心首装 ocserv {{ocservRelease}}，需在节点详情中另行确认安装。</small>
+<small class="configure-permit">仅限空机。授权中心安装 ocserv {{ocservRelease}}、配置并首次启动、设置开机自启。每步需另行确认，证书、账号和网络仍须在节点准备。</small>
 </div>{{end}}
 <p role="alert"></p>
 <footer><button class="secondary" type="button">取消</button><button name="action" value="create">添加节点</button></footer>
@@ -194,7 +195,7 @@
 <tr data-state="{{if or (eq .State "部分数据") (eq .State "采集异常")}}异常{{else}}{{.State}}{{end}}"{{if .ServiceStale}} data-service-stale{{end}}>
 <td class="node-name"><button class="plain expand node-toggle" id="node-{{.ID}}" aria-controls="epoch-{{.ID}}" aria-expanded="false"><span>{{.Name}} <small>#{{.ID}}</small></span></button></td>
 <td class="node-state"><div class="node-status">{{template "state" .}}
-{{if .InstallStatus}}<a href="/operations">{{.InstallStatus}}</a>{{else}}{{with .Ocserv}}<small>{{template "setup" .}}</small>{{end}}{{end}}
+{{if .FirstBusy}}<a href="/operations">{{.FirstBusy}}</a>{{else if .InstallStatus}}<a href="/operations">{{.InstallStatus}}</a>{{else}}{{with .Ocserv}}<small>{{template "setup" .}}</small>{{end}}{{end}}
 {{if .ServiceStale}}<span class="tag partial">服务状态未更新</span>{{else if .RecentRestart}}<span class="tag partial">近期重启</span>{{end}}
 {{if and .Clock .Clock.Warning}}<span class="tag partial">时钟偏差过高</span>{{end}}
 {{if .Pending}}<span class="tag partial">数据库待确认 {{len .Pending}}</span>{{end}}
@@ -239,6 +240,7 @@
 <input type="hidden" name="version" value="{{$node.InstallTarget}}">
 <button id="install-{{$node.ID}}" name="action" value="install_ocserv" aria-haspopup="dialog" data-title="首次安装 ocserv？" data-confirm="ocserv {{$node.InstallTarget}}">安装 ocserv</button></form>
 {{else if eq .State "blocked"}}<p>请在节点上核对首装许可、软件包和配置残留。<a href="/operations">查看操作记录</a></p>
+{{else if $node.First}}{{if not (or $node.CanConfigure $node.FirstBusy)}}<p>请先核对节点状态和待处理任务。</p>{{end}}
 {{else if .PackageVersion}}<p>请在节点上核对证书和认证，启用 use-occtl 并配置断线 Hook。启动 ocserv 后，Agent 会自动开始采集。</p>
 {{else if .InstallTarget}}<p>请先处理{{if $node.Pending}}待确认的数据库 ID{{else}}Agent 升级任务{{end}}。</p>
 {{else}}<p>请在节点上安装 ocserv，启用 use-occtl 并配置断线 Hook。启动 ocserv 后，Agent 会自动开始采集。</p>{{end}}</div>
@@ -255,6 +257,54 @@
 <div>封禁 IP<b>{{if and (.BansFresh $.Now) (not .InvalidBans)}}{{len .BanList}} 个{{else}}—{{end}}</b></div></div>
 <div class="node-facts"><span>启动时间 {{with .Service.Started}}<time title="{{$.StampTZ .}}">{{$.ShortStamp .}}</time>{{else}}—{{end}}</span>
 <span>{{if and (not $old) .FailureDelta}}认证失败增量 · {{.Interval}} 秒 <code>+{{.FailureDelta}} 次</code>{{else}}认证失败增量 <code>—</code>{{end}}</span></div>
+{{end}}{{end}}
+{{if .FirstBusy}}<div class="service-heading">{{.FirstBusy}} <a href="/operations">查看记录</a></div>
+{{else if .First}}
+{{if .FirstError}}<div class="node-notes"><div>{{.FirstError}}。<a href="/operations">查看记录</a></div></div>{{end}}
+{{with .First}}
+{{if or (eq .State "ready") (eq .State "preview")}}
+{{if $node.CanConfigure}}
+{{with .Config}}
+<div class="service-heading">预检通过 <small>预览自生成起 5 分钟有效</small></div>
+<div class="node-facts first-diff">
+<span>域名 <code>example.com → {{.Domain}}</code></span><span>测试证书及 CA <code>移除，改用 {{.Certificate}}.crt / .key</code></span>
+<span>TCP / UDP <code>443{{if ne .Port 443}} → {{.Port}}{{end}}</code></span>
+<span>总连接 / 同用户 <code>16 / 2{{if or (ne .MaxClients 16) (ne .MaxSame 2)}} → {{.MaxClients}} / {{.MaxSame}}{{end}}</code></span>
+<span>地址池 <code>192.168.1.0/24 → {{.Pool}}</code></span>
+<span>替换示例 DNS <code>{{join .DNS "、"}}</code></span>
+<span>替换示例路由 <code>{{if .FullTunnel}}全隧道 → {{index $node.First.Exits 0}}{{else}}{{range $i,$route := .Routes}}{{if $i}}<br>{{end}}{{$route}} → {{index $node.First.Exits $i}}{{end}}{{end}}</code></span>
+<p>IPv4 转发已开启。保留本机密码认证和 occtl，添加断线 Hook。外部可达性待实连。</p></div>
+<form class="first-action" action="/operations" method="post" data-node-name="{{nodeLabel $node.Name $node.ID}}">{{template "csrf" $.CSRF}}{{template "target" $node}}
+<input type="hidden" name="ref" value="{{$node.First.ID}}">
+<button id="start-{{$node.ID}}" data-ref="{{$node.First.ID}}" name="action" value="start_ocserv" aria-haspopup="dialog" data-title="写入配置并首次启动？" data-confirm="{{.Domain}}:{{.Port}} · {{if .FullTunnel}}全隧道{{else}}分流至 {{join .Routes "、"}}{{end}}。请确认 TCP 和 UDP 端口已在防火墙和安全组放行，回程路由或 NAT 已就绪。将备份并替换原厂配置，不启用开机自启。">确认并首次启动</button></form>
+{{end}}
+<button type="button" id="configure-{{$node.ID}}" aria-haspopup="dialog" aria-controls="first-{{$node.ID}}" class="first-open{{if .Config}} secondary{{end}}">{{if .Config}}修改并重新预检{{else}}配置并首次启动{{end}}</button>
+<dialog class="first-dialog" id="first-{{$node.ID}}" aria-labelledby="first-title-{{$node.ID}}">
+<form action="/operations" method="post" autocomplete="off">{{template "csrf" $.CSRF}}{{template "target" $node}}
+<h2 id="first-title-{{$node.ID}}">首次配置 ocserv <small>{{nodeLabel $node.Name $node.ID}}</small></h2>
+<p>在节点的 <code>/etc/ocserv/</code> 准备同名 .crt 和 .key 文件，并用 ocpasswd 创建账号。这里只填证书标识。</p>
+{{$d := $node.Draft}}
+<div class="first-fields">
+<label>VPN 域名<input name="domain" required maxlength="253" placeholder="vpn.example.com" value="{{with $d}}{{.Domain}}{{end}}" autofocus></label>
+<label>证书标识<input name="certificate" required maxlength="64" placeholder="如 tls" value="{{with $d}}{{.Certificate}}{{end}}"></label>
+<label>TCP / UDP 端口<input name="port" type="number" min="1" max="65535" required value="{{if $d}}{{$d.Port}}{{else}}443{{end}}"></label>
+<label>IPv4 地址池<input name="pool" required placeholder="10.77.0.0/24" value="{{with $d}}{{.Pool}}{{end}}"></label>
+<label>总连接上限<input name="max_clients" type="number" min="1" required value="{{if $d}}{{$d.MaxClients}}{{else}}16{{end}}"></label>
+<label>同用户连接上限<input name="max_same" type="number" min="1" required value="{{if $d}}{{$d.MaxSame}}{{else}}2{{end}}"></label>
+<label>DNS（空格分隔）<input name="dns" required placeholder="1.1.1.1 9.9.9.9" value="{{with $d}}{{join .DNS " "}}{{end}}"></label>
+<label>路由模式<select name="mode"><option value="split">分流</option><option value="full" {{if and $d $d.FullTunnel}}selected{{end}}>全隧道</option></select></label>
+<label class="first-routes">目标网段（CIDR，空格分隔）<input name="routes" placeholder="192.0.2.0/24" value="{{with $d}}{{join .Routes " "}}{{end}}"></label>
+<label class="first-full"><input type="checkbox" name="full_confirmed" value="yes">我确认将客户端全部 IPv4 流量送入 VPN</label>
+</div><p role="alert"></p>
+<footer><button type="button" class="secondary">取消</button><button name="action" value="preview_ocserv">预检并预览</button></footer>
+</form></dialog>
+{{end}}
+{{else if eq .State "started"}}<div class="service-heading">{{if or $node.CollectionFailed $node.Ocserv}}已首次启动，等待采集恢复{{else}}服务运行中，待实连{{end}}</div><p>请连接 VPN，验证 DNS 和目标网段，保持连接直到采集到双向流量。</p>
+{{else if eq .State "verified"}}<div class="service-heading">已采集双向流量</div>
+{{if $node.CanConfigure}}<form class="first-action" action="/operations" method="post" data-node-name="{{nodeLabel $node.Name $node.ID}}">{{template "csrf" $.CSRF}}{{template "target" $node}}
+<input type="hidden" name="ref" value="{{.ID}}"><button id="enable-{{$node.ID}}" data-ref="{{.ID}}" name="action" value="enable_ocserv" aria-haspopup="dialog" data-title="设置开机自启？" data-confirm="请确认客户端 DNS、路由和双向传输正常。节点重启后将自动启动 ocserv，当前连接不受影响。">设置开机自启</button></form>{{end}}
+{{else if eq .State "enabled"}}<div class="service-heading">已设置开机自启</div>
+{{else if not $node.FirstError}}<p>操作结果待核实，请查看节点日志和<a href="/operations">操作记录</a>。不会自动重试。</p>{{end}}
 {{end}}{{end}}
 <div class="node-facts"><div class="agent-fact"><strong>Agent</strong> <div class="agent-version"><code>{{or .Version "—"}}</code></div></div>
 <span>最后心跳 {{with .Last}}<time title="{{$.StampTZ .}}">{{$.ShortStamp .}}</time>{{else}}<code>—</code>{{end}}</span>

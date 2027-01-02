@@ -44,7 +44,9 @@ platform() {
     esac
     if [[ -n ${ocserv_version:-} ]]; then
         case $ID:$VERSION_ID in
-            debian:12|debian:13|ubuntu:22.04|ubuntu:24.04|rocky:*|almalinux:*) ;;
+            debian:12|debian:13) ocserv_package=$ocserv_version~deb$VERSION_ID ;;
+            ubuntu:22.04|ubuntu:24.04) ocserv_package=$ocserv_version~ubuntu$VERSION_ID ;;
+            rocky:*|almalinux:*) ocserv_package=$ocserv_version.el${VERSION_ID%%.*} ;;
             *) die '此平台尚未开放 ocserv 首装，请仅接入 Agent' ;;
         esac
     fi
@@ -188,9 +190,12 @@ configure_agent() (
     chmod 0640 "$tmp"
     if [[ -e /sys/fs/selinux/enforce ]]; then chcon --reference="$config" "$tmp"; fi
     if [[ -z $installed ]]; then
+        if [[ -z $allow_configure && ( -e /etc/ocservpilot/ocserv-configure.json || -e /etc/sudoers.d/ocservpilot-configure ) ]]; then
+            die '已存在配置许可或授权，请核对原接入命令'
+        fi
         if [[ -n $ocserv_version ]]; then
             # 先写许可，最后发布配置。中断时只有同一身份的未用许可可继续。
-            agent_tools | python3 -I - permit "$server" "$node" "$version" "$ocserv_version"
+            agent_tools | python3 -I - permit "$server" "$node" "$version" "$ocserv_version" "$allow_configure"
         elif [[ -e /etc/ocservpilot/ocserv-install.json || -e /etc/sudoers.d/ocservpilot-install ]]; then
             die '已存在首装许可或授权，请核对上次的 --ocserv-version，拒绝更改接入方式'
         fi
@@ -370,13 +375,15 @@ server_access() {
 # 保持 curl | bash 单文件入口。安装记录只由 root 维护，数据库只由服务账户读取。
 agent_tools() {
     cat <<'PY'
-import errno, fcntl, grp, hashlib, json, os, pwd, re, shutil, signal, subprocess, sys, tempfile, time
+import errno, fcntl, grp, hashlib, json, os, pwd, re, shutil, signal, stat, subprocess, sys, tempfile, time, uuid
 from pathlib import Path
 
 pkg = 'ocservpilot-agent'
 rpm = sys.argv[1:2] == ['uninstall-rpm']
 account = 'ocservpilot'
 etc = Path('/etc/ocservpilot')
+templates = Path('/usr/share/ocservpilot-agent')
+sudoers = Path('/etc/sudoers.d')
 config = etc / 'agent.json'
 manifest = etc / '.agent-install.json'
 owner = etc / '.agent-account'
@@ -404,6 +411,9 @@ def check_blank():
     unit = run('systemctl', 'show', 'ocserv.service', '-p', 'LoadState', '-p', 'ActiveState', capture_output=True)
     if set(unit.stdout.splitlines()) != {'LoadState=not-found', 'ActiveState=inactive'}:
         sys.exit('检测到 ocserv.service，请核对已有服务')
+    check_processes()
+
+def check_processes():
     for comm in Path('/proc').glob('[0-9]*/comm'):
         try:
             if comm.read_bytes().strip() == b'ocserv':
@@ -411,18 +421,32 @@ def check_blank():
         except (FileNotFoundError, ProcessLookupError):
             continue  # 遍历期间进程已退出。
 
-def permit_install(info, server, node, agent_version, version):
-    template = Path('/usr/share/ocservpilot-agent/sudoers-install')
-    policy = Path('/etc/sudoers.d/ocservpilot-install')
-    permit = etc / 'ocserv-install.json'
-    intent = dict(server=server, node_id=int(node), agent_version=agent_version, version=version)
-    if not template.is_file() or info.get('install') != intent or (data / 'agent.db').exists():
-        sys.exit('仅限支持本机首装的新 Agent，请核对软件包和安装记录')
+def trusted_file(path, mode, gid=None):
+    attr = path.lstat()
+    if (not stat.S_ISREG(attr.st_mode) or stat.S_IMODE(attr.st_mode) != mode or attr.st_uid != os.geteuid() or
+            attr.st_gid != (os.getegid() if gid is None else gid) or attr.st_size > 65536):
+        sys.exit(f'文件类型、属主或权限错误：{path}')
+    return path.read_bytes()
+
+def publish_policy(action, request):
+    template = templates / ('sudoers-' + action)
+    policy = sudoers / ('ocservpilot-' + action)
+    permit = etc / ('ocserv-' + action + '.json')
+    for directory in (templates, sudoers):
+        attr = directory.lstat()
+        if directory.resolve() != directory or attr.st_uid != os.geteuid() or attr.st_mode & 0o022:
+            sys.exit(f'目录不受 root 控制：{directory}')
+    rule = trusted_file(template, 0o644)
+    if rule != f'ocservpilot ALL=(root) NOPASSWD: /usr/bin/ocpilot-agent privileged {action}-ocserv\n'.encode():
+        sys.exit(f'授权模板不匹配：{template}')
     run('visudo', '-cf', template)
-    request = dict(server=server, node_id=int(node), version=version, state='ready')
-    if os.path.lexists(permit):
-        if permit.is_symlink() or json.loads(permit.read_bytes()) != request:
-            sys.exit('已有其他或已使用的 ocserv 首装许可，拒绝覆盖')
+    existing = os.path.lexists(policy)
+    if existing and trusted_file(policy, 0o440) != rule:
+        sys.exit(f'已有不同的 sudoers 文件，请人工核对：{policy}')
+    recorded = os.path.lexists(permit)
+    if recorded:
+        if json.loads(trusted_file(permit, 0o644)) != request:
+            sys.exit(f'已有其他或已使用的 ocserv 许可，拒绝覆盖：{permit}')
     else:
         with tempfile.NamedTemporaryFile(dir=etc, mode='w') as f:
             json.dump(request, f)
@@ -430,22 +454,61 @@ def permit_install(info, server, node, agent_version, version):
             os.fchmod(f.fileno(), 0o644)
             os.fsync(f.fileno())
             os.link(f.name, permit)
-    existing = os.path.lexists(policy)
-    if existing:
-        if policy.is_symlink() or policy.read_bytes() != template.read_bytes():
-            sys.exit('已有不同的首装 sudoers 文件，请人工核对')
-    else:
-        with tempfile.NamedTemporaryFile(dir=policy.parent, prefix='.ocservpilot-') as f:
-            f.write(template.read_bytes())
-            f.flush()
-            os.fchmod(f.fileno(), 0o440)
-            os.link(f.name, policy)
+    published = False
     try:
-        run('visudo', '-c')
-    except subprocess.SubprocessError:
         if not existing:
+            with tempfile.NamedTemporaryFile(dir=policy.parent, prefix='.ocservpilot-') as f:
+                f.write(rule)
+                f.flush()
+                os.fchmod(f.fileno(), 0o440)
+                os.link(f.name, policy)
+                published = True
+        run('visudo', '-c')
+    except (OSError, subprocess.SubprocessError):
+        if published:
             policy.unlink()
+        if not recorded:
+            permit.unlink()
         raise
+
+def install_intent(server, node, agent_version, version, configure=''):
+    return dict(server=server, node_id=int(node), agent_version=agent_version, version=version, configure=configure == 'yes')
+
+def permit_install(info, server, node, agent_version, version, configure=''):
+    intent = install_intent(server, node, agent_version, version, configure)
+    if info.get('install') != intent or os.path.lexists(data / 'agent.db'):
+        sys.exit('仅限支持本机首装的新 Agent，请核对软件包和安装记录')
+    request = dict(server=server, node_id=int(node), version=version, state='ready')
+    publish_policy('install', request)
+    if intent['configure']:
+        publish_policy('configure', request)
+
+def authorize_configure(arch, package_version):
+    cfg = json.loads(trusted_file(config, 0o640, grp.getgrnam(account).gr_gid))
+    receipt = json.loads(trusted_file(etc / 'ocserv-install.json', 0o644))
+    if not isinstance(receipt, dict) or receipt.get('state') != 'success' or not isinstance(receipt.get('id'), str):
+        sys.exit('没有本项目的 ocserv 首装成功回执')
+    task = uuid.UUID(receipt['id'])
+    request = dict(server=cfg['server'], node_id=cfg['node_id'], version='1.6.1-3', state='ready')
+    if (cfg.get('bootstrap') is not True or type(cfg['node_id']) is not int or cfg['node_id'] <= 0 or
+            not isinstance(cfg['server'], str) or not cfg['server'].startswith('https://') or not task.int or
+            type(receipt.get('node_id')) is not int or receipt != dict(request, state='success', id=str(task))):
+        sys.exit('仅支持本机首装成功且回执与 agent.json 一致的节点')
+    if rpm:
+        cmd = ('rpm', '-q', '--qf', r'%{NAME} %{EPOCHNUM} %{ARCH} %{VENDOR} %{VERSION}-%{RELEASE}\n', 'ocserv')
+        expected = f'ocserv 0 {arch} GentleKingson/ocserv-pkg {package_version}'
+    else:
+        cmd = ('dpkg-query', '-W', '-f=${Status} ${Package} ${Version} ${Architecture}', 'ocserv')
+        expected = f'install ok installed ocserv {package_version} {arch}'
+    if run(*cmd, capture_output=True).stdout.strip() != expected:
+        sys.exit('已安装的 ocserv 包身份、架构或版本不匹配')
+    if pending(Path(cfg['database']), unused=True) != 'unused':
+        sys.exit('无法确认 Agent 仍在等待 ocserv 首次启动')
+    unit = run('systemctl', 'show', 'ocserv.service', '-p', 'LoadState', '-p', 'ActiveState', '-p', 'UnitFileState', capture_output=True)
+    if set(unit.stdout.splitlines()) != {'LoadState=loaded', 'ActiveState=inactive', 'UnitFileState=disabled'}:
+        sys.exit('仅允许尚未启动且未设置开机自启的 ocserv')
+    check_processes()
+    publish_policy('configure', request)
 
 def digest(path):
     checksum = hashlib.sha256()
@@ -515,11 +578,11 @@ def reload_conf():
     # reload 只安排 SIGHUP，随后再向主进程发一次请求。
     run('occtl', '--json', 'show', 'status', stdout=subprocess.DEVNULL)
 
-def pending(db):
+def pending(db, unused=False):
     reader = '''
 import sqlite3, sys
 from pathlib import Path
-db, spool = map(Path, sys.argv[1:])
+db, spool = map(Path, sys.argv[1:3])
 items = []
 if spool.exists() and any(spool.iterdir()):
     items.append('断线队列')
@@ -533,6 +596,13 @@ if db.exists():
         conn.execute('PRAGMA writable_schema=OFF')
     for pragma in ('busy_timeout=5000', 'journal_mode=WAL', 'synchronous=NORMAL', 'foreign_keys=ON'):
         conn.execute('PRAGMA ' + pragma)
+    if sys.argv[3] == 'unused':
+        if not items and conn.execute("""SELECT 1 FROM meta WHERE id=1 AND waiting_for_ocserv=1
+                AND first_snapshot_at IS NULL AND NOT EXISTS(SELECT 1 FROM sessions)
+                AND NOT EXISTS(SELECT 1 FROM traffic_hourly)""").fetchone():
+            print('unused')
+        conn.close()
+        sys.exit(0)
     for name, query in [('小时流量', 'traffic_hourly WHERE revision>acked_revision'),
                         ('断线审计', 'session_audits'), ('命令结果', 'commands WHERE confirmed=0')]:
         if conn.execute('SELECT 1 FROM ' + query + ' LIMIT 1').fetchone():
@@ -543,7 +613,7 @@ elif any(Path(str(db) + ext).exists() for ext in ('-wal', '-shm', '-journal')):
 print('、'.join(items))
 '''
     return run('runuser', '-u', account, '--', 'python3', '-I', '-', db, spool,
-               input=reader, stdout=subprocess.PIPE).stdout.strip()
+               'unused' if unused else 'pending', input=reader, stdout=subprocess.PIPE).stdout.strip()
 
 def check_pending(db, purge, wait):
     deadline = time.monotonic() + (75 if purge and wait else 0)
@@ -634,6 +704,7 @@ def uninstall(info, purge):
     pending_dir = etc / '.agent-installing'
     upgrade_result = data.parent / 'upgrade-result'
     leftovers = (manifest, owner, config, data, spool, pending_dir, upgrade_result) if rpm else (manifest, owner)
+    leftovers += (etc / 'ocserv-configure.json',)
     if not installed and (not purge or state == 'not-installed' and not any(p.exists() for p in leftovers)):
         print('[完成] Agent 已卸载')
         return
@@ -741,6 +812,7 @@ def uninstall(info, purge):
             upgrade_result.unlink(missing_ok=True)
             (etc / 'ocserv-install.json').unlink(missing_ok=True)
             config.unlink(missing_ok=True)
+        (etc / 'ocserv-configure.json').unlink(missing_ok=True)
         if cleanup(info, conf, custom):
             print('[完成] Agent 已清除，专属账户和组已移除。')
         else:
@@ -765,14 +837,23 @@ if __name__ == '__main__':
             if directory.st_uid != 0 or directory.st_mode & 0o022:
                 sys.exit('安装目录必须由 root 控制')
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if sys.argv[1] == 'revoke-configure':
+            run('python3', '-I', templates / 'revoke-configure')
+            sys.exit(0)
+        if sys.argv[1] == 'authorize-configure':
+            rpm = sys.argv[2] == 'rpm'
+            authorize_configure(*sys.argv[3:])
+            sys.exit(0)
         info = json.loads(manifest.read_bytes()) if manifest.exists() else {'files': {}}
         if (not isinstance(info, dict) or not isinstance(info.get('files'), dict) or
                 not isinstance(info.get('conf', ''), str) or
                 any(not isinstance(value, str) for value in info['files'].values())):
             sys.exit('Agent 安装记录损坏，请人工核对')
+        if isinstance(info.get('install'), dict):
+            info['install'].setdefault('configure', False)  # 旧版中断的首装没有配置授权。
         if sys.argv[1] == 'prepare':
-            server, node, agent_version, version, installed = sys.argv[2:]
-            intent = dict(server=server, node_id=int(node), agent_version=agent_version, version=version)
+            server, node, agent_version, version, installed, *configure = sys.argv[2:]
+            intent = install_intent(server, node, agent_version, version, *configure)
             if version and not installed and not manifest.exists():
                 info['install'] = intent
                 record(info, '/etc/ocserv/ocserv.conf')
@@ -783,15 +864,17 @@ if __name__ == '__main__':
             permit_install(info, *sys.argv[2:])
         elif sys.argv[1] == 'record':
             record(info, *sys.argv[2:])
-        else:
+        elif sys.argv[1] in ('uninstall-deb', 'uninstall-rpm'):
             uninstall(info, sys.argv[2:] == ['--purge'])
+        else:
+            sys.exit('未知的 Agent 安装操作')
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as e:
         sys.exit('[失败] ' + str(e))
 PY
 }
 
 main() {
-    local domain='' skip_caddy='' bootstrap='' ocserv_version='' answer
+    local domain='' skip_caddy='' bootstrap='' ocserv_version='' allow_configure='' ocserv_package answer
     local role deb_version version='' server='' node='' mode='' secret='' pkg config state installed='' occtl
     local template pending initialize='' terminal_ready=''
     local arch PRETTY_NAME format rpm_identity rpm_version share expected
@@ -815,6 +898,20 @@ main() {
             *) die '无效选项' ;;
         esac
     fi
+    if [[ $1 == authorize-configure || $1 == revoke-configure ]]; then
+        (( $# == 1 )) || die "用法：install.sh $1"
+        (( EUID == 0 )) || die '请使用 sudo 或 root 运行'
+        if [[ $1 == authorize-configure ]]; then
+            ocserv_version=1.6.1-3
+            platform
+            agent_tools | python3 -I -u - "$1" "$format" "$arch" "$ocserv_package"
+            status 成功 '已授予 ocserv 首次配置权限，未修改或启动 VPN'
+        else
+            agent_tools | python3 -I -u - "$1"
+            status 成功 '已撤销 ocserv 首次配置权限'
+        fi
+        return
+    fi
     if [[ $1 == uninstall ]]; then
         [[ ${2:-} == agent && ( $# == 2 || ( $# == 3 && $3 == --purge ) ) ]] || die '用法：install.sh uninstall agent [--purge]'
         (( EUID == 0 )) || die '请使用 sudo 或 root 运行'
@@ -830,6 +927,12 @@ main() {
         if [[ $1 == --allow-ocserv-install ]]; then
             [[ $role == agent && -z $bootstrap ]] || die '--allow-ocserv-install 仅限 Agent 且只能指定一次'
             bootstrap=yes
+            shift
+            continue
+        fi
+        if [[ $1 == --allow-ocserv-configure ]]; then
+            [[ $role == agent && -z $allow_configure ]] || die '--allow-ocserv-configure 仅限 Agent 且只能指定一次'
+            allow_configure=yes
             shift
             continue
         fi
@@ -859,6 +962,7 @@ main() {
         shift 2
     done
     if [[ $role == agent ]]; then
+        [[ -z $allow_configure || ( -n $bootstrap && $ocserv_version == 1.6.1-3 ) ]] || die '--allow-ocserv-configure 必须与 --allow-ocserv-install --ocserv-version 1.6.1-3 一起使用'
         [[ -z $ocserv_version || -n $bootstrap ]] || die '--ocserv-version 必须与 --allow-ocserv-install 一起使用'
         [[ -z $bootstrap || ( -n $version && $mode == --token && -z ${OCSERV_CONF:-} ) ]] || die '空机接入须使用 --version 和 --token，不能指定 OCSERV_CONF'
         [[ $server =~ ^https://([a-zA-Z0-9._-]+|\[[a-fA-F0-9:]+\])(:([1-9][0-9]{0,4}))?$ &&
@@ -934,6 +1038,7 @@ main() {
             initialize=yes
         elif [[ -n $installed ]]; then
             [[ -z $ocserv_version || ( -f /etc/ocservpilot/ocserv-install.json && -f /etc/sudoers.d/ocservpilot-install ) ]] || die '已有节点不能追加首装许可'
+            [[ -z $allow_configure || ( -f /etc/ocservpilot/ocserv-configure.json && -f /etc/sudoers.d/ocservpilot-configure ) ]] || die '已有节点不能通过接入命令追加配置许可'
             configure_agent
             if [[ $mode == --update-token ]]; then
                 start_service "$pkg" restart
@@ -953,8 +1058,8 @@ main() {
             "$occtl" --json show users >/dev/null || die '请检查 ocserv 和 use-occtl'
         fi
         # 包管理器返回前就可能中断。手动装包留下的初始模板不能充当首装凭据。
-        if [[ ( -z $installed || -n $initialize ) && ( -n $ocserv_version || -f /etc/ocservpilot/.agent-install.json ) ]]; then
-            agent_tools | python3 -I - prepare "$server" "$node" "$version" "$ocserv_version" "$installed"
+        if [[ ( -z $installed || -n $initialize || $mode == --token ) && ( -n $ocserv_version || -f /etc/ocservpilot/.agent-install.json ) ]]; then
+            agent_tools | python3 -I - prepare "$server" "$node" "$version" "$ocserv_version" "$installed" "$allow_configure"
         fi
     elif [[ -n $installed ]] && server_initialized; then
         if [[ ! -d $pending ]]; then
@@ -994,7 +1099,11 @@ main() {
             if [[ -n $ocserv_version ]]; then
                 status 提示 "本机已配置 ocserv $ocserv_version 一次性首装许可，未执行安装" >&2
             fi
-            status 提示 '空机接入：仅安装 Agent，请在启动 ocserv 前手动配置断线 Hook' >&2
+            if [[ -n $allow_configure ]]; then
+                status 提示 '已独立授予 ocserv 首次配置权限，未修改或启动 VPN' >&2
+            else
+                status 提示 '空机接入：仅安装 Agent，请在启动 ocserv 前手动配置断线 Hook' >&2
+            fi
         else
             status 配置 '正在检查 ocserv 断线 Hook' >&2
             configure_hook "${OCSERV_CONF:-/etc/ocserv/ocserv.conf}"

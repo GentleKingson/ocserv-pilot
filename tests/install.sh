@@ -347,11 +347,19 @@ for args in 'server' 'agent' 'agent --allow-ocserv-install --ocserv-version 1.6.
     if (main $args --ocserv-version 1.6.1-3) 2>"$work/error"; then exit 1; fi
     grep -q -- '--ocserv-version' "$work/error"
 done
+for args in 'server' 'agent' 'agent --allow-ocserv-install' 'agent --ocserv-version 1.6.1-3' 'agent --allow-ocserv-configure'; do
+    if (main $args --allow-ocserv-configure) 2>"$work/error"; then exit 1; fi
+    grep -q -- '--allow-ocserv-configure' "$work/error"
+done
+for action in authorize-configure revoke-configure; do
+    if (main "$action" extra) 2>"$work/error"; then exit 1; fi
+    grep -q "用法：install.sh $action" "$work/error"
+done
 
 # 只替代外部服务和包管理器，使用真实配置文件、迁移和只读 SQLite 检查。
 agent_tools >"$work/agent.py"
 python3 -I - "$work" <<'PY'
-import io, os, sqlite3, subprocess, sys
+import io, json, os, sqlite3, subprocess, sys
 from pathlib import Path
 from unittest.mock import patch
 
@@ -370,6 +378,95 @@ conn.execute('PRAGMA journal_mode=WAL')
 conn.execute('PRAGMA foreign_keys=ON')
 for migration in sorted(Path('agent/migrations').glob('*.sql')):
     conn.executescript(migration.read_text())
+
+# 两份授权独立，恢复不能改变意图。使用真实模板、许可、撤销脚本和服务账户的只读查询。
+etc, sudoers, templates = (root / name for name in ('pilot', 'sudoers', 'templates'))
+for directory in (etc, sudoers, templates):
+    directory.mkdir()
+for action in ('install', 'configure'):
+    template = templates / ('sudoers-' + action)
+    template.write_bytes(Path('deploy/sudoers/ocservpilot-' + action).read_bytes())
+    template.chmod(0o644)
+policy = sudoers / 'ocservpilot-configure'
+permit = etc / 'ocserv-configure.json'
+receipt = etc / 'ocserv-install.json'
+revoke = Path('deploy/revoke-configure').read_text().replace('/etc/ocservpilot/', str(etc) + '/').replace('/etc/sudoers.d/', str(sudoers) + '/')
+assert "Path('/etc/" not in revoke
+real_run = tools['run']
+reject_policy = False
+def grant_run(*args, **kwargs):
+    if args[0] == 'visudo':
+        assert args == ('visudo', '-c') or args[1] == '-cf' and args[2].parent == templates
+        if reject_policy and args[1] == '-c' and policy.exists():
+            raise subprocess.CalledProcessError(1, args)
+        return
+    if args[0] == 'runuser':
+        assert args[1:4] == ('-u', 'ocservpilot', '--')
+        return real_run(*args[4:], **kwargs)
+    if args[0] == 'dpkg-query':
+        return subprocess.CompletedProcess(args, 0, 'install ok installed ocserv 1.6.1-3~deb12 amd64')
+    assert args[:3] == ('systemctl', 'show', 'ocserv.service')
+    return subprocess.CompletedProcess(args, 0, f'LoadState=loaded\nActiveState={vpn}\nUnitFileState=disabled\n')
+
+args = ('https://pilot.example.org', '7', '1.2.3', '1.6.1-3')
+ready = dict(server=args[0], node_id=7, version=args[3], state='ready')
+with patch.dict(tools, etc=etc, templates=templates, sudoers=sudoers, config=etc / 'agent.json',
+                spool=spool, data=etc, run=grant_run), patch('grp.getgrnam') as group, patch.object(Path, 'glob', return_value=[]):
+    group.return_value.gr_gid = os.getegid()
+    for flag, changed in [('', 'yes'), ('yes', '')]:
+        plan = dict(install=tools['install_intent'](*args, flag))
+        try:
+            tools['permit_install'](plan, *args, changed)
+            raise AssertionError('accepted changed permission')
+        except SystemExit as e:
+            assert '安装记录' in str(e)
+        if flag:
+            reject_policy = True
+            try:
+                tools['permit_install'](plan, *args, flag)
+                raise AssertionError('accepted invalid sudoers')
+            except subprocess.CalledProcessError:
+                assert not policy.exists() and not permit.exists() and json.loads(receipt.read_bytes()) == ready
+            reject_policy = False
+        tools['permit_install'](plan, *args, flag)
+        assert json.loads(receipt.read_bytes()) == ready
+        assert policy.exists() == permit.exists() == bool(flag)
+    assert permit.stat().st_mode & 0o777 == 0o644 and policy.stat().st_mode & 0o777 == 0o440
+    assert policy.read_bytes() == (templates / 'sudoers-configure').read_bytes()
+    exec(revoke, {})
+    assert not policy.exists() and json.loads(permit.read_bytes()) == dict(ready, state='revoked')
+    assert json.loads(receipt.read_bytes()) == ready and (sudoers / 'ocservpilot-install').exists()
+    # 模拟仅有本项目首装回执的旧节点。
+    permit.unlink()
+    tools['config'].write_text(json.dumps(dict(bootstrap=True, server=args[0], node_id=7, database=str(db))))
+    tools['config'].chmod(0o640)
+    try:
+        tools['authorize_configure']('amd64', '1.6.1-3~deb12')
+        raise AssertionError('accepted missing installation result')
+    except SystemExit as e:
+        assert '首装成功回执' in str(e)
+    success = dict(ready, state='success', id='27e93496-7c3a-469d-9c47-0f168d0328be')
+    for node, waiting, vpn in [(8, 1, 'inactive'), (7, 0, 'inactive'), (7, 1, 'active'), (7, 1, 'inactive')]:
+        receipt.write_text(json.dumps(dict(success, node_id=node)))
+        conn.execute('UPDATE meta SET waiting_for_ocserv=?', (waiting,))
+        conn.commit()
+        try:
+            tools['authorize_configure']('amd64', '1.6.1-3~deb12')
+        except SystemExit:
+            assert not permit.exists() and not policy.exists()
+            continue
+        assert node == 7 and waiting and vpn == 'inactive'
+    assert json.loads(permit.read_bytes()) == ready and policy.is_file()
+    consumed = json.dumps(dict(ready, state='started', ID=success['id']))
+    permit.write_text(consumed)
+    exec(revoke, {})
+    try:
+        tools['authorize_configure']('amd64', '1.6.1-3~deb12')
+        raise AssertionError('reissued consumed permission')
+    except SystemExit as e:
+        assert '拒绝覆盖' in str(e)
+    assert not policy.exists() and permit.read_text() == consumed
+
 conn.execute("INSERT INTO traffic_hourly VALUES ('test',0,41,9,3,2)")
 conn.execute("INSERT INTO commands(id,node_id,epoch_id) VALUES ('c',1,'epoch')")
 conn.execute("INSERT INTO sessions(session_id,pid,username,device) VALUES ('s',42,'test','vpns0')")
@@ -377,7 +474,6 @@ conn.execute("INSERT INTO session_audits(session_id,revision,ended_at,reason) VA
 conn.commit()
 event = spool / 'late.tmp'
 event.touch()
-real_run = tools['run']
 package_state = tools['package_state']
 state = 'installed'
 active = True
@@ -495,8 +591,11 @@ marker = root / '.agent-installing'
 marker.mkdir()
 result = tools['data'].parent / 'upgrade-result'
 result.touch()
+permit = root / 'ocserv-configure.json'
+permit.write_text(consumed)
 tools['uninstall'](info, False)
 assert state == 'not-installed' and db.exists() and event.exists() and tools['config'].exists()
+assert permit.read_text() == consumed
 with patch('builtins.open', return_value=io.StringIO('PURGE\n')):
     try:
         tools['uninstall'](info, True)
@@ -507,5 +606,5 @@ assert event.exists() and tools['config'].exists()
 event.unlink()
 with patch('builtins.open', return_value=io.StringIO('PURGE\n')):
     tools['uninstall'](info, True)
-assert db.exists() and not any(p.exists() for p in (tools['config'], tools['data'], spool, marker, result))
+assert db.exists() and not any(p.exists() for p in (tools['config'], tools['data'], spool, marker, result, permit))
 PY

@@ -68,11 +68,37 @@ curl -fsSL https://raw.githubusercontent.com/GentleKingson/ocserv-pilot/main/ins
 1. 确认没有自定义安装的 `ocserv`。在「节点 → 添加节点」选择「新主机，允许首次安装 ocserv」。核对命令带有 `--allow-ocserv-install --ocserv-version 1.6.1-3`，在新主机上执行，不要附加 `OCSERV_CONF`。
 2. 脚本检查空机后，为 `ocservpilot` 账户增加一条精确的 sudo 授权，把许可绑定到中心地址、节点 ID 和版本。看到「一次性首装许可」和「Agent 已启动」后，等待「最后心跳」更新。此时尚未安装 `ocserv`。
 3. 展开节点详情，核对系统、架构和目标版本，点击「安装 ocserv」，再次确认节点名称和版本后点击「确认安装」。前往「运维 → 操作记录」查看进度。安装与 Agent 升级不能同时提交。
-4. 操作记录显示「成功 · 软件包已核实」，节点显示「ocserv 已安装，待配置」。请在节点上核对证书、认证和网络，启用 `use-occtl = true` 并[配置断线 Hook](node.md#配置断线-hook)，再自行启动服务。Agent 会自动开始采集。
+4. 操作记录显示「成功 · 软件包已核实」，节点显示「ocserv 已安装，待配置」。可按下节单独授权首次配置。手动配置时，请先核对证书、认证和网络，启用 `use-occtl = true` 并[配置断线 Hook](node.md#配置断线-hook)，再自行启动服务。Agent 会自动开始采集。
+
+### 首次配置与启动
+
+主分支提供此功能，需使用包含该功能的同版中心、Agent 包和安装脚本。仅限本项目首装成功、未进入常规监控、仍用原厂配置的单实例。仅有首装许可时，中心无权修改配置。
+
+新主机可在上节第 1 步选择「新主机，允许首装与首次配置」，核对接入命令额外带有 `--allow-ocserv-configure`。**若已完成首装但未授权首次配置**，在节点主机使用与 Agent 同版的 `install.sh` 补授：
+
+```sh
+sudo bash install.sh authorize-configure
+```
+
+看到「已授予 ocserv 首次配置权限」后，等下一次心跳。两种授权方式都不会直接启动 VPN。
+
+1. 在节点主机准备系统信任、域名匹配的证书链和私钥，例如 `/etc/ocserv/tokyo.crt` 和 `/etc/ocserv/tokyo.key`。用 `ocpasswd -c /etc/ocserv/passwd 用户名` 创建首个账号。使用 root 持有的普通文件，证书 `0644`，私钥和密码文件 `0600`，不使用符号链接。
+2. 在节点安装 `iproute2`（EL 为 `iproute`），启用 IPv4 转发，准备回程路由或 NAT，并在防火墙和云安全组放行所选 TCP、UDP 端口。同机 Caddy 已占用 443 时选择其他端口。Pilot 不更改网络规则。
+3. 展开「节点」详情，点击「配置并首次启动」。填域名、证书标识（如 `tokyo`）、同一监听端口、连接上限、IPv4 地址池和 DNS。分流填写 1 至 32 个目标网段；全隧道须勾选确认。点击「预检并预览」，只测试候选文件，不替换主配置。失败时修正提示的项目并重新预检。
+4. 核对出口和配置差异，在 5 分钟内确认首次启动。节点复检后备份并替换 `/etc/ocserv/ocserv.conf`，保留本机 `plain` 认证，移除测试 CA，配置断线 Hook。此时开机自启仍关闭。重启节点、重新预检或现场变化后，请使用新预览。
+5. 看到「服务运行中，待实连」后，用 VPN 客户端验证 DNS 和路由，保持连接并双向传输，等待 Agent 采样。看到「已采集双向流量」后可单独确认「设置开机自启」。断开后核对「连接日志」。结果见「运维 → 操作记录」和[首启排错](troubleshooting.md#核对首次启动结果)。
+
+如需撤销剩余权限，在节点主机执行以下命令。撤销后不能重新发放这份许可，不会停服、还原配置或取消已设置的自启。
+
+```sh
+sudo bash install.sh revoke-configure
+```
+
+看到「已撤销 ocserv 首次配置权限」后，等待心跳更新，节点详情将不再提供首启操作。
 
 ### 在节点本机首装 ocserv
 
-也可以在完成上节第 1、2 步后，直接在节点主机执行以下命令，跳过网页提交。两种方式共用一次许可，本机发起的任务不写入中心操作记录。
+也可以在完成[从控制台首装 ocserv](#从控制台首装-ocserv)的第 1、2 步后，直接在节点主机执行以下命令，跳过网页提交。两种方式共用一次许可，本机发起的任务不写入中心操作记录。
 
 ```sh
 python3 -I -c 'import json,time,uuid; print(json.dumps(dict(ID=str(uuid.uuid4()), Version="1.6.1-3", Deadline=time.monotonic_ns()+60000000000)))' | sudo /usr/bin/ocpilot-agent privileged install-ocserv

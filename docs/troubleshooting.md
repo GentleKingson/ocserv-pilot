@@ -67,6 +67,22 @@ sudo journalctl -u ocservpilot-ocserv-install -n 30 --no-pager
 | `blocked`、`unknown` | 检测到已有环境、无法确认空机或包事务结果不明。核对系统日志、`dpkg-query -s ocserv` 或 `rpm -qi ocserv` 和 `systemctl status ocserv.service`，保留现场，不手改许可或自动重装 |
 | `success` | 已核实包与服务状态，许可已用完。即使手动卸包也不会重新授权 |
 
+### 核对首次启动结果
+
+先核对[首次配置授权](install.md#首次配置与启动)、当前数据库 ID 和最近的操作记录。预检拒绝时主配置保持原样。请检查原厂模板、服务覆盖文件、证书链、账号文件权限、`ip` 和 `ss`、IPv4 转发以及端口占用。已手工改过配置的节点请继续手动部署。
+
+在节点主机查看服务状态、原厂备份和日志：
+
+```sh
+sudo systemctl show ocserv.service -p ActiveState -p UnitFileState -p MainPID
+sudo find /etc/ocserv -maxdepth 1 -name '.ocpilot-before-*' -ls
+sudo journalctl -u ocserv -u ocservpilot-agent -n 50 --no-pager
+```
+
+首次启动成功时状态为 `active`、`disabled`，单独确认自启后才为 `enabled`。若未出现自启按钮，请保持同一客户端在线并双向传输，等待完整采样。仅有空连接列表或单向流量时不会开放。会话已清理后请重新实连。
+
+启动失败时，只有确认服务已停、配置仍是本次写入的内容，才会恢复原件。遇到「启动待核实」、自启失败或中断，先核对服务、监听和 `occtl` 输出，保留备份并在本机处理。Agent 不会自动停服、重启或重复执行。
+
 ### 断线后未生成连接日志
 
 1. 在控制台「连接日志」按断开时间查询，核对页面标注的时区并输入完整用户名。Agent 入库后每 60 秒同步一次历史记录，等下一轮同步后重新查询。

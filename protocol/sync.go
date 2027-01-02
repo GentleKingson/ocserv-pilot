@@ -87,6 +87,7 @@ type Heartbeat struct {
 	Version    string
 	Clock      *Clock
 	Ocserv     *OcservSetup `json:",omitempty"`
+	First      *FirstStatus `json:",omitempty"`
 	// 待部署时不采集。其他情况下 nil 表示本轮失败，空数组表示采集成功且无人在线。
 	Online         []OnlineUser
 	Partial        bool
@@ -139,8 +140,9 @@ type Receipt struct {
 type Command struct {
 	Identity
 	ID            string
-	Upgrade       string `json:",omitempty"`
-	InstallOcserv string `json:",omitempty"`
+	Upgrade       string     `json:",omitempty"`
+	InstallOcserv string     `json:",omitempty"`
+	Configure     *Configure `json:",omitempty"`
 	Action        ocserv.Action
 	TTL           int `json:"ttl_seconds"`
 }
@@ -154,7 +156,10 @@ type Result struct {
 func (r Result) Valid() bool {
 	switch r.Code {
 	case "success", "failed", "unknown", "expired", "rejected", "changed", "query_failed",
-		"digest_mismatch", "existing_install", "dependency_failed", "download_failed":
+		"digest_mismatch", "existing_install", "dependency_failed", "download_failed",
+		"invalid_config", "template_mismatch", "certificate_invalid", "passwd_invalid", "hook_invalid",
+		"forwarding_disabled", "port_unavailable", "route_unavailable", "pool_conflict", "test_config_failed",
+		"unit_changed", "preview_changed", "enable_failed", "start_restored", "start_unverified":
 		return true
 	}
 	return false

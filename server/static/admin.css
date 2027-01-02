@@ -396,8 +396,24 @@ th.node-actions { border-top-right-radius: 10px }
 #register :is(input,select) { height: 42px }
 #register .enrollment { margin-top: 16px }
 #register:has([value=rename]) .enrollment,.enrollment small { display: none }
-.enrollment:has([value=yes]:checked) .manual,.enrollment:has([value=install]:checked) .permit { display: block; margin-top: 8px }
+.enrollment:has([value=yes]:checked) .manual,.enrollment:has([value=install]:checked) .permit,
+.enrollment:has([value=configure]:checked) .configure-permit { display: block; margin-top: 8px }
 #register [role=alert] { margin-top: 12px }
+.first-open,.first-action button { width: 100%; margin-top: 10px; min-height: 42px }
+.first-diff span { display: grid; grid-template-columns: max-content minmax(0,1fr); gap: 8px }
+.first-dialog { width: min(544px,94%); white-space: normal; text-align: left; font-size: 14px }
+.first-dialog p:not([role=alert]) { font-size: 13px; color: var(--muted) }
+.first-fields { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px 16px; margin: 16px 0 }
+.first-fields :is(input,select) { min-width: 0; width: 100%; height: 42px; font-variant-numeric: tabular-nums }
+.first-routes,.first-full { grid-column: 1 / -1 }
+.first-fields [hidden] { display: none }
+.first-full { display: flex; align-items: center; min-height: 42px; cursor: pointer }
+.first-full input { width: 18px; height: 18px; flex: none; accent-color: var(--link) }
+@media (max-width: 480px) {
+  .first-fields { gap: 10px }
+  .first-fields label { font-size: 13px }
+  .first-fields :is(input,select) { font-size: 16px; padding-inline: 8px }
+}
 @media (min-width: 1100px) {
   .node-board:has(> .epoch-detail) { grid-template-columns: minmax(0,1fr) clamp(316px,30%,380px) }
   .node-board:has(> .epoch-detail) .node-version { display: none }

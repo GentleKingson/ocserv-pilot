@@ -129,6 +129,33 @@ func (n *Nodes) heartbeat(ctx context.Context, auth string, h protocol.Heartbeat
 			return invalid
 		}
 	}
+	if first := h.First; first != nil {
+		if first.State != "ready" && !validID(first.ID) || first.State != "preview" && (first.Config != nil || len(first.Exits) != 0) {
+			return invalid
+		}
+		switch first.State {
+		case "ready":
+			if first.ID != "" || !h.AllowsConfigure("preview", "") {
+				return invalid
+			}
+		case "preview":
+			if !h.AllowsConfigure("start", first.ID) || first.Config == nil || !first.Config.Valid() || len(first.Exits) != max(1, len(first.Config.Routes)) {
+				return invalid
+			}
+			for _, dev := range first.Exits {
+				if len(dev) == 0 || len(dev) > 15 {
+					return invalid
+				}
+			}
+		case "verified":
+			if !h.AllowsConfigure("enable", first.ID) {
+				return invalid
+			}
+		case "started", "enabled", "unknown":
+		default:
+			return invalid
+		}
+	}
 	status, err := parseService(h)
 	if err != nil {
 		return err

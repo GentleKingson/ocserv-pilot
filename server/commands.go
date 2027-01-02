@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/GentleKingson/ocserv-pilot/ocserv"
@@ -107,19 +108,49 @@ func (n *Nodes) enqueue(f url.Values) error {
 	defer tx.Rollback()
 	now := time.Now()
 	s := n.Latest(id)
-	if f.Get("action") == "upgrade" || f.Get("action") == "install_ocserv" {
-		target := upgradeTarget(s.Heartbeat)
-		action := map[string]string{"Upgrade": target}
-		install := f.Get("action") == "install_ocserv"
-		if install {
-			target = installTarget(s.Ocserv)
-			if target == "" {
+	kind := f.Get("action")
+	switch kind {
+	case "upgrade", "install_ocserv", "preview_ocserv", "start_ocserv", "enable_ocserv":
+		if s.Offline(now) || f.Get("epoch") != s.EpochID {
+			return badInput
+		}
+		var action any
+		configure := kind != "upgrade" && kind != "install_ocserv"
+		switch kind {
+		case "upgrade":
+			target := upgradeTarget(s.Heartbeat)
+			if target == "" || f.Get("version") != target {
+				return badInput
+			}
+			action = map[string]string{"Upgrade": target}
+		case "install_ocserv":
+			target := installTarget(s.Ocserv)
+			if target == "" || f.Get("version") != target {
 				return badInput
 			}
 			action = map[string]string{"InstallOcserv": target, "Platform": s.Ocserv.Platform, "Arch": s.Ocserv.Arch}
-		}
-		if target == "" || s.Offline(now) || f.Get("epoch") != s.EpochID || f.Get("version") != target {
-			return badInput
+		default:
+			c := protocol.Configure{Step: strings.TrimSuffix(kind, "_ocserv"), Ref: f.Get("ref")}
+			if c.Step == "preview" {
+				cfg := &protocol.FirstConfig{Domain: strings.TrimSpace(f.Get("domain")), Certificate: strings.TrimSpace(f.Get("certificate")), Pool: strings.TrimSpace(f.Get("pool")),
+					DNS: strings.Fields(f.Get("dns")), Routes: strings.Fields(f.Get("routes")), FullTunnel: f.Get("mode") == "full"}
+				if cfg.FullTunnel && f.Get("full_confirmed") != "yes" || !cfg.FullTunnel && f.Get("mode") != "split" {
+					return badInput
+				}
+				for key, dst := range map[string]*int{"port": &cfg.Port, "max_clients": &cfg.MaxClients, "max_same": &cfg.MaxSame} {
+					*dst, err = strconv.Atoi(f.Get(key))
+					if err != nil {
+						return badInput
+					}
+				}
+				c.Config = cfg
+			} else if f.Get("confirmed") != "yes" || s.CollectionFailed {
+				return badInput
+			}
+			if !c.Valid() || !s.AllowsConfigure(c.Step, c.Ref) {
+				return badInput
+			}
+			action = map[string]protocol.Configure{"Configure": c}
 		}
 		data, err := json.Marshal(action)
 		if err != nil {
@@ -129,10 +160,11 @@ func (n *Nodes) enqueue(f url.Values) error {
 		err = tx.QueryRow(`INSERT INTO commands(id,node_id,epoch_id,action,created_at,expires_at)
  SELECT ?1,?2,?3,?4,?5,?5+60 WHERE NOT EXISTS (
  SELECT 1 FROM commands WHERE node_id=?2 AND epoch_id=?3 AND result IS NULL
- AND coalesce(json_extract(action,'$.Upgrade'),json_extract(action,'$.InstallOcserv')) IS NOT NULL
+ AND (coalesce(json_extract(action,'$.Upgrade'),json_extract(action,'$.InstallOcserv'),json_extract(action,'$.Configure')) IS NOT NULL
+      OR (?7 AND json_extract(action,'$.Kind')='reload'))
  AND (expires_at>?5 OR (sent AND created_at+900>?5)))
  AND (NOT ?6 OR NOT EXISTS (SELECT 1 FROM node_epochs WHERE node_id=?2 AND state='pending')) RETURNING id`,
-			uuid.NewString(), id, s.EpochID, string(data), now.Unix(), install).Scan(new(string))
+			uuid.NewString(), id, s.EpochID, string(data), now.Unix(), kind != "upgrade", configure).Scan(new(string))
 		if err == sql.ErrNoRows {
 			return badInput
 		}
@@ -144,6 +176,16 @@ func (n *Nodes) enqueue(f url.Values) error {
 	actions, err := s.targets(f, now)
 	if err != nil {
 		return err
+	}
+	if kind == "reload" {
+		var busy bool
+		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM commands WHERE node_id=? AND epoch_id=? AND result IS NULL
+ AND json_extract(action,'$.Configure') IS NOT NULL AND (expires_at>? OR (sent AND created_at+900>?)))`, id, s.EpochID, now.Unix(), now.Unix()).Scan(&busy); err != nil {
+			return err
+		}
+		if busy {
+			return badInput
+		}
 	}
 	for _, a := range actions {
 		if !a.Valid() {
@@ -221,16 +263,26 @@ func exchange(tx *sql.Tx, h protocol.Heartbeat, ack *protocol.Receipt, unbanned 
 	if now.Nanosecond() != 0 {
 		base++
 	}
+	var ref string
+	if h.First != nil {
+		ref = h.First.ID
+	}
 	rows, err := tx.Query(`UPDATE commands SET sent=1 WHERE id IN (
  SELECT id FROM commands WHERE node_id=? AND epoch_id=? AND result IS NULL
  AND instr(coalesce(json_extract(action,'$.IP'),''),':')=0
  AND CASE WHEN json_extract(action,'$.InstallOcserv') IS NOT NULL THEN
      json_extract(action,'$.InstallOcserv')=? AND json_extract(action,'$.Platform')=? AND json_extract(action,'$.Arch')=?
      AND NOT EXISTS (SELECT 1 FROM node_epochs WHERE node_id=? AND state='pending')
+     WHEN json_extract(action,'$.Configure') IS NOT NULL THEN
+       NOT EXISTS (SELECT 1 FROM node_epochs WHERE node_id=? AND state='pending') AND
+       CASE json_extract(action,'$.Configure.Step') WHEN 'preview' THEN ? WHEN 'start' THEN ? AND json_extract(action,'$.Configure.Ref')=?
+         WHEN 'enable' THEN ? AND json_extract(action,'$.Configure.Ref')=? ELSE 0 END
      WHEN json_extract(action,'$.Upgrade') IS NOT NULL THEN json_extract(action,'$.Upgrade')=? ELSE ? END
  AND expires_at BETWEEN ? AND ? ORDER BY expires_at,rowid LIMIT ?)
- RETURNING id,action,expires_at-?,coalesce(json_extract(action,'$.Upgrade'),''),coalesce(json_extract(action,'$.InstallOcserv'),'')`,
-		h.NodeID, h.EpochID, installTarget(h.Ocserv), setup.Platform, setup.Arch, h.NodeID, upgradeTarget(h), h.Ocserv == nil, base+1, base+60, protocol.BatchSize, base)
+ RETURNING id,action,expires_at-?`,
+		h.NodeID, h.EpochID, installTarget(h.Ocserv), setup.Platform, setup.Arch, h.NodeID,
+		h.NodeID, h.AllowsConfigure("preview", ""), h.AllowsConfigure("start", ref), ref, h.AllowsConfigure("enable", ref), ref,
+		upgradeTarget(h), h.Ocserv == nil, base+1, base+60, protocol.BatchSize, base)
 	if err != nil {
 		return err
 	}
@@ -238,12 +290,14 @@ func exchange(tx *sql.Tx, h protocol.Heartbeat, ack *protocol.Receipt, unbanned 
 	for rows.Next() {
 		c := protocol.Command{Identity: h.Identity}
 		var data string
-		if err = rows.Scan(&c.ID, &data, &c.TTL, &c.Upgrade, &c.InstallOcserv); err != nil {
+		if err = rows.Scan(&c.ID, &data, &c.TTL); err != nil {
 			return err
 		}
-		if err = json.Unmarshal([]byte(data), &c.Action); err != nil {
+		var action commandAction
+		if err = json.Unmarshal([]byte(data), &action); err != nil {
 			return err
 		}
+		c.Action, c.Upgrade, c.InstallOcserv, c.Configure = action.Action, action.Upgrade, action.InstallOcserv, action.Configure
 		ack.Commands = append(ack.Commands, c)
 	}
 	return rows.Err()
@@ -263,31 +317,51 @@ func upgradeTarget(h protocol.Heartbeat) string {
 	return ""
 }
 
-type commandView struct {
+type commandAction struct {
 	ocserv.Action
 	Upgrade, InstallOcserv string
-	ID, Name               string
-	NodeID, Created        int64
+	Configure              *protocol.Configure
+}
+
+type commandView struct {
+	commandAction
+	ID, Name        string
+	NodeID, Created int64
 	commandOutcome
 }
 
 type commandOutcome struct{ Status, Detail, Tone string }
 
 var outcomes = map[string]commandOutcome{
-	"success":           {"成功", "", "fresh"},
-	"failed":            {"失败", "occtl 执行失败", "danger"},
-	"expired":           {"已过期", "", ""},
-	"changed":           {"已跳过", "目标连接已变化", "danger"},
-	"query_failed":      {"失败", "无法复核目标连接", "danger"},
-	"rejected":          {"已拒绝", "参数或有效期无效", "danger"},
-	"unknown":           {"状态未知", "请人工核对节点状态", "partial"},
-	"pending":           {"排队中", "", "waiting"},
-	"sent":              {"已下发", "等待结果", "waiting"},
-	"retired":           {"已失效", "节点世代已变更", ""},
-	"digest_mismatch":   {"失败", "软件包摘要不符，请核对来源", "danger"},
-	"download_failed":   {"失败", "请检查软件下载和磁盘空间", "danger"},
-	"dependency_failed": {"失败", "请检查包锁、软件源和依赖", "danger"},
-	"existing_install":  {"已阻止", "请核对已有安装和配置残留", "danger"},
+	"success":             {"成功", "", "fresh"},
+	"failed":              {"失败", "occtl 执行失败", "danger"},
+	"expired":             {"已过期", "", ""},
+	"changed":             {"已跳过", "目标连接已变化", "danger"},
+	"query_failed":        {"失败", "无法复核目标连接", "danger"},
+	"rejected":            {"已拒绝", "参数或有效期无效", "danger"},
+	"unknown":             {"状态未知", "请人工核对节点状态", "partial"},
+	"pending":             {"排队中", "", "waiting"},
+	"sent":                {"已下发", "等待结果", "waiting"},
+	"retired":             {"已失效", "节点世代已变更", ""},
+	"digest_mismatch":     {"失败", "软件包摘要不符，请核对来源", "danger"},
+	"download_failed":     {"失败", "请检查软件下载和磁盘空间", "danger"},
+	"dependency_failed":   {"失败", "请检查包锁、软件源和依赖", "danger"},
+	"existing_install":    {"已阻止", "请核对已有安装和配置残留", "danger"},
+	"invalid_config":      {"已阻止", "请检查首启参数", "danger"},
+	"template_mismatch":   {"已阻止", "主配置与原厂模板不符，请手动配置", "danger"},
+	"certificate_invalid": {"已阻止", "请核对证书链、域名、有效期、私钥配对和权限", "danger"},
+	"passwd_invalid":      {"已阻止", "请用 ocpasswd 创建可用账号并核对 passwd 权限", "danger"},
+	"hook_invalid":        {"已阻止", "断线 Hook 内容或权限不符", "danger"},
+	"forwarding_disabled": {"已阻止", "请在节点启用 IPv4 转发", "danger"},
+	"port_unavailable":    {"已阻止", "TCP 或 UDP 端口不可用，请检查 Caddy 等监听服务", "danger"},
+	"route_unavailable":   {"已阻止", "无法确认目标路由，请核对出口与 iproute 工具", "danger"},
+	"pool_conflict":       {"已阻止", "地址池与本机网段或目标路由重叠", "danger"},
+	"test_config_failed":  {"已阻止", "候选配置未通过 ocserv --test-config", "danger"},
+	"unit_changed":        {"已阻止", "请核对软件包、默认服务单元、配置与运行状态", "danger"},
+	"preview_changed":     {"已阻止", "预览已失效或节点环境变化，请重新预检", "danger"},
+	"enable_failed":       {"自启失败", "未确认开机自启，请在节点核对服务", "danger"},
+	"start_restored":      {"启动失败", "服务已停，已恢复原配置，请检查节点日志", "danger"},
+	"start_unverified":    {"启动待核实", "已保留现场，请核对监听端口、服务和 occtl", "partial"},
 }
 
 func (p *page) operations(db *sql.DB, query url.Values) error {
@@ -300,7 +374,7 @@ func (p *page) operations(db *sql.DB, query url.Values) error {
 		}
 	}
 	rows, err := db.Query(`SELECT c.id,c.node_id,n.name,c.created_at,c.action,coalesce(c.result,CASE
- WHEN c.sent AND e.state='current' AND coalesce(json_extract(c.action,'$.Upgrade'),json_extract(c.action,'$.InstallOcserv')) IS NOT NULL AND c.created_at+900>unixepoch() THEN 'sent'
+ WHEN c.sent AND e.state='current' AND coalesce(json_extract(c.action,'$.Upgrade'),json_extract(c.action,'$.InstallOcserv'),json_extract(c.action,'$.Configure')) IS NOT NULL AND c.created_at+900>unixepoch() THEN 'sent'
  WHEN c.sent AND (c.expires_at<=unixepoch() OR e.state='retired') THEN 'unknown'
  WHEN e.state='retired' THEN 'retired' WHEN c.expires_at<=unixepoch() THEN 'expired'
  WHEN c.sent THEN 'sent' ELSE 'pending' END)
